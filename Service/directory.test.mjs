@@ -129,3 +129,42 @@ test('shared address limit leaves active device heartbeats available', async t =
   assert.equal(next.status, 200)
   await next.text()
 })
+
+test('expire old device sessions exactly once without removing offline siblings', async t => {
+  let now = Date.now()
+  const server = directory(':memory:', () => now).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + server.address().port + '/v1/'
+  async function call(route, body, session, expected = 200) {
+    const response = await fetch(base + route, {
+      method: body ? 'POST' : 'GET',
+      headers: session ? { authorization: 'Bearer ' + session.token } : {},
+      body: JSON.stringify(body)
+    })
+    assert.equal(response.status, expected)
+    return response.json()
+  }
+  const day = 86400000
+  const form = { name:'Studio', platform:'mac', email:'expiry@example.org', password:'test-only-secret' }
+  const mac = await call('register', form)
+  await call('heartbeat', {canHost:true, hostname:'studio.local'}, mac)
+  now += day
+  const phone = await call('login', {...form, platform:'iPhone'})
+  const pad = await call('login', {...form, platform:'iPad'})
+  now += 29 * day - 1
+  const before = await call('devices', undefined, phone)
+  assert.equal(before.devices.length, 3)
+  now++
+  const after = await call('devices', undefined, pad)
+  assert.deepEqual(after.devices.map(d => d.id), [phone.deviceID, pad.deviceID])
+  assert.equal(after.revision, before.revision + 1)
+  assert.deepEqual(await call('devices', undefined, phone), after)
+  await call('devices', undefined, mac, 401)
+  await call('resolve', {deviceID:mac.deviceID}, pad, 404)
+  now += day
+  const fresh = await call('login', form)
+  const restored = await call('devices', undefined, fresh)
+  assert.deepEqual(restored.devices.map(d => d.id), [fresh.deviceID])
+  assert.equal(restored.revision, after.revision + 1)
+})

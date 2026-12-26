@@ -34,6 +34,7 @@ export function directory(file, clock = Date.now, tls) {
     CREATE TABLE IF NOT EXISTS publications(
       device TEXT PRIMARY KEY REFERENCES lan_hosts(device) ON DELETE CASCADE, generation TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS by_owner ON devices(owner);
+    CREATE INDEX IF NOT EXISTS by_owner_expiry ON devices(owner, expires);
   `)
   const query = sql => db.prepare(sql)
   // All mutations are synchronous after authentication. Publish one revision per change.
@@ -48,6 +49,10 @@ export function directory(file, clock = Date.now, tls) {
       throw err
     }
   }
+  // Presence expires in seconds, membership only when the login expires.
+  // Cascades also retire the LAN address and its publication generation.
+  const expired = query('SELECT 1 FROM devices WHERE owner=? AND expires<=? LIMIT 1')
+  const purge = query('DELETE FROM devices WHERE owner=? AND expires<=?')
   let attempts = []
   // Bound memory even when every request uses a different account.
   // Reserve before awaiting scrypt so concurrent requests share the limits.
@@ -101,6 +106,7 @@ export function directory(file, clock = Date.now, tls) {
       change(accountID, () => {
         if (register) requireValue(query('INSERT OR IGNORE INTO accounts(id,email,salt,verifier) VALUES(?,?,?,?)')
           .run(accountID, email, salt, key).changes, 409)
+        if (!register) purge.run(accountID, now)
         query('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)').run(deviceID, accountID,
           name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + 45000)
       })
@@ -110,6 +116,7 @@ export function directory(file, clock = Date.now, tls) {
     const me = token && query('SELECT * FROM devices WHERE token=? AND expires>?').get(digest(token), now)
     requireValue(me, 401)
     const owner = me.owner
+    if (expired.get(owner, now)) change(owner, () => purge.run(owner, now))
     if (route === 'POST /v1/heartbeat') {
       requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
       if (body.canHost) requireValue(typeof body.hostname === 'string' &&
