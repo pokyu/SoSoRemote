@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 extension DirectoryClient {
-    public func openRelay(_ grant: AcceptedConnection, session: DirectorySession) async throws -> RelayStream {
+    func openRelay(_ grant: AcceptedConnection, session: DirectorySession) async throws -> RelayStream {
         let url = try await relayEndpoint()
         guard let id = grant.relayID, grant.controllerID != grant.hostID,
               [grant.controllerID, grant.hostID].contains(session.deviceID),
@@ -44,7 +44,7 @@ extension DirectoryClient {
 }
 
 /// Ordered bytes with one reader. Network.framework queues sends in submission order. Cancellation closes both directions.
-public actor RelayStream {
+actor RelayStream {
     private let connection: NWConnection
     private var pending = Data()
     private var reading = false

@@ -1,0 +1,201 @@
+import CryptoKit
+import Foundation
+
+extension DirectoryClient {
+    /// Both identity keys must come from local trust state, never from the relay handshake.
+    fileprivate func openSecureRelay(_ grant: AcceptedConnection, session: DirectorySession,
+                         identity: Curve25519.Signing.PrivateKey,
+                         trustedPeer: Curve25519.Signing.PublicKey) async throws -> SecureRelay {
+        let raw = try await openRelay(grant, session: session)
+        let timer = Task {
+            try await Task.sleep(for: .seconds(10))
+            try Task.checkCancellation()
+            raw.close()
+        }
+        defer { timer.cancel() }
+        do {
+            return try await SecureRelay.authenticate(raw, grant, session, identity, trustedPeer)
+        } catch {
+            raw.close()
+            throw error
+        }
+    }
+}
+
+actor SecureRelay {
+    enum Failure: Error { case identity, invalidRecord, closed }
+    private let raw: RelayStream
+    private let outbound: SymmetricKey
+    private let inbound: SymmetricKey
+    private var sent: UInt64 = 0
+    private var received: UInt64 = 0
+    private var pending: Data
+    private var reading = false
+    private var failed = false
+    private static let maxPayload = 64 * 1024
+    private static let ready = Data("SoSoRemote ready v1".utf8)
+
+    private init(_ raw: RelayStream, outbound: SymmetricKey, inbound: SymmetricKey, pending: Data) {
+        self.raw = raw
+        self.outbound = outbound
+        self.inbound = inbound
+        self.pending = pending
+    }
+
+    fileprivate static func authenticate(_ raw: RelayStream, _ grant: DirectoryClient.AcceptedConnection,
+                                         _ session: DirectorySession, _ identity: Curve25519.Signing.PrivateKey,
+                                         _ peer: Curve25519.Signing.PublicKey) async throws -> SecureRelay {
+        guard let id = grant.relayID, peer.rawRepresentation != identity.publicKey.rawRepresentation
+        else { throw Failure.identity }
+        let host = session.deviceID == grant.hostID
+        let local = Curve25519.KeyAgreement.PrivateKey()
+        let own = local.publicKey.rawRepresentation
+        try await raw.write(own)
+        var buffer = Data()
+        while buffer.count < 32 { buffer.append(try await raw.read()) }
+        let remote = Data(buffer.prefix(32))
+        buffer.removeFirst(32)
+        let context = [session.accountID, id, grant.generation, grant.hostID, grant.controllerID]
+            .map(\.uuidString).joined(separator: "/")
+        var transcript = Data("SoSoRemote/1/\(context)".utf8)
+        let me = identity.publicKey.rawRepresentation
+        transcript.append(host ? me : peer.rawRepresentation)
+        transcript.append(host ? peer.rawRepresentation : me)
+        transcript.append(host ? own : remote)
+        transcript.append(host ? remote : own)
+        try await raw.write(identity.signature(for: transcript + [host ? 0 : 1]))
+        while buffer.count < 64 { buffer.append(try await raw.read()) }
+        guard peer.isValidSignature(buffer.prefix(64), for: transcript + [host ? 1 : 0])
+        else { throw Failure.identity }
+        buffer.removeFirst(64)
+        let secret = try local.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: remote))
+        let salt = Data(SHA256.hash(data: transcript))
+        func key(fromHost: Bool) -> SymmetricKey {
+            secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt,
+                sharedInfo: Data((fromHost ? "host-to-viewer" : "viewer-to-host").utf8), outputByteCount: 32)
+        }
+        let secure = SecureRelay(raw, outbound: key(fromHost: host), inbound: key(fromHost: !host),
+                                 pending: Data(buffer))
+        try await secure.write(ready)
+        guard try await secure.read() == ready else { throw Failure.invalidRecord }
+        return secure
+    }
+
+    nonisolated func close() { raw.close() }
+    deinit { raw.close() }
+
+    private func nonce(_ index: UInt64) throws -> ChaChaPoly.Nonce {
+        guard index < UInt64.max else { throw Failure.invalidRecord }
+        var bytes = Data(repeating: 0, count: 4)
+        withUnsafeBytes(of: index.bigEndian) { bytes.append(contentsOf: $0) }
+        return try ChaChaPoly.Nonce(data: bytes)
+    }
+
+    func write(_ data: Data) async throws {
+        guard !failed else { throw Failure.closed }
+        do {
+            var packet = Data()
+            var rest = data[...]
+            while !rest.isEmpty {
+                let part = rest.prefix(Self.maxPayload)
+                let header = withUnsafeBytes(of: UInt32(part.count).bigEndian) { Data($0) }
+                let sealed = try ChaChaPoly.seal(part, using: outbound, nonce: nonce(sent), authenticating: header)
+                sent += 1
+                packet.append(header)
+                packet.append(sealed.ciphertext)
+                packet.append(sealed.tag)
+                rest = rest.dropFirst(part.count)
+            }
+            if !packet.isEmpty { try await raw.write(packet) }
+        } catch {
+            failed = true
+            close()
+            throw error
+        }
+    }
+
+    func read() async throws -> Data {
+        guard !failed, !reading else { throw Failure.closed }
+        reading = true
+        defer { reading = false }
+        do {
+            while pending.count < 4 { pending.append(try await raw.read()) }
+            let header = pending.prefix(4)
+            let length = header.reduce(0) { ($0 << 8) | Int($1) }
+            guard (1...Self.maxPayload).contains(length) else { throw Failure.invalidRecord }
+            let size = 4 + length + 16
+            while pending.count < size { pending.append(try await raw.read()) }
+            let record = pending.prefix(size)
+            let sealed = try ChaChaPoly.SealedBox(nonce: nonce(received),
+                ciphertext: record.dropFirst(4).prefix(length), tag: record.suffix(16))
+            let clear = try ChaChaPoly.open(sealed, using: inbound, authenticating: header)
+            received += 1
+            pending.removeFirst(size)
+            return clear
+        } catch {
+            failed = true
+            close()
+            throw error
+        }
+    }
+}
+
+/// Local pins are scoped to a service, account, and installation. Enrollment
+/// must be confirmed outside the relay channel. A changed key never replaces a pin.
+actor RelayTrust {
+    static let shared = RelayTrust(storage: KeychainStorage(service: "dev.pokyu.sosoremote.relay.v1",
+                                                          synchronizes: false, accessibility: .whenUnlocked))
+    private let storage: any SecretStorage
+    init(storage: any SecretStorage) { self.storage = storage }
+
+    private func scope(_ service: URL, _ session: DirectorySession) -> String {
+        "\(service.absoluteString)/\(session.accountID)/\(session.deviceID)"
+    }
+
+    private func key(_ scope: String) throws -> Curve25519.Signing.PrivateKey {
+        if let saved = try storage.data(account: scope) {
+            return try .init(rawRepresentation: saved)
+        }
+        let created = Curve25519.Signing.PrivateKey()
+        try storage.set(created.rawRepresentation, account: scope)
+        return created
+    }
+
+    func publicKey(service: URL, session: DirectorySession) throws -> Data {
+        try key(scope(service, session)).publicKey.rawRepresentation
+    }
+
+    func confirm(_ verifiedKey: Data, device: UUID, service: URL, session: DirectorySession) throws {
+        let name = scope(service, session)
+        _ = try Curve25519.Signing.PublicKey(rawRepresentation: verifiedKey)
+        guard device != session.deviceID, try key(name).publicKey.rawRepresentation != verifiedKey
+        else { throw SecureRelay.Failure.identity }
+        let pin = "\(name)/\(device)"
+        if let saved = try storage.data(account: pin) {
+            guard saved == verifiedKey else { throw SecureRelay.Failure.identity }
+            return
+        }
+        try storage.set(verifiedKey, account: pin)
+    }
+
+    func forget(device: UUID, service: URL, session: DirectorySession) throws {
+        try storage.set(nil, account: "\(scope(service, session))/\(device)")
+    }
+
+    func open(_ client: DirectoryClient, grant: DirectoryClient.AcceptedConnection,
+              session: DirectorySession) async throws -> SecureRelay {
+        let name = scope(try await client.relayEndpoint(), session)
+        let device = grant.hostID == session.deviceID ? grant.controllerID : grant.hostID
+        let pin = "\(name)/\(device)"
+        guard let saved = try storage.data(account: pin) else { throw SecureRelay.Failure.identity }
+        let stream = try await client.openSecureRelay(grant, session: session, identity: key(name),
+                                                      trustedPeer: .init(rawRepresentation: saved))
+        do {
+            guard try storage.data(account: pin) == saved else { throw SecureRelay.Failure.identity }
+            return stream
+        } catch {
+            stream.close()
+            throw error
+        }
+    }
+}

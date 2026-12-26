@@ -49,7 +49,7 @@ private func serve(_ peer: RelayDesktopConnection) async throws {
 
 private let pixels = Data([255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255])
 
-func checkDesktop(_ host: RelayStream, _ controller: RelayStream) async throws {
+func checkDesktop(_ host: SecureRelay, _ controller: SecureRelay) async throws {
     let desktop = RelayDesktopConnection(host)
     async let served: Void = serve(desktop)
     let transport = RelayDesktopConnection(controller)

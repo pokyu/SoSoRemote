@@ -4,7 +4,7 @@ import RFBTransport
 
 /// One approved standard RFB session. No TCP fallback or UDP side channel.
 actor RelayDesktopConnection: RFBConnection {
-    private let stream: RelayStream
+    private let stream: SecureRelay
     private var reader: Task<Void, Never>?
     private var buffer = Data()
     private var closed = false
@@ -15,7 +15,7 @@ actor RelayDesktopConnection: RFBConnection {
     private var handler: (@Sendable (VNCProtocolError) -> Void)?
     private static let highWater = 2 * 1024 * 1024
 
-    init(_ stream: RelayStream) { self.stream = stream }
+    init(_ stream: SecureRelay) { self.stream = stream }
     deinit { stream.close(); reader?.cancel() }
 
     func connect() throws {

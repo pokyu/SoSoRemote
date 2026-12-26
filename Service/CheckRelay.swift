@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 import Network
@@ -72,12 +73,48 @@ enum RelayFixture {
             fatalError("Unexpected grant")
         } catch DirectoryClient.Failure.status(403) {}
 
+        let storage = InMemorySecretStorage()
+        let trust = RelayTrust(storage: storage)
+        let service = try await client.relayEndpoint()
+        let macKey = try await trust.publicKey(service: service, session: mac)
+        let phoneKey = try await trust.publicKey(service: service, session: phone)
+        let restored = try await RelayTrust(storage: storage).publicKey(service: service, session: mac)
+        precondition(macKey == restored && macKey != phoneKey)
+        let wrongKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
+        try await trust.confirm(phoneKey, device: phone.deviceID, service: service, session: mac)
+        try await trust.confirm(wrongKey, device: mac.deviceID, service: service, session: phone)
+        do {
+            try await trust.confirm(macKey, device: mac.deviceID, service: service, session: phone)
+            fatalError("Replaced an existing device identity")
+        } catch SecureRelay.Failure.identity {}
+        let mismatch = Task { try await client.answerNextTicket(session: mac) { $0 == phone.deviceID } }
+        let badGrant = try await client.requestRelay(host, session: phone)
+        let other = try await mismatch.value!
+        let listener = Task {
+            try await trust.open(client, grant: other, session: mac)
+        }
+        do {
+            _ = try await trust.open(client, grant: badGrant, session: phone)
+            fatalError("Mismatched host accepted")
+        } catch SecureRelay.Failure.identity {}
+        do {
+            _ = try await listener.value
+            fatalError("Unconfirmed viewer accepted")
+        } catch {}
+        try await trust.forget(device: mac.deviceID, service: service, session: phone)
+        do {
+            _ = try await trust.open(client, grant: badGrant, session: phone)
+            fatalError("Forgotten pin accepted")
+        } catch SecureRelay.Failure.identity {}
+        try await trust.confirm(macKey, device: mac.deviceID, service: service, session: phone)
+        print("Untrusted peer rejected before desktop startup")
+
         #if SOSO_DESKTOP_TEST
         let offer = Task { try await client.answerNextTicket(session: mac) { $0 == phone.deviceID } }
         let request = try await client.requestRelay(host, session: phone)
         let accepted = try await offer.value!
-        async let server = client.openRelay(accepted, session: mac)
-        async let viewer = client.openRelay(request, session: phone)
+        async let server = trust.open(client, grant: accepted, session: mac)
+        async let viewer = trust.open(client, grant: request, session: phone)
         try await checkDesktop(server, viewer)
         #endif
 
@@ -85,8 +122,8 @@ enum RelayFixture {
         let grant = try await client.requestRelay(host, session: phone)
         let answer = try await approved.value
         precondition(grant.relayID != nil && grant.relayID == answer?.relayID)
-        async let desktop = client.openRelay(answer!, session: mac)
-        async let mobile = client.openRelay(grant, session: phone)
+        async let desktop = trust.open(client, grant: answer!, session: mac)
+        async let mobile = trust.open(client, grant: grant, session: phone)
         let (a,b) = try await (desktop, mobile)
         defer { a.close(); b.close() }
         do {
