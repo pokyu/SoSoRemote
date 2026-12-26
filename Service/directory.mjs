@@ -44,7 +44,8 @@ export function issueInvite(file, now = Date.now()) {
   } finally { db.close() }
 }
 
-export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open', trustedGateway) {
+export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open', trustedGateway, relay) {
+  if (relay && !tls) throw new Error('Relay requires HTTPS')
   if (trustedGateway !== undefined && !isIP(trustedGateway)) throw new Error('Invalid DIRECTORY_GATEWAY_IP')
   function source(req) {
     const peer = req.socket.remoteAddress
@@ -128,6 +129,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       db.exec('ROLLBACK')
       throw err
     }
+    relay?.check(owner)
     const group = watchers.get(owner)
     if (group) {
       watchers.delete(owner)
@@ -267,7 +269,10 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         WHERE host=?`).get(me.id)
       requireValue(live && me.presence > now && me.hosting, 404)
       inboxes.get(me.id)?.finish(null)
-      return {ticket:await waitFor(inboxes, me.id, res, 9000, live.generation)}
+      const waiting = waitFor(inboxes, me.id, res, 9000, live.generation)
+      inboxes.get(me.id).relay = !!relay && req.headers.prefer === 'relay'
+      const offer = await waiting
+      return offer ?? {ticket:null}
     } else if (route === 'POST /v1/tickets/redeem') {
       requireValue(typeof body.ticket === 'string' && /^[A-Za-z0-9_-]{43}$/.test(body.ticket))
       // A wrong recipient cannot burn a valid ticket. Validation and consumption
@@ -282,7 +287,13 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         RETURNING controller AS controllerID, host AS hostID, generation`)
         .get(digest(body.ticket), me.id, now, now, now, now)
       requireValue(accepted, 404)
-      receipts.get(digest(body.ticket))?.finish(accepted)
+      const pending = receipts.get(digest(body.ticket))
+      if (pending?.relay) {
+        if (body.relay !== true) { pending.finish({denied:403}); throw 403 }
+        try { accepted.relayID = relay.issue(owner, accepted) }
+        catch (error) { pending.finish({denied:Number.isInteger(error) ? error : 500}); throw error }
+      } else if (body.relay) throw 409
+      pending?.finish(accepted)
       return accepted
     } else if (route === 'POST /v1/resolve' || route === 'POST /v1/tickets' || route === 'POST /v1/tickets/confirm') {
       requireValue(typeof body.deviceID === 'string')
@@ -322,6 +333,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         const inbox = inboxes.get(host.id)
         if (confirm) requireValue(responds && inbox?.generation === host.generation, 409)
         requireValue(typeof body.generation === 'string' && body.generation.toLowerCase() === host.generation, 404)
+        if (body.relay === true) requireValue(confirm && relay && inbox?.relay, 409)
         const ticket = randomBytes(32).toString('base64url')
         query('DELETE FROM connection_tickets WHERE expires<=?').run(now)
         query(`INSERT OR REPLACE INTO connection_tickets(fingerprint,controller,host,generation,expires)
@@ -329,10 +341,12 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         if (confirm) {
           const key = digest(ticket)
           const receipt = waitFor(receipts, key, res, 8000)
-          inbox.finish(ticket)
+          receipts.get(key).relay = body.relay === true
+          inbox.finish(body.relay === true ? {ticket, relay:true, controllerID:me.id} : {ticket})
           const result = await receipt
           if (!result) query('DELETE FROM connection_tickets WHERE fingerprint=?').run(key)
           requireValue(result, 504)
+          if (result.denied) throw result.denied
           return result
         }
         return {ticket, hostID:host.id, controllerID:me.id, generation:host.generation}
@@ -392,6 +406,18 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     }
   }
   const server = tls ? createSecureServer(tls, respond) : createServer(respond)
+  if (relay) {
+    const active = query(`SELECT 1 FROM devices c JOIN devices h ON c.owner=h.owner
+      JOIN publications p ON p.device=h.id JOIN responding_hosts r ON r.host=h.id
+      WHERE c.owner=? AND c.id=? AND h.id=? AND p.generation=? AND h.hosting=1
+      AND h.presence>? AND c.expires>? AND h.expires>?`)
+    const identify = query('SELECT id,owner FROM devices WHERE token=? AND expires>?')
+    relay.attach(server, (pair, time) => active.get(pair.owner, pair.controllerID, pair.hostID,
+      pair.generation, time, time, time), (header,time) => {
+        const token = /^Bearer ([\w-]{43})$/.exec(header ?? '')?.[1]
+        return token && identify.get(digest(token), time)
+      })
+  }
   server.on('close', () => db.close())
   return server
 }
@@ -404,7 +430,8 @@ if (process.argv[1] && import.meta.main) {
     process.exit(0)
   }
   const { host, tls } = listenerOptions(process.env)
-  const server = directory(file, Date.now, tls, process.env.DIRECTORY_REGISTRATION, process.env.DIRECTORY_GATEWAY_IP)
+  const relay = process.env.DIRECTORY_RELAY === '1' ? (await import('./relay.mjs')).relay() : undefined
+  const server = directory(file, Date.now, tls, process.env.DIRECTORY_REGISTRATION, process.env.DIRECTORY_GATEWAY_IP, relay)
   server.on('error', error => {
     console.error(error.code)
     process.exit(error.code === 'EADDRINUSE' ? 98 : 1)

@@ -12,6 +12,7 @@ services:
       - "${SERVICE_IP:-127.0.0.1}:${SERVICE_PORT:-8787}:8787"
     environment:
       DIRECTORY_REGISTRATION: "${DIRECTORY_REGISTRATION:-invite}"
+      DIRECTORY_RELAY: "${DIRECTORY_RELAY:-0}"
       DIRECTORY_BIND: 0.0.0.0
       DIRECTORY_DB: /data/directory.sqlite
       DIRECTORY_TLS_CERT: /tls/fullchain.pem
@@ -19,6 +20,7 @@ services:
       SERVICE_NAME: "${SERVICE_NAME:?set the certificate DNS name}"
     volumes:
       - ./directory.mjs:/app/directory.mjs:ro
+      - ./relay.mjs:/app/relay.mjs:ro
       - ./health.mjs:/app/health.mjs:ro
       - type: bind
         source: "${SERVICE_DATA:?set a writable directory}"

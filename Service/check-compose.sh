@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d /tmp/soso-compose.XXXXXXXX)
-export DIRECTORY_REGISTRATION=invite
+export DIRECTORY_REGISTRATION=invite DIRECTORY_RELAY=1
 export SERVICE_IP=127.0.0.1 SERVICE_NAME=${1:-localhost} SERVICE_DATA="$work/data" SERVICE_TLS="$work/tls"
 [[ "${#SERVICE_NAME}" -le 253 && "$SERVICE_NAME" =~ ^[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*$ && "$SERVICE_NAME" != wrong.invalid ]] || exit 2
 export SERVICE_UID=$(id -u) SERVICE_GID=$(id -g)
@@ -125,6 +125,8 @@ fi
 grep -q ERR_TLS_CERT_ALTNAME_INVALID "$work/wrong"
 compose exec -T directory node /app/directory.mjs invite >"$work/session.invite"
 probe register
+compose exec -T directory node /app/directory.mjs invite >"$work/relay.invite"
+node check-relay.mjs <"$work/relay.invite"
 compose down --timeout 3
 start
 probe resume
