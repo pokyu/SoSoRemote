@@ -610,11 +610,14 @@ public final class SessionManager {
         accountChecks[session.id] = Task { @MainActor [weak self, weak session] in
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .seconds(5))
+                    // A supporting directory holds the request until revocation or
+                    // timeout. Older servers answer at once, so pace from start.
+                    let next = ContinuousClock.now + .seconds(5)
                     guard DeviceAccount.shared.login?.session.deviceID == destination.deviceID,
                           await client.revalidate(publication, session: login.session),
                           DeviceAccount.shared.login?.session.deviceID == destination.deviceID
                     else { break }
+                    try await Task.sleep(until: next, clock: .continuous)
                 } catch { break }
             }
             guard !Task.isCancelled, let self, let session,

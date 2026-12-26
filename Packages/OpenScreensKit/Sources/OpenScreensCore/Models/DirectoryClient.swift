@@ -125,7 +125,13 @@ public struct DirectoryClient: Sendable {
     }
 
     public func resolve(_ device: UUID, session: DirectorySession) async throws -> Publication {
-        let body = try JSONEncoder().encode(["deviceID": device])
+        try await resolve(device, session: session, watching: nil)
+    }
+
+    private func resolve(_ device: UUID, session: DirectorySession, watching generation: UUID?) async throws -> Publication {
+        var fields = ["deviceID": device]
+        fields["watchGeneration"] = generation
+        let body = try JSONEncoder().encode(fields)
         let address: Publication = try await request("resolve", method: "POST", session: session, body: body)
         guard address.id == device, device != session.deviceID,
               Self.validPublicationHost(address.hostname)
@@ -211,7 +217,9 @@ public struct DirectoryClient: Sendable {
                     do {
                         try await Task.sleep(for: pause)
                         try Task.checkCancellation()
-                        return try await resolve(publication.id, session: session) == publication
+                        // Retry immediately without a server-side wait inside the same deadline.
+                        let watch = pause == .zero ? publication.generation : nil
+                        return try await resolve(publication.id, session: session, watching: watch) == publication
                     } catch {
                         guard !Task.isCancelled, Self.isTemporary(error) else { return false }
                     }

@@ -494,8 +494,10 @@ extension LibraryUITests {
         }
         XCTAssertEqual(strokes, ["+6c", "-6c", "+69", "-69", "+6e", "-6e", "+ff08", "-ff08", "+75", "-75"])
         XCTAssertFalse(server.events.contains(.disconnected))
+        let revokedAt = ContinuousClock.now
         _ = try await directoryRequest("devices/" + id, nil, token: token)
-        let closed = await server.waitForEvents(timeout: .seconds(9)) { $0.contains(.disconnected) }
+        let closed = await server.waitForEvents(timeout: .seconds(3)) { $0.contains(.disconnected) }
+        print("Desktop disconnect after removal request started:", revokedAt.duration(to: .now))
         XCTAssertTrue(closed)
         let account = app.buttons["account.devices"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 6))
