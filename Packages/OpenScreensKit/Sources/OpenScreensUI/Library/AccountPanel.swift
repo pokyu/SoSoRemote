@@ -122,7 +122,7 @@ final class DeviceAccount {
         busy = true
         defer { busy = false }
         do {
-            let client = try DirectoryClient(endpoint: login.server)
+            let client = try Self.client(login.server)
             let host = try await client.resolve(device.id, session: login.session)
             guard self.login?.session.deviceID == login.session.deviceID else { return nil }
             message = nil
@@ -157,6 +157,7 @@ final class DeviceAccount {
         login = saved
         directory = AccountDirectory(accountID: saved.session.accountID)
         #if os(macOS)
+        if LocalDirectory.shared.manages(saved.server) { LocalDirectory.shared.start() }
         resumeDiscovery(saved)
         #endif
     }
@@ -184,14 +185,29 @@ final class DeviceAccount {
         message = storageAvailable ? nil : "钥匙串清理失败，请重新打开应用。"
     }
 
+    static func client(_ url: URL) throws -> DirectoryClient {
+        #if os(macOS)
+        if LocalDirectory.shared.manages(url) {
+            return try DirectoryClient(endpoint: url) {
+                try await LocalDirectory.shared.requireReady()
+            }
+        }
+        #endif
+        return try DirectoryClient(endpoint: url)
+    }
+
     private func report(_ error: Error) {
         switch error {
+        #if os(macOS)
+        case is LocalDirectory.Failure:
+            message = "内置账号服务未就绪，请检查服务状态后重试。"
+        #endif
         case DirectoryClient.Failure.status(401):
             if login != nil { clear(); if storageAvailable { message = "登录已失效，请重新登录。" } }
             else { message = "邮箱或密码不正确。" }
         case DirectoryClient.Failure.status(409): message = "邮箱已注册，请登录。"
         case DirectoryClient.Failure.status(429): message = "操作频繁，请稍后重试。"
-        case DirectoryClient.Failure.status(400): message = "请检查邮箱、密码和设备名称。"
+        case DirectoryClient.Failure.status(400): message = "请检查邮箱和密码。"
         case DirectoryClient.Failure.invalidEndpoint: message = "请使用 HTTPS 服务地址。"
         default: message = "无法同步设备，请检查账号服务和网络。"
         }
@@ -203,7 +219,10 @@ final class DeviceAccount {
         defer { busy = false }
         do {
             let url = try DirectoryClient.loginEndpoint(server)
-            let client = try DirectoryClient(endpoint: url)
+            let client = try Self.client(url)
+            #if os(macOS)
+            if LocalDirectory.shared.manages(url) { LocalDirectory.shared.start() }
+            #endif
             #if os(macOS)
             let platform = AccountDevice.Platform.mac
             #else
@@ -237,7 +256,7 @@ final class DeviceAccount {
     }
 
     private func sync(_ saved: Login) async throws {
-        let client = try DirectoryClient(endpoint: saved.server)
+        let client = try Self.client(saved.server)
         var host = hostname
         var unavailable = false
         #if os(macOS)
@@ -271,7 +290,7 @@ final class DeviceAccount {
     func readDevices() async {
         guard !busy, let login, let id = directory?.sessionID else { return }
         do {
-            let client = try DirectoryClient(endpoint: login.server)
+            let client = try Self.client(login.server)
             let snapshot = try await client.snapshot(login.session)
             guard !Task.isCancelled, !busy else { return }
             apply(snapshot, sessionID: id)
@@ -295,7 +314,7 @@ final class DeviceAccount {
         busy = true
         defer { busy = false }
         do {
-            let client = try DirectoryClient(endpoint: login.server)
+            let client = try Self.client(login.server)
             let snapshot = try await client.rename(id, name: name, session: login.session)
             guard apply(snapshot, sessionID: sessionID) else {
                 message = "设备列表已变更，请刷新。"
@@ -312,7 +331,7 @@ final class DeviceAccount {
         busy = true
         defer { busy = false }
         do {
-            let client = try DirectoryClient(endpoint: login.server)
+            let client = try Self.client(login.server)
             let updated = try await client.revokeOthers(membership: membership, session: login.session)
             guard apply(updated, sessionID: sessionID) else {
                 message = "请刷新设备列表以确认退出结果。"
@@ -330,7 +349,7 @@ final class DeviceAccount {
         busy = true
         defer { busy = false }
         do {
-            let client = try DirectoryClient(endpoint: login.server)
+            let client = try Self.client(login.server)
             do { try await client.remove(id, session: login.session) }
             catch DirectoryClient.Failure.status(404) {}
             if id == login.session.deviceID { clear() }
@@ -388,7 +407,7 @@ struct AccountPanel: View {
                             }
                         }
                     } footer: {
-                        Text("仅限本机测试。停止服务会中断依赖它的账号连接。")
+                        Text("使用默认地址登录或恢复登录时自动启动。仅限本机和模拟器测试，停止服务会中断账号连接。")
                     }
                 }
                 #endif

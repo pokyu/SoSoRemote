@@ -13,18 +13,30 @@ import Foundation
             fatalError("Helper timeout: \(helper.status)")
         }
         helper.start()
-        try await wait { helper.status.contains("运行中") }
+        try await helper.requireReady()
         if CommandLine.arguments.contains("--exit") { return }
         let second = LocalDirectory(bundle: bundle, base: base.appendingPathComponent("other"))
         second.start()
         try await wait { second.status.contains("已占用") }
-        let client = try DirectoryClient(endpoint: URL(string: "http://127.0.0.1:8787")!)
+        let url = URL(string: "http://127.0.0.1:8787")!
+        precondition(helper.manages(url))
+        precondition(!helper.manages(URL(string: "https://example.org:8787")!))
+        precondition(!helper.manages(URL(string: "http://127.0.0.1:8788")!))
+        let blocked = try DirectoryClient(endpoint: url) { try await second.requireReady() }
+        do {
+            try await blocked.checkService()
+            fatalError("Contacted another process on an occupied port")
+        } catch LocalDirectory.Failure.unavailable {}
+        let client = try DirectoryClient(endpoint: url) { try await helper.requireReady() }
         let session = try await client.signIn(email: "test@example.org", password: UUID().uuidString,
                                                name: "Local", platform: .mac, register: true)
         helper.stop()
         try await wait { !helper.running }
+        do {
+            _ = try await client.snapshot(session)
+            fatalError("Stopped helper restarted during sync")
+        } catch LocalDirectory.Failure.unavailable {}
         helper.start()
-        try await wait { helper.status.contains("运行中") }
         let snapshot = try await client.snapshot(session)
         precondition(snapshot.devices.count == 1)
         helper.stop()

@@ -28,7 +28,10 @@ public struct DirectoryClient: Sendable {
         return url
     }
 
-    public init(endpoint: URL) throws {
+    private let beforeRequest: (@Sendable () async throws -> Void)?
+
+    public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {
+        self.beforeRequest = beforeRequest
         guard let host = endpoint.host, !host.isEmpty, endpoint.user == nil, endpoint.password == nil,
               endpoint.query == nil, endpoint.fragment == nil,
               endpoint.scheme == "https" || (endpoint.scheme == "http" && host == "127.0.0.1")
@@ -47,6 +50,8 @@ public struct DirectoryClient: Sendable {
 
     private func request<T: Decodable>(_ path: String, method: String, session: DirectorySession? = nil,
                                        body: Data? = nil) async throws -> T {
+        try await beforeRequest?()
+        try Task.checkCancellation()
         var req = URLRequest(url: endpoint.appendingPathComponent(path))
         req.httpMethod = method
         req.httpBody = body

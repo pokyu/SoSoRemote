@@ -25,8 +25,29 @@ final class LocalDirectory {
             && FileManager.default.fileExists(atPath: script.path)
     }
 
+    private var ready = false
+    private var startupOutput = Data()
+    enum Failure: Error { case unavailable }
+
+    func manages(_ url: URL) -> Bool {
+        available && url.scheme == "http" && url.host == "127.0.0.1" && url.port == 8787
+    }
+
+    func requireReady() async throws {
+        guard let expected = child else { throw Failure.unavailable }
+        for _ in 0..<100 {
+            try Task.checkCancellation()
+            guard child === expected, expected.isRunning else { throw Failure.unavailable }
+            if ready { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw Failure.unavailable
+    }
+
     func start() {
         guard available, child == nil else { return }
+        ready = false
+        startupOutput.removeAll()
         let process = Process()
         let output = Pipe()
         process.executableURL = runtime
@@ -38,7 +59,10 @@ final class LocalDirectory {
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
             Task { @MainActor [weak self] in
-                guard let self, self.child === process else { return }
+                guard let self, self.child === process, !self.ready, process.isRunning else { return }
+                self.startupOutput.append(data)
+                guard self.startupOutput.starts(with: "Directory listening on 127.0.0.1:8787\n".utf8) else { return }
+                self.ready = true
                 self.status = "运行中 · 127.0.0.1:8787"
             }
         }
@@ -47,6 +71,7 @@ final class LocalDirectory {
             Task { @MainActor in
                 guard let self, self.child === task else { return }
                 self.child = nil
+                self.ready = false
                 self.running = false
                 self.status = task.terminationStatus == 98 ? "端口 8787 已占用，请检查已有服务。" :
                     task.terminationStatus == 0 ? "已停止" : "本地服务异常退出"
@@ -66,6 +91,7 @@ final class LocalDirectory {
     }
 
     func stop() {
+        ready = false
         if let child, child.isRunning { child.terminate() }
     }
 }

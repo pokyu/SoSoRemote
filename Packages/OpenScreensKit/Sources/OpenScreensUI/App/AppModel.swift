@@ -574,7 +574,7 @@ public final class SessionManager {
               DeviceAccount.shared.directory?.devices.contains(where: {
                   $0.id == destination.publication.id && $0.canHost
               }) == true,
-              let client = try? DirectoryClient(endpoint: login.server) else { return nil }
+              let client = try? DeviceAccount.client(login.server) else { return nil }
         let publication = destination.publication
         var target = ConnectionTarget(host: publication.hostname, name: destination.name)
         #if DEBUG && targetEnvironment(simulator)
