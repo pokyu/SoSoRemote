@@ -197,7 +197,7 @@ final class DeviceAccount {
         }
     }
 
-    func signIn(server: String, email: String, password: String, name: String, register: Bool) async {
+    func signIn(server: String, email: String, password: String, register: Bool) async {
         guard !busy, login == nil, storageAvailable else { return }
         busy = true
         defer { busy = false }
@@ -209,8 +209,15 @@ final class DeviceAccount {
             #else
             let platform: AccountDevice.Platform = UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
             #endif
+            // Scope the random installation identifier to this service, never to hardware.
+            let key = "directory.installation." + url.absoluteString
+            let defaults = UserDefaults.standard
+            let installation = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+            defaults.set(installation.uuidString, forKey: key)
+            let model = platform == .mac ? "Mac" : platform.rawValue
+            let name = model + " · " + installation.uuidString.prefix(4)
             let session = try await client.signIn(email: email, password: password, name: name,
-                                                  platform: platform, register: register)
+                                                  platform: platform, register: register, installation: installation)
             let saved = Login(server: url, email: email, session: session)
             var item = query
             #if os(iOS)
@@ -345,7 +352,6 @@ struct AccountPanel: View {
     let connect: (DeviceAccount.Destination) -> Void
     @State private var email = ""
     @State private var password = ""
-    @State private var name = ""
     @State private var server: String = {
         if let value = Bundle.main.object(forInfoDictionaryKey: "SoSoRemoteDirectoryURL") as? String,
            let url = URL(string: value), url.scheme == "https",
@@ -504,7 +510,6 @@ struct AccountPanel: View {
                             .keyboardType(.emailAddress).textInputAutocapitalization(.never)
                             #endif
                         SecureField("密码（至少 12 个字符）", text: $password)
-                        TextField("本机名称", text: $name)
                         TextField("账号服务地址", text: $server)
                             .autocorrectionDisabled()
                             #if os(iOS)
@@ -518,13 +523,15 @@ struct AccountPanel: View {
                         Text("使用同一账号管理设备。当前仅开放测试服务，请勿使用常用密码。")
                         #endif
                     }
-                    Button(register ? "注册并加入本机" : "登录并加入本机") {
+                    Text("登录后自动将本机加入账号，可在设备列表中改名。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button(register ? "注册账号" : "登录") {
                         let secret = password
                         password = ""
                         Task { await account.signIn(server: server, email: email, password: secret,
-                                                     name: name, register: register) }
+                                                     register: register) }
                     }
-                    .disabled(server.isEmpty || email.isEmpty || password.count < 12 || name.isEmpty || !account.storageAvailable)
+                    .disabled(server.isEmpty || email.isEmpty || password.count < 12 || !account.storageAvailable)
                     Button(register ? "已有账号，去登录" : "创建账号") { register.toggle() }
                 }
                 if let message = account.message { Text(message).foregroundStyle(.red) }

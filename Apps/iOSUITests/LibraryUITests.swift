@@ -237,13 +237,11 @@ extension LibraryUITests {
         let password = app.secureTextFields.firstMatch
         password.tap()
         password.typeText("TemporaryTest123")
-        let name = app.textFields["本机名称"].firstMatch
-        name.tap()
-        name.typeText("OfflinePhone")
-        let submit = app.buttons["登录并加入本机"].firstMatch
+        XCTAssertFalse(app.textFields["本机名称"].firstMatch.exists)
+        let submit = app.buttons["登录"].firstMatch
         if !submit.isHittable { app.swipeUp() }
         submit.tap()
-        XCTAssertTrue(app.staticTexts["OfflinePhone"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["仅在本机退出"].firstMatch.exists)
     }
 
@@ -266,11 +264,15 @@ extension LibraryUITests {
         XCTAssertFalse(logout.exists)
     }
 
+    private func deviceLabel(_ model: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", model + " · ")).firstMatch
+    }
+
     func testAccountDirectory() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
         continueAfterFailure = false
         let phone = UIDevice.current.userInterfaceIdiom == .phone
-        let local = phone ? "TestPhone" : "TestPad"
+        let local = deviceLabel(phone ? "iPhone" : "iPad")
         let image = try XCTUnwrap(DemoDesktop.image(width: 800, height: 600))
         let server = RFBTestServer(image: image)
         let port = try await server.start()
@@ -294,16 +296,14 @@ extension LibraryUITests {
         let password = app.secureTextFields.firstMatch
         password.tap()
         password.typeText("TemporaryTest123")
-        let name = app.textFields["本机名称"].firstMatch
-        name.tap()
-        name.typeText(local)
-        let submit = app.buttons[phone ? "注册并加入本机" : "登录并加入本机"].firstMatch
+        XCTAssertFalse(app.textFields["本机名称"].firstMatch.exists)
+        let submit = app.buttons[phone ? "注册账号" : "登录"].firstMatch
         if !submit.isHittable { app.swipeUp() }
         submit.tap()
-        XCTAssertTrue(app.staticTexts[local].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(local.waitForExistence(timeout: 8))
         app.terminate()
         panel()
-        XCTAssertTrue(app.staticTexts[local].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(local.waitForExistence(timeout: 8))
         let host = try await directoryRequest("login", ["email": "ui@example.org", "password": "TemporaryTest123",
                                                       "platform": "mac", "name": "TestStudio"])
         let token = try XCTUnwrap(host["token"] as? String)
@@ -391,20 +391,21 @@ extension LibraryUITests {
         XCTAssertTrue(connect.waitForNonExistence(timeout: 18))
         if !phone {
             account.tap()
-            XCTAssertTrue(app.staticTexts["TestPhone"].firstMatch.waitForExistence(timeout: 5))
-            app.buttons["管理 TestPhone"].firstMatch.tap()
+            XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 5))
+            let phoneName = deviceLabel("iPhone").label
+            app.buttons["管理 \(phoneName)"].firstMatch.tap()
             app.buttons["重命名"].firstMatch.tap()
             let field = app.textFields["account.rename"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
             field.typeText("Office")
-            XCTAssertEqual(field.value as? String, "TestPhoneOffice")
+            XCTAssertEqual(field.value as? String, "\(phoneName)Office")
             app.buttons["保存"].firstMatch.tap()
-            let renamed = app.staticTexts["TestPhoneOffice"].firstMatch
+            let renamed = app.staticTexts["\(phoneName)Office"].firstMatch
             XCTAssertTrue(renamed.waitForExistence(timeout: 6))
-            app.buttons["管理 TestPhoneOffice"].firstMatch.tap()
+            app.buttons["管理 \(phoneName)Office"].firstMatch.tap()
             app.buttons["移除"].firstMatch.tap()
-            app.buttons["移除 TestPhoneOffice"].firstMatch.tap()
+            app.buttons["移除 \(phoneName)Office"].firstMatch.tap()
             XCTAssertTrue(renamed.waitForNonExistence(timeout: 6))
             for label in ["SecondPhone", "SecondMac"] {
                 _ = try await directoryRequest("login", ["email": "ui@example.org", "password": "TemporaryTest123",
@@ -416,7 +417,7 @@ extension LibraryUITests {
             app.buttons["确认退出其他设备"].firstMatch.tap()
             XCTAssertTrue(second.waitForNonExistence(timeout: 6))
             XCTAssertFalse(app.staticTexts["SecondPhone"].firstMatch.exists)
-            XCTAssertTrue(app.staticTexts[local].firstMatch.exists)
+            XCTAssertTrue(local.exists)
             app.buttons["退出登录并移除本机"].firstMatch.tap()
             XCTAssertTrue(email.waitForExistence(timeout: 6))
         }
