@@ -365,3 +365,65 @@ test('invite registration is atomic, expires and does not restrict subsequent lo
   assert.equal(await post('three@example.org', issueInvite(file, now)), 403)
   assert.equal(await post(winner, undefined, 'login'), 200)
 })
+
+test('password changes require current credentials, revoke siblings and isolate accounts', async t => {
+  const server = directory(':memory:').listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  async function call(path, body, token, status = 200) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path, {
+      method:body ? 'POST':'GET', body:body ? JSON.stringify(body) : undefined,
+      headers:token ? {authorization:'Bearer '+token}:{}
+    })
+    assert.equal(res.status,status)
+    return res.json()
+  }
+  const form = {name:'Studio',platform:'mac',email:'studio@example.org',password:'current-secret'}
+  const owner = await call('register',form)
+  const phone = await call('login',{...form,platform:'iPhone'})
+  const unrelated = await call('register',{...form,email:'other@example.org'})
+  const change = {current:form.password, replacement:'replacement-secret'}
+  await call('password',change,null,401)
+  await call('password',{...change,replacement:'short'},owner.token,400)
+  await call('password',{...change,replacement:change.current},owner.token,400)
+  await call('password',{...change,current:'wrong-secret'},owner.token,403)
+  assert.equal((await call('devices',null,phone.token)).devices.length,2)
+  const updated = await call('password',change,owner.token)
+  assert.deepEqual(updated.devices.map(d => d.id),[owner.deviceID])
+  await call('devices',null,phone.token,401)
+  await call('devices',null,unrelated.token)
+  await call('login',form,null,401)
+  const tablet = await call('login',{...form,password:change.replacement,platform:'iPad'})
+  assert.equal(tablet.accountID, owner.accountID)
+  assert.equal((await call('devices',null,owner.token)).devices.length,2)
+})
+
+test('concurrent password changes cannot resurrect a revoked device or accept a stale login', async t => {
+  const server = directory(':memory:').listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const form = {name:'Test',platform:'mac',email:'race@example.org',password:'current-secret'}
+  async function call(path, body, token) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path,{
+      method:'POST', body:JSON.stringify(body),
+      headers:token ? {authorization:'Bearer '+token}:{}
+    })
+    return {status:res.status, data:await res.json()}
+  }
+  const mac = (await call('register',form)).data
+  const phone = (await call('login',{...form,platform:'iPhone'})).data
+  const choices = [mac, phone]
+  const results = await Promise.all([
+    ...choices.map((session,i) => call('password',{current:form.password,replacement:'changed-secret-'+i},session.token)),
+    call('login',{...form,platform:'iPad'})
+  ])
+  assert.deepEqual(results.slice(0,2).map(r => r.status).sort(),[200,401])
+  const winner = results.findIndex(r => r.status === 200)
+  const snapshot = await call('heartbeat',{canHost:false},choices[winner].token)
+  assert.deepEqual(snapshot.data.devices.map(d => d.id),[choices[winner].deviceID])
+  assert.ok([200,401].includes(results[2].status))
+  if (results[2].status === 200) {
+    assert.equal((await call('heartbeat',{canHost:false},results[2].data.token)).status,401)
+  }
+  assert.equal((await call('login',{...form,password:'changed-secret-'+winner})).status,200)
+})

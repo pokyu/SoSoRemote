@@ -243,6 +243,20 @@ extension LibraryUITests {
         submit.tap()
         XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["仅在本机退出"].firstMatch.exists)
+        app.buttons["修改密码"].firstMatch.tap()
+        for (label, value) in [("当前密码", "TemporaryTest123"), ("新密码", "NewTemporary456"), ("确认新密码", "NewTemporary456")] {
+            let field = app.secureTextFields[label].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 6))
+            field.tap()
+            field.typeText(value)
+        }
+        let save = app.buttons["修改密码并退出其他设备"].firstMatch
+        if !save.isHittable { app.swipeUp() }
+        save.tap()
+        let back = app.buttons["返回账号"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        back.tap()
+        XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 6))
     }
 
     func testOfflineSignOut() throws {

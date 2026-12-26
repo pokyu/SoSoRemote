@@ -396,6 +396,36 @@ final class DeviceAccount {
         } catch { report(error) }
     }
 
+    func changePassword(current: String, replacement: String, local: UUID) async -> String? {
+        guard let login, login.session.deviceID == local, let id = directory?.sessionID else {
+            return "登录已变化，请重新打开账号面板。"
+        }
+        guard !busy else { return "正在同步设备，请稍后重试。" }
+        busy = true
+        defer { busy = false }
+        do {
+            let client = try Self.client(login.server)
+            let snapshot = try await client.changePassword(current: current, replacement: replacement, session: login.session)
+            guard directory?.sessionID == id else { return "登录已变化，请重新打开账号面板。" }
+            accountSessions.revokeAll()
+            apply(snapshot, sessionID: id)
+            statusUnconfirmed = false
+            message = nil
+            return nil
+        } catch DirectoryClient.Failure.status(403) {
+            return "当前密码不正确。"
+        } catch DirectoryClient.Failure.status(401) {
+            if directory?.sessionID == id { clear() }
+            return "登录已失效，请重新登录。"
+        } catch DirectoryClient.Failure.status(404) {
+            return "请先升级账号服务再修改密码。"
+        } catch DirectoryClient.Failure.status(429) {
+            return "操作频繁，请稍后重试。"
+        } catch {
+            return "无法确认修改结果，请检查网络后核对登录状态。"
+        }
+    }
+
     func revokeOthers(membership: String, local: UUID) async {
         guard let login, login.session.deviceID == local, !busy, let sessionID = directory?.sessionID else { return }
         busy = true
@@ -434,6 +464,67 @@ final class DeviceAccount {
     }
 }
 
+private struct AccountPasswordSheet: View {
+    let account: DeviceAccount
+    let local: UUID
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var replacement = ""
+    @State private var confirmation = ""
+    @State private var saving = false
+    @State private var error: String?
+    @State private var changed = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if changed {
+                    Label("密码已修改，其他设备已退出。本机保持登录。", systemImage: "checkmark.circle")
+                } else {
+                    Section {
+                        SecureField("当前密码", text: $current)
+                        SecureField("新密码", text: $replacement)
+                        SecureField("确认新密码", text: $confirmation)
+                    } footer: {
+                        Text("新密码需为 12 至 256 个字符。修改后仅保留本机登录，其他设备需使用新密码重新登录。")
+                    }
+                    if !confirmation.isEmpty && confirmation != replacement {
+                        Text("两次输入的新密码不一致。").foregroundStyle(.red)
+                    } else if !replacement.isEmpty && replacement == current {
+                        Text("新密码不能与当前密码相同。").foregroundStyle(.red)
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
+                    Button("修改密码并退出其他设备", role: .destructive) {
+                        saving = true
+                        Task {
+                            error = await account.changePassword(current: current, replacement: replacement, local: local)
+                            current = ""
+                            replacement = ""
+                            confirmation = ""
+                            saving = false
+                            changed = error == nil
+                        }
+                    }
+                    .disabled(account.busy || current.isEmpty || replacement == current ||
+                              !(12...256).contains(replacement.utf16.count) || confirmation != replacement)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("修改密码")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(changed ? "返回账号" : "取消") { dismiss() }
+                }
+            }
+            .disabled(saving)
+            .interactiveDismissDisabled(saving)
+        }
+        #if os(macOS)
+        .frame(width: 420, height: 360)
+        #endif
+    }
+}
+
 struct AccountPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -465,6 +556,7 @@ struct AccountPanel: View {
     }
     @State private var otherDevices: OtherDevices?
     @State private var confirmForget = false
+    @State private var editingPassword = false
 
     var body: some View {
         NavigationStack {
@@ -489,7 +581,14 @@ struct AccountPanel: View {
                 #endif
                 if let login = account.login {
                     Section {
-                        Label(login.email, systemImage: "person.crop.circle")
+                        HStack {
+                            Label(login.email, systemImage: "person.crop.circle").lineLimit(1)
+                            Spacer()
+                            Button("修改密码") { editingPassword = true }.buttonStyle(.borderless)
+                        }
+                        .sheet(isPresented: $editingPassword) {
+                            AccountPasswordSheet(account: account, local: login.session.deviceID)
+                        }
                         Text(login.server.absoluteString).foregroundStyle(.secondary)
                     }
                     #if os(macOS)

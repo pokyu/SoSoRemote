@@ -241,6 +241,14 @@ public struct DirectoryClient: Sendable {
         return snapshot
     }
 
+    public func changePassword(current: String, replacement: String, session: DirectorySession) async throws -> AccountSnapshot {
+        let body = try JSONEncoder().encode(["current": current, "replacement": replacement])
+        let result: AccountSnapshot = try await request("password", method: "POST", session: session, body: body)
+        guard result.accountID == session.accountID, result.devices.map(\.id) == [session.deviceID]
+        else { throw URLError(.badServerResponse) }
+        return result
+    }
+
     public func revokeOthers(membership: String, session: DirectorySession) async throws -> AccountSnapshot {
         let body = try JSONEncoder().encode(["membership": membership, "keep": session.deviceID.uuidString])
         let result: AccountSnapshot = try await request("devices/revoke-others", method: "POST",

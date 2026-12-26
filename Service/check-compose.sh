@@ -49,11 +49,12 @@ async function call(path, body, token) {
   for await (const chunk of res) data += chunk
   return JSON.parse(data)
 }
+const replacement = 'changed-local-test'
 if (mode === 'register') {
   const mac = await call('register',{...form, invitation:readFileSync(file+'.invite','utf8').trim()})
   writeFileSync(file,JSON.stringify(mac))
   await call('heartbeat',{canHost:true,hostname:'studio.local'},mac.token)
-} else {
+} else if (mode === 'resume') {
   const mac = JSON.parse(readFileSync(file))
   for (const platform of ['iPhone','iPad']) {
     const device = await call('login',{...form,name:platform,platform})
@@ -62,6 +63,14 @@ if (mode === 'register') {
   }
   assert.equal((await call('devices',null,mac.token)).devices.length,3)
   console.log('HTTPS account, persistent Mac login and mobile discovery passed')
+  const changed = await call('password',{current:form.password,replacement},mac.token)
+  assert.deepEqual(changed.devices.map(d => d.id),[mac.deviceID])
+} else {
+  const mac = JSON.parse(readFileSync(file))
+  assert.deepEqual((await call('devices',null,mac.token)).devices.map(d => d.id),[mac.deviceID])
+  const phone = await call('login',{...form,password:replacement,name:'Phone',platform:'iPhone'})
+  assert.equal(phone.accountID,mac.accountID)
+  console.log('New password, retained device and revoked sibling state survived restart')
 }
 JS
 }
@@ -74,3 +83,6 @@ probe register
 compose down --timeout 3
 start
 probe resume
+compose down --timeout 3
+start
+probe changed

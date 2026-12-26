@@ -279,6 +279,15 @@ import Foundation
         let updated = try await client.snapshot(pad)
         precondition(directory.apply(updated, sessionID: directory.sessionID))
         precondition(directory.devices.count == 2)
+        let changed = try await client.changePassword(current: password, replacement: UUID().uuidString, session: pad)
+        precondition(directory.apply(changed, sessionID: directory.sessionID))
+        precondition(directory.devices.map(\.id) == [pad.deviceID])
+        do {
+            _ = try await client.snapshot(phone)
+            fatalError("Password change retained another login")
+        } catch DirectoryClient.Failure.status(401) {}
+        _ = try await client.snapshot(pad)
+        print("Password change revoked phone and kept tablet signed in")
         print("Swift directory integration passed")
     }
 }

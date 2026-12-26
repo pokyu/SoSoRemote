@@ -9,6 +9,8 @@ import { promisify } from 'node:util'
 const leaseMs = 45000
 const timestamp = ms => new Date(ms).toISOString().split('.')[0] + 'Z'
 const derive = promisify(scrypt)
+const passwordKey = (password, salt) => derive(password, salt, 32, { N: 32768, maxmem: 67108864 })
+const validPassword = value => typeof value === 'string' && value.length >= 12 && value.length <= 256
 const digest = token => createHash('sha256').update(token).digest('hex')
 const requireValue = (ok, status = 400) => { if (!ok) throw status }
 
@@ -155,7 +157,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(installation))
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
-      requireValue(typeof password === 'string' && password.length >= 12 && password.length <= 256)
+      requireValue(validPassword(password))
       requireValue(typeof name === 'string' && name.trim() && name.length <= 80)
       requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
       admit(email, req.socket.remoteAddress, now, res)
@@ -166,7 +168,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         && query('SELECT 1 FROM invitations WHERE fingerprint=? AND expires>?').get(digest(body.invitation), now), 403)
       const user = query('SELECT * FROM accounts WHERE email=?').get(email)
       const salt = user?.salt ?? randomBytes(16)
-      const key = await derive(password, salt, 32, { N: 32768, maxmem: 67108864 })
+      const key = await passwordKey(password, salt)
       if (!register) requireValue(user && timingSafeEqual(user.verifier, key), 401)
       const accountID = register ? randomUUID() : user.id
       const deviceID = randomUUID()
@@ -178,7 +180,11 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
           .run(digest(body.invitation), clock()).changes, 403)
         if (register) requireValue(query('INSERT OR IGNORE INTO accounts(id,email,salt,verifier) VALUES(?,?,?,?)')
           .run(accountID, email, salt, key).changes, 409)
-        if (!register) purge.run(accountID, now)
+        if (!register) {
+          // An old password check can finish after a concurrent password change.
+          requireValue(query('SELECT 1 FROM accounts WHERE id=? AND verifier=?').get(accountID, user.verifier), 401)
+          purge.run(accountID, now)
+        }
         const identity = installation && digest(platform + '/' + installation.toLowerCase())
         const previous = identity && query(`SELECT d.id,d.name FROM installations i
           JOIN devices d ON d.id=i.device WHERE i.owner=? AND i.installation=?`).get(accountID, identity)
@@ -194,7 +200,22 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     requireValue(me, 401)
     const owner = me.owner
     if (expired.get(owner, now)) change(owner, () => purge.run(owner, now))
-    if (route === 'POST /v1/heartbeat') {
+    if (route === 'POST /v1/password') {
+      const { current, replacement } = body
+      requireValue(validPassword(current) && validPassword(replacement) && current !== replacement)
+      const account = query('SELECT email,salt,verifier FROM accounts WHERE id=?').get(owner)
+      admit(account.email, req.socket.remoteAddress, now, res)
+      requireValue(timingSafeEqual(await passwordKey(current, account.salt), account.verifier), 403)
+      const salt = randomBytes(16)
+      const verifier = await passwordKey(replacement, salt)
+      change(owner, () => {
+        requireValue(query('SELECT 1 FROM devices WHERE id=? AND owner=? AND token=? AND expires>?')
+          .get(me.id, owner, me.token, clock()), 401)
+        requireValue(query('UPDATE accounts SET salt=?, verifier=? WHERE id=? AND verifier=?')
+          .run(salt, verifier, owner, account.verifier).changes, 409)
+        query('DELETE FROM devices WHERE owner=? AND id<>?').run(owner, me.id)
+      })
+    } else if (route === 'POST /v1/heartbeat') {
       requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
       if (body.canHost) requireValue(validHost(body.hostname))
       change(owner, () => {
