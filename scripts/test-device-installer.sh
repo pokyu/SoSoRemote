@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp 安装到iPhone或iPad.command "$work/install"
-cp scripts/device-archive.py scripts/validate-directory.py scripts/profile-covers.py "$work/"
+cp scripts/development-teams.py scripts/device-archive.py scripts/validate-directory.py scripts/profile-covers.py "$work/"
 cd "$work"
 mkdir -p usr/bin scripts
-mv validate-directory.py profile-covers.py device-archive.py scripts/
+mv development-teams.py validate-directory.py profile-covers.py device-archive.py scripts/
 cat >usr/bin/curl <<'MOCK'
 #!/bin/bash
 set -eu
@@ -25,6 +25,10 @@ esac
 MOCK
 cat >usr/bin/security <<'MOCK'
 #!/bin/bash
+case "$1" in
+    find-identity) cat identities; exit ;;
+    find-certificate) cat certs; exit ;;
+esac
 [[ "$1" == cms ]] || exit 1
 /usr/bin/python3 - <<'PYTHON'
 import datetime, os, plistlib, sys
@@ -108,6 +112,35 @@ check_run() {
         exit 1
     fi
 }
+# The displayed developer suffix deliberately differs from the team.
+: > identities
+: > certs
+fixture_team() {
+    local team=$1 fingerprint
+    /usr/bin/openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -keyout /dev/null \
+        -subj "/CN=Apple Development: Test (ZZZZZZZZZZ)/OU=$team" -out fixture.pem 2>/dev/null
+    cat fixture.pem >> certs
+    fingerprint=$(/usr/bin/openssl x509 -in fixture.pem -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+    printf '  1) %s "Apple Development: Test (ZZZZZZZZZZ)"\n' "$fingerprint" >> identities
+}
+DEVELOPMENT_TEAM='' check_run '' 1 y 0 'build AA,check AA,install AA' '' single $'A123456789\n'
+fixture_team A123456789
+fixture_team A123456789
+DEVELOPMENT_TEAM='' check_run '' a y 0 'build AA,check AA,install AA,build CC,check CC,install CC' '' single $'\n'
+fixture_team B123456789
+DEVELOPMENT_TEAM='' check_run '' 1 y 0 'build AA,check AA,install AA' '' single $'1\n'
+DEVELOPMENT_TEAM='' check_run '' 1 y 1 '' '' single $'3\n'
+DEVELOPMENT_TEAM='' check_run '' 1 y 1 '' '' single $'\n'
+: > identities
+test -z "$(/usr/bin/python3 scripts/development-teams.py)"
+echo '  1) 0000000000000000000000000000000000000000 "Apple Development: Unmatched"' > identities
+test -z "$(/usr/bin/python3 scripts/development-teams.py)"
+check_run '' 'a' n 0 ''
+check_run '' 'a 2' y 1 ''
+check_run '' '' y 1 ''
+sed -i '' 's/"udid":"CC"/"udid":""/' usr/bin/xcrun
+check_run '' '' y 0 'build AA,check AA,install AA'
+sed -i '' 's/"udid":""/"udid":"CC"/' usr/bin/xcrun
 check_run '' '1 2 1' y 0 'build AA,check AA,install AA,build CC,check CC,install CC'
 check_run '' '1 3' y 1 ''
 check_run '' '1 2' n 0 ''

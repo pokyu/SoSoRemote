@@ -44,7 +44,13 @@ subset=0
 if [[ -f "$saved" ]]; then
     echo '输入 r 更新上次全部设备，输入 r 加当前序号（如 r 2）只更新指定的已保存设备，输入 d 删除记录。'
 fi
+echo '输入 a 选择全部已配对设备。只有一台时可直接回车。'
 read -r -a numbers -p '输入设备序号，多台用空格分隔（例如 1 2）：'
+if [[ ${#numbers[@]} == 0 && $(awk 'END { print NR }' "$work/targets") == 1 ]]; then numbers=(1); fi
+if [[ ${#numbers[@]} == 1 && ${numbers[0]} == a ]]; then
+    numbers=()
+    while IFS= read -r index; do numbers+=("$index"); done < <(awk '{ print NR }' "$work/targets")
+fi
 [[ ${#numbers[@]} -gt 0 ]] || exit 1
 if [[ ${#numbers[@]} == 1 && ${numbers[0]} == d ]]; then
     forget_install
@@ -97,7 +103,24 @@ for number in "${numbers[@]}"; do
 done
 if (( !repeat )); then
     team=${DEVELOPMENT_TEAM:-}
-    if [[ -z "$team" ]]; then read -r -p '输入 Apple 开发团队 Team ID（10 位）：' team; fi
+    if [[ -z "$team" ]]; then
+        /usr/bin/python3 scripts/development-teams.py > "$work/teams"
+        count=$(awk 'END { print NR }' "$work/teams")
+        if (( count == 1 )); then
+            detected=$(cat "$work/teams")
+            read -r -p "已识别开发团队 ${detected}，回车使用或输入其他 Team ID：" team
+            team=${team:-$detected}
+        elif (( count > 1 )); then
+            echo '可用的 Apple 开发团队'
+            cat -n "$work/teams"
+            read -r -p '选择团队序号，或输入其他 10 位 Team ID：' team
+            if [[ "$team" =~ ^[1-9][0-9]{0,8}$ ]]; then
+                team=$(awk -v n="$team" 'NR==n {print; exit}' "$work/teams")
+            fi
+        else
+            read -r -p '未检测到可用的开发签名，请输入 Apple 开发团队 Team ID（10 位）：' team
+        fi
+    fi
 fi
 [[ "$team" =~ ^[0-9A-Z]{10}$ ]] || { echo 'Team ID 格式不正确'; exit 1; }
 if (( repeat )); then
