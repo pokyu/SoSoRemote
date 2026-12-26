@@ -56,12 +56,23 @@ public struct DirectoryClient: Sendable {
         return try await request(register ? "register" : "login", method: "POST", body: body)
     }
 
-    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil) async throws -> AccountSnapshot {
-        let body = try heartbeat.map { try JSONEncoder().encode(["canHost": $0]) }
+    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil, hostname: String? = nil) async throws -> AccountSnapshot {
+        struct Presence: Encodable { let canHost: Bool; let hostname: String? }
+        let body = try heartbeat.map { try JSONEncoder().encode(Presence(canHost: $0, hostname: $0 ? hostname : nil)) }
         let result: AccountSnapshot = try await request(body == nil ? "devices" : "heartbeat",
             method: body == nil ? "GET" : "POST", session: session, body: body)
         guard result.accountID == session.accountID else { throw Failure.wrongAccount }
         return result
+    }
+
+    public func resolve(_ device: UUID, session: DirectorySession) async throws -> String {
+        struct Address: Decodable { let id: UUID; let hostname: String }
+        let body = try JSONEncoder().encode(["deviceID": device])
+        let address: Address = try await request("resolve", method: "POST", session: session, body: body)
+        guard address.id == device, device != session.deviceID,
+              address.hostname.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.local/) != nil
+        else { throw URLError(.badServerResponse) }
+        return address.hostname
     }
 
     public func remove(_ device: UUID, session: DirectorySession) async throws {

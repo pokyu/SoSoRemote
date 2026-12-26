@@ -17,6 +17,8 @@ export function directory(file, clock = Date.now) {
     CREATE TABLE IF NOT EXISTS devices(
       id TEXT PRIMARY KEY, owner TEXT REFERENCES accounts(id), name TEXT, platform TEXT,
       hosting INTEGER, token TEXT UNIQUE, expires INTEGER, presence INTEGER);
+    CREATE TABLE IF NOT EXISTS lan_hosts(
+      device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, hostname TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS by_owner ON devices(owner);
   `)
   const query = sql => db.prepare(sql)
@@ -78,8 +80,21 @@ export function directory(file, clock = Date.now) {
     const owner = me.owner
     if (route === 'POST /v1/heartbeat') {
       requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
-      change(owner, () => query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
-        .run(Number(body.canHost), Math.min(now + 45000, me.expires), me.id))
+      if (body.canHost) requireValue(typeof body.hostname === 'string' &&
+        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/i.test(body.hostname), 400)
+      change(owner, () => {
+        query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
+          .run(Number(body.canHost), Math.min(now + 45000, me.expires), me.id)
+        if (body.canHost) query('INSERT OR REPLACE INTO lan_hosts VALUES(?,?)').run(me.id, body.hostname)
+        else query('DELETE FROM lan_hosts WHERE device=?').run(me.id)
+      })
+    } else if (route === 'POST /v1/resolve') {
+      requireValue(typeof body.deviceID === 'string')
+      const host = query(`SELECT d.id, h.hostname FROM devices d JOIN lan_hosts h ON h.device=d.id
+        WHERE d.owner=? AND d.id=? AND d.id<>? AND d.platform='mac' AND d.hosting=1
+        AND d.presence>? AND d.expires>?`).get(owner, body.deviceID.toLowerCase(), me.id, now, now)
+      requireValue(host, 404)
+      return host
     } else if (req.method === 'DELETE' && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)) {
       const target = req.url.split('/').pop().toLowerCase()
       change(owner, () => requireValue(query('DELETE FROM devices WHERE owner=? AND id=?')
