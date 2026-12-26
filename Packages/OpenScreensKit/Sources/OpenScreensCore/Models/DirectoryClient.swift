@@ -49,13 +49,14 @@ public struct DirectoryClient: Sendable {
     }()
 
     private func request<T: Decodable>(_ path: String, method: String, session: DirectorySession? = nil,
-                                       body: Data? = nil, revision: UInt64? = nil) async throws -> T {
+                                       body: Data? = nil, revision: UInt64? = nil, wait: Bool = false) async throws -> T {
         try await beforeRequest?()
         try Task.checkCancellation()
         var req = URLRequest(url: endpoint.appendingPathComponent(path))
         req.httpMethod = method
         req.httpBody = body
         if let revision { req.setValue(String(revision), forHTTPHeaderField: "X-Directory-Revision") }
+        if wait, revision != nil { req.setValue("wait=8", forHTTPHeaderField: "Prefer") }
         if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let session { req.setValue("Bearer " + session.token, forHTTPHeaderField: "Authorization") }
         let (data, response) = try await Self.transport.data(for: req)
@@ -85,10 +86,10 @@ public struct DirectoryClient: Sendable {
     }
 
     /// An older server ignores the revision header and returns a full snapshot.
-    public func changes(_ session: DirectorySession, since revision: UInt64?) async throws -> AccountSnapshot? {
+    public func changes(_ session: DirectorySession, since revision: UInt64?, wait: Bool = false) async throws -> AccountSnapshot? {
         do {
             let result: AccountSnapshot = try await request("devices", method: "GET", session: session,
-                                                            revision: revision)
+                                                            revision: revision, wait: wait)
             guard result.accountID == session.accountID else { throw Failure.wrongAccount }
             return result
         } catch Failure.status(204) where revision != nil {

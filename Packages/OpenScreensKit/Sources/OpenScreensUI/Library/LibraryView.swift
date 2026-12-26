@@ -85,10 +85,7 @@ public struct LibraryView: View {
         #endif
         .task(id: visibleDirectory) {
             guard visibleDirectory != nil else { return }
-            while !Task.isCancelled {
-                await account.readDevices()
-                do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            }
+            await account.watchDevices()
         }
         .task(id: accountPhase) {
             #if os(iOS)

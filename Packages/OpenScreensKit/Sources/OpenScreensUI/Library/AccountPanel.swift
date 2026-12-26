@@ -345,14 +345,30 @@ final class DeviceAccount {
 
     // A visible panel can read more often than we publish presence. Avoid
     // disabling controls or overwriting a newer session during a slow read.
-    func readDevices() async {
+    func watchDevices() async {
+        var wait = false
+        while !Task.isCancelled {
+            let revision = directory?.revision
+            let started = ContinuousClock.now
+            await readDevices(wait: wait)
+            // Re-arm after a change. Pace old servers that ignore Prefer and
+            // avoid tight retries when a foreground operation owns the model.
+            if wait && revision == directory?.revision {
+                do { try await Task.sleep(until: started + .seconds(4), clock: .continuous) }
+                catch { return }
+            }
+            wait = true
+        }
+    }
+
+    private func readDevices(wait: Bool) async {
         guard !busy, let login, let id = directory?.sessionID, readingSession != id else { return }
         readingSession = id
         defer { if readingSession == id { readingSession = nil } }
         let revision = directory?.revision
         do {
             let client = try Self.client(login.server)
-            let snapshot = try await client.changes(login.session, since: revision)
+            let snapshot = try await client.changes(login.session, since: revision, wait: wait)
             guard !Task.isCancelled, !busy, directory?.sessionID == id,
                   directory?.revision == revision else { return }
             // HTTP 204 confirms the cached revision without extending any lease.
@@ -759,10 +775,7 @@ struct AccountPanel: View {
             .navigationTitle("账号与设备")
             .task(id: phase == .active ? account.directory?.sessionID : nil) {
                 guard phase == .active, account.login != nil else { return }
-                while !Task.isCancelled {
-                    await account.readDevices()
-                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                }
+                await account.watchDevices()
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
