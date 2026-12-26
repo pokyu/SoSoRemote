@@ -72,11 +72,22 @@ public struct DirectoryClient: Sendable {
         public let generation: UUID
     }
 
+    public static func validPublicationHost(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let labels: Int
+        if parts.count == 2 && parts[1] == "local" { labels = 1 }
+        else if parts.count == 4 && parts[2] == "ts" && parts[3] == "net" { labels = 2 }
+        else { return false }
+        return parts.prefix(labels).allSatisfy {
+            $0.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?/) != nil
+        }
+    }
+
     public func resolve(_ device: UUID, session: DirectorySession) async throws -> Publication {
         let body = try JSONEncoder().encode(["deviceID": device])
         let address: Publication = try await request("resolve", method: "POST", session: session, body: body)
         guard address.id == device, device != session.deviceID,
-              address.hostname.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.local/) != nil
+              Self.validPublicationHost(address.hostname)
         else { throw URLError(.badServerResponse) }
         return address
     }

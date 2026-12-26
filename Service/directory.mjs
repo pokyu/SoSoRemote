@@ -10,6 +10,15 @@ const derive = promisify(scrypt)
 const digest = token => createHash('sha256').update(token).digest('hex')
 const requireValue = (ok, status = 400) => { if (!ok) throw status }
 
+function validHost(name) {
+  if (typeof name !== 'string') return false
+  const parts = name.split('.')
+  const labels = parts.length === 2 && parts[1] === 'local' ? 1
+    : parts.length === 4 && parts[2] === 'ts' && parts[3] === 'net' ? 2 : 0
+  return labels > 0 && parts.slice(0, labels).every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+}
+
 export function listenerOptions(env) {
   const host = env.DIRECTORY_BIND ?? '127.0.0.1'
   if (!isIP(host)) throw new Error('DIRECTORY_BIND must be a numeric IP address')
@@ -119,8 +128,7 @@ export function directory(file, clock = Date.now, tls) {
     if (expired.get(owner, now)) change(owner, () => purge.run(owner, now))
     if (route === 'POST /v1/heartbeat') {
       requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
-      if (body.canHost) requireValue(typeof body.hostname === 'string' &&
-        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/i.test(body.hostname), 400)
+      if (body.canHost) requireValue(validHost(body.hostname))
       change(owner, () => {
         query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
           .run(Number(body.canHost), Math.min(now + 45000, me.expires), me.id)

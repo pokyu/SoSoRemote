@@ -46,6 +46,22 @@ import Foundation
         precondition(directory.devices.first(where: { $0.id == mac.deviceID })?.name == "办公室 Mac")
         let unchanged = try await client.resolve(mac.deviceID, session: phone)
         precondition(resumed == unchanged)
+        let privateHost = "studio.tail-example.ts.net"
+        for invalid in ["studio.ts.net", "a..ts.net", "a.b.ts.net.attacker.test", "a.b.ts.net:5900",
+                        "a.b.c.ts.net", "a.-b.ts.net", "127.0.0.1", "a.b.ts.net/"] {
+            precondition(!DirectoryClient.validPublicationHost(invalid))
+            do {
+                _ = try await client.snapshot(mac, heartbeat: true, hostname: invalid)
+                fatalError("Invalid publication accepted")
+            } catch DirectoryClient.Failure.status(400) {}
+        }
+        _ = try await client.snapshot(mac, heartbeat: true, hostname: privateHost)
+        let route = try await client.resolve(mac.deviceID, session: pad)
+        precondition(route.hostname == privateHost && route.generation != unchanged.generation)
+        _ = try await client.snapshot(mac, heartbeat: true, hostname: privateHost)
+        let renewed = try await client.resolve(mac.deviceID, session: phone)
+        precondition(route == renewed)
+        print("MagicDNS publication, rotation and refresh passed")
         try await client.remove(mac.deviceID, session: phone)
         do {
             _ = try await client.snapshot(mac)

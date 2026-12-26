@@ -19,16 +19,17 @@ final class DeviceAccount {
     private(set) var storageAvailable = true
     var message: String?
     #if os(macOS)
-    private(set) var publishLAN = false
+    private(set) var publishing = false
+    var useTailscale = false
     private var hostname: String? {
-        guard publishLAN, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
+        guard publishing, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
         return label + ".local"
     }
     func setPublishing(_ enabled: Bool) async {
         guard !busy, login != nil else { return }
-        publishLAN = enabled
-        if enabled && hostname == nil {
-            publishLAN = false
+        publishing = enabled
+        if enabled && !useTailscale && hostname == nil {
+            publishing = false
             message = "无法获取本机局域网名称。"
             return
         }
@@ -85,7 +86,8 @@ final class DeviceAccount {
     private func clear() {
         let status = SecItemDelete(query as CFDictionary)
         #if os(macOS)
-        publishLAN = false
+        publishing = false
+        useTailscale = false
         #endif
         login = nil
         directory = nil
@@ -141,12 +143,27 @@ final class DeviceAccount {
 
     private func sync(_ saved: Login) async throws {
         let client = try DirectoryClient(endpoint: saved.server)
-        let host = hostname
+        var host = hostname
+        var unavailable = false
+        #if os(macOS)
+        if publishing && useTailscale {
+            let devices = try? await TailscaleLocalSource(timeout: .seconds(4)).devices()
+            try Task.checkCancellation()
+            let dns = devices?.first(where: { $0.isSelf && $0.isOnline })?.dnsName.lowercased()
+            if let dns, dns.hasSuffix(".ts.net"), DirectoryClient.validPublicationHost(dns) {
+                host = dns
+            } else {
+                host = nil
+                unavailable = true
+                publishing = false
+            }
+        }
+        #endif
         let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host)
         guard let id = directory?.sessionID else { return }
         _ = directory?.apply(snapshot, sessionID: id)
         lastSync = Date()
-        message = nil
+        message = unavailable ? "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。" : nil
     }
 
     func refresh(force: Bool = false) async {
@@ -226,12 +243,19 @@ struct AccountPanel: View {
                     }
                     #if os(macOS)
                     Section {
+                        Picker("连接网络", selection: Bindable(account).useTailscale) {
+                            Text("局域网").tag(false)
+                            Text("Tailscale 私有网络").tag(true)
+                        }
+                        .disabled(account.publishing)
                         Toggle("允许同账号设备发现这台 Mac", isOn: Binding(
-                            get: { account.publishLAN },
+                            get: { account.publishing },
                             set: { enabled in Task { await account.setPublishing(enabled) } }
                         ))
                     } footer: {
-                        Text("请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址，重启应用后需重新开启。")
+                        Text(account.useTailscale
+                            ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
+                            : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址，重启应用后需重新开启。")
                     }
                     #endif
                     Section("我的设备") {

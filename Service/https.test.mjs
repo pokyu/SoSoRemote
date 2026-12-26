@@ -61,6 +61,9 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
   assert.equal((await call('heartbeat', {canHost:true, hostname:'studio.local'}, mac.token)).status, 200)
   assert.equal((await call('devices', null, pad.token)).value.devices.length, 2)
   assert.equal((await call('resolve', {deviceID:mac.deviceID}, pad.token)).value.hostname, 'studio.local')
+  const dns = 'studio.tail-example.ts.net'
+  assert.equal((await call('heartbeat', {canHost:true, hostname:dns}, mac.token)).status, 200)
+  assert.equal((await call('resolve', {deviceID:mac.deviceID}, pad.token)).value.hostname, dns)
   assert.equal((await call('devices/' + mac.deviceID, null, pad.token)).status, 200)
   assert.equal((await call('devices', null, mac.token)).status, 401)
 })
