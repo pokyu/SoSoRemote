@@ -162,7 +162,18 @@ test('expire old device sessions exactly once without removing offline siblings'
   const before = await call('devices', undefined, phone)
   assert.equal(before.devices.length, 3)
   now++
-  const after = await call('devices', undefined, pad)
+  const conditional = (user, revision) => fetch(base + 'devices', {
+    headers: { authorization: 'Bearer ' + user.token, 'X-Directory-Revision': String(revision) }
+  })
+  const delta = await conditional(pad, before.revision)
+  assert.equal(delta.status, 200)
+  const after = await delta.json()
+  const unchanged = await conditional(pad, after.revision)
+  assert.equal(unchanged.status, 204)
+  assert.equal(await unchanged.text(), '')
+  const revoked = await conditional(mac, after.revision)
+  assert.equal(revoked.status, 401)
+  await revoked.text()
   assert.deepEqual(after.devices.map(d => d.id), [phone.deviceID, pad.deviceID])
   assert.equal(after.revision, before.revision + 1)
   assert.deepEqual(await call('devices', undefined, phone), after)

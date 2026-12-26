@@ -31,8 +31,8 @@ ln -s /Applications "$root/Applications"
 cat >"$root/使用说明.txt" <<'TXT'
 SoSoRemote 本机开发版 · Apple 芯片 · macOS 15 及以上
 拖入 Applications 后打开。此开发版未经公证，部分界面沿用 OpenScreens 名称。
-点击工具栏人像 → 启动本地服务 → 等待运行中 → 创建账号。仅使用测试密码。
-本机与同一台 Mac 的模拟器可用默认地址。退出应用后服务停止，重开需重新启动。
+点击工具栏人像，用默认地址注册或登录。设备会自动加入账号。仅使用测试密码。
+本机与同一台 Mac 的模拟器可用默认地址。退出应用后服务停止，恢复登录时自动启动。
 其他设备需使用独立的 HTTPS 账号服务。本地服务不向局域网或公网开放。
 测试数据位于 ~/Library/Application Support/dev.pokyu.sosoremote/directory.sqlite
 TXT

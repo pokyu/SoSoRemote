@@ -260,6 +260,11 @@ export function directory(file, clock = Date.now, tls) {
       return { removed: target }
     } else requireValue(route === 'GET /v1/devices', 404)
     const { revision } = query('SELECT revision FROM accounts WHERE id=?').get(owner)
+    // Only skip a read after authenticating and purging expired memberships.
+    if (route === 'GET /v1/devices' && req.headers['x-directory-revision'] === String(revision)) {
+      res.statusCode = 204
+      return
+    }
     const devices = query('SELECT id,name,platform,hosting,presence,expires FROM devices WHERE owner=? ORDER BY rowid')
       .all(owner).map(({ id, name, platform, hosting, presence, expires }) =>
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),

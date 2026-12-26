@@ -177,6 +177,9 @@ import Foundation
         let snapshot = try await client.snapshot(pad)
         precondition(directory.apply(snapshot, sessionID: directory.sessionID))
         precondition(directory.devices.count == 3)
+        let unchangedList = try await client.changes(pad, since: directory.revision)
+        precondition(unchangedList == nil)
+        print("Swift conditional directory read passed")
         for device in directory.devices {
             precondition(device.lastSeenAt?.addingTimeInterval(45) == device.onlineUntil)
             precondition(device.displayCode == String(device.id.uuidString.prefix(8)))
@@ -188,7 +191,9 @@ import Foundation
         let oldDevice = try JSONDecoder().decode(AccountDevice.self, from: legacy)
         precondition(oldDevice.lastSeenAt == nil && oldDevice.id == mac.deviceID)
         let renamed = try await client.rename(mac.deviceID, name: "办公室 Mac", session: phone)
-        let observed = try await client.snapshot(pad)
+        guard let observed = try await client.changes(pad, since: directory.revision) else {
+            fatalError("Missed remote rename")
+        }
         precondition(renamed.revision == observed.revision)
         precondition(directory.apply(observed, sessionID: directory.sessionID))
         precondition(directory.devices.first(where: { $0.id == mac.deviceID })?.name == "办公室 Mac")

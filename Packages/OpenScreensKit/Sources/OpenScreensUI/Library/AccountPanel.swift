@@ -291,8 +291,8 @@ final class DeviceAccount {
         guard !busy, let login, let id = directory?.sessionID else { return }
         do {
             let client = try Self.client(login.server)
-            let snapshot = try await client.snapshot(login.session)
-            guard !Task.isCancelled, !busy else { return }
+            guard let snapshot = try await client.changes(login.session, since: directory?.revision),
+                  !Task.isCancelled, !busy else { return }
             apply(snapshot, sessionID: id)
         } catch {
             guard !Task.isCancelled, !busy, directory?.sessionID == id else { return }
