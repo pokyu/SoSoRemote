@@ -13,7 +13,15 @@ import Foundation
         let pad = try await join(.iPad)
         _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local")
         let address = try await client.resolve(mac.deviceID, session: phone)
-        precondition(address == "studio.local")
+        precondition(address.hostname == "studio.local")
+        _ = try await client.snapshot(mac, heartbeat: false)
+        do {
+            _ = try await client.resolve(mac.deviceID, session: phone)
+            fatalError("Disabled publication still resolved")
+        } catch DirectoryClient.Failure.status(404) {}
+        _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local")
+        let resumed = try await client.resolve(mac.deviceID, session: phone)
+        precondition(resumed != address)
         var directory = AccountDirectory(accountID: pad.accountID)
         let snapshot = try await client.snapshot(pad)
         precondition(directory.apply(snapshot, sessionID: directory.sessionID))

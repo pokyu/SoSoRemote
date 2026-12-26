@@ -19,6 +19,8 @@ export function directory(file, clock = Date.now) {
       hosting INTEGER, token TEXT UNIQUE, expires INTEGER, presence INTEGER);
     CREATE TABLE IF NOT EXISTS lan_hosts(
       device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, hostname TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS publications(
+      device TEXT PRIMARY KEY REFERENCES lan_hosts(device) ON DELETE CASCADE, generation TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS by_owner ON devices(owner);
   `)
   const query = sql => db.prepare(sql)
@@ -85,12 +87,18 @@ export function directory(file, clock = Date.now) {
       change(owner, () => {
         query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
           .run(Number(body.canHost), Math.min(now + 45000, me.expires), me.id)
-        if (body.canHost) query('INSERT OR REPLACE INTO lan_hosts VALUES(?,?)').run(me.id, body.hostname)
-        else query('DELETE FROM lan_hosts WHERE device=?').run(me.id)
+        if (body.canHost) {
+          const previous = query('SELECT hostname FROM lan_hosts WHERE device=?').get(me.id)
+          if (previous?.hostname !== body.hostname || me.presence <= now) {
+            query('INSERT OR REPLACE INTO lan_hosts VALUES(?,?)').run(me.id, body.hostname)
+          }
+          query('INSERT OR IGNORE INTO publications VALUES(?,?)').run(me.id, randomUUID())
+        } else query('DELETE FROM lan_hosts WHERE device=?').run(me.id)
       })
     } else if (route === 'POST /v1/resolve') {
       requireValue(typeof body.deviceID === 'string')
-      const host = query(`SELECT d.id, h.hostname FROM devices d JOIN lan_hosts h ON h.device=d.id
+      const host = query(`SELECT d.id, h.hostname, p.generation FROM devices d JOIN lan_hosts h ON h.device=d.id
+        JOIN publications p ON p.device=d.id
         WHERE d.owner=? AND d.id=? AND d.id<>? AND d.platform='mac' AND d.hosting=1
         AND d.presence>? AND d.expires>?`).get(owner, body.deviceID.toLowerCase(), me.id, now, now)
       requireValue(host, 404)

@@ -38,7 +38,13 @@ final class DeviceAccount {
     private var hostname: String? { nil }
     #endif
 
-    func resolve(_ device: AccountDevice) async -> ConnectionTarget? {
+    struct Destination {
+        let publication: DirectoryClient.Publication
+        let deviceID: UUID
+        let name: String
+    }
+
+    func resolve(_ device: AccountDevice) async -> Destination? {
         guard !busy, let login else { return nil }
         busy = true
         defer { busy = false }
@@ -46,7 +52,7 @@ final class DeviceAccount {
             let client = try DirectoryClient(endpoint: login.server)
             let host = try await client.resolve(device.id, session: login.session)
             message = nil
-            return ConnectionTarget(host: host, name: device.name)
+            return Destination(publication: host, deviceID: login.session.deviceID, name: device.name)
         } catch DirectoryClient.Failure.status(404) {
             message = "设备已离线或停止共享，请刷新设备。"
         } catch { report(error) }
@@ -168,7 +174,7 @@ final class DeviceAccount {
 struct AccountPanel: View {
     @Environment(\.dismiss) private var dismiss
     let account: DeviceAccount
-    let connect: (ConnectionTarget) -> Void
+    let connect: (DeviceAccount.Destination) -> Void
     @State private var email = ""
     @State private var password = ""
     @State private var name = ""

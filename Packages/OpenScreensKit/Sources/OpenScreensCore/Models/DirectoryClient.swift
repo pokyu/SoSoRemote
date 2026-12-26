@@ -31,6 +31,7 @@ public struct DirectoryClient: Sendable {
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 15
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
@@ -65,14 +66,19 @@ public struct DirectoryClient: Sendable {
         return result
     }
 
-    public func resolve(_ device: UUID, session: DirectorySession) async throws -> String {
-        struct Address: Decodable { let id: UUID; let hostname: String }
+    public struct Publication: Decodable, Sendable, Equatable {
+        public let id: UUID
+        public let hostname: String
+        public let generation: UUID
+    }
+
+    public func resolve(_ device: UUID, session: DirectorySession) async throws -> Publication {
         let body = try JSONEncoder().encode(["deviceID": device])
-        let address: Address = try await request("resolve", method: "POST", session: session, body: body)
+        let address: Publication = try await request("resolve", method: "POST", session: session, body: body)
         guard address.id == device, device != session.deviceID,
               address.hostname.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.local/) != nil
         else { throw URLError(.badServerResponse) }
-        return address.hostname
+        return address
     }
 
     public func remove(_ device: UUID, session: DirectorySession) async throws {

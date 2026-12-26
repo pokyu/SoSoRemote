@@ -560,6 +560,35 @@ public final class SessionManager {
         if let saved = library.existingComputer(host: target.host, port: target.port) {
             return open(saved)
         }
+        return openTemporary(target)
+    }
+
+    @ObservationIgnored private var accountChecks: [UUID: Task<Void, Never>] = [:]
+
+    // Keep directory sessions separate from manually saved connections,
+    // including saved passwords and tunnels at the same Bonjour name.
+    func openAccount(_ destination: DeviceAccount.Destination) -> RemoteSession? {
+        guard let login = DeviceAccount.shared.login, login.session.deviceID == destination.deviceID,
+              let client = try? DirectoryClient(endpoint: login.server) else { return nil }
+        let publication = destination.publication
+        let session = openTemporary(ConnectionTarget(host: publication.hostname, name: destination.name))
+        accountChecks[session.id] = Task { @MainActor [weak self, weak session] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(5))
+                    guard DeviceAccount.shared.login?.session.deviceID == destination.deviceID,
+                          try await client.resolve(publication.id, session: login.session) == publication
+                    else { break }
+                } catch { break }
+            }
+            guard !Task.isCancelled, let self, let session,
+                  self.sessions.contains(where: { $0 === session }) else { return }
+            self.close(session)
+        }
+        return session
+    }
+
+    private func openTemporary(_ target: ConnectionTarget) -> RemoteSession {
         var computer = Computer(
             name: target.name ?? "",
             host: target.host,
@@ -597,6 +626,7 @@ public final class SessionManager {
     ///   ``RemoteSession/end()`` does.
     @discardableResult
     public func close(_ session: RemoteSession) -> Task<Void, Never>? {
+        accountChecks.removeValue(forKey: session.id)?.cancel()
         let last = session.end()
         if !session.isSaved {
             credentials.deleteAll(for: session.computer.id)

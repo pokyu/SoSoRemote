@@ -17,7 +17,7 @@ public struct LibraryView: View {
     @State private var taggingComputer: Computer?
     @State private var collapsedTagSections: Set<String> = []
     @Environment(\.scenePhase) private var accountPhase
-    @State private var accountTarget: ConnectionTarget?
+    @State private var accountTarget: DeviceAccount.Destination?
     @State private var showsAccount = false
     private let account = DeviceAccount.shared
     @State private var showsQuickConnect = false
@@ -60,8 +60,8 @@ public struct LibraryView: View {
         .sheet(isPresented: $showsAccount, onDismiss: {
             guard let target = accountTarget else { return }
             accountTarget = nil
-            guard !model.isLocked else { return }
-            connect(to: target)
+            guard !model.isLocked, let session = model.sessions.openAccount(target) else { return }
+            present(session)
         }) {
             AccountPanel(account: account) { target in
                 guard showsAccount, !model.isLocked else { return }
