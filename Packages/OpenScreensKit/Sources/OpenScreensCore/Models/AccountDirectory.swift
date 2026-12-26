@@ -8,6 +8,8 @@ public struct AccountDevice: Codable, Equatable, Identifiable, Sendable {
     public let platform: Platform
     public let canHost: Bool
     public let onlineUntil: Date
+    public private(set) var lastSeenAt: Date? = nil
+    public var displayCode: String { String(id.uuidString.prefix(8)) }
 }
 
 public struct AccountSnapshot: Codable, Sendable {

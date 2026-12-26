@@ -356,8 +356,14 @@ struct AccountPanel: View {
                                             .frame(width: 28)
                                         VStack(alignment: .leading) {
                                             Text(device.name).font(.headline)
-                                            Text(device.onlineUntil > time.date ? "在线" : "离线")
+                                            let online = device.onlineUntil > time.date
+                                            Text((online ? "在线" : "离线") + " · " + device.displayCode)
                                                 .foregroundStyle(.secondary).font(.caption)
+                                                .monospacedDigit()
+                                            if !online, let seen = device.lastSeenAt {
+                                                Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))
+                                                    .foregroundStyle(.secondary).font(.caption2)
+                                            }
                                         }
                                         Spacer()
                                         if device.id == login.session.deviceID { Text("本机") }
@@ -455,6 +461,8 @@ struct AccountPanel: View {
                 get: { removal != nil }, set: { if !$0 { removal = nil } }
             ), titleVisibility: .visible, presenting: removal) { device in
                 Button("移除 " + device.name, role: .destructive) { Task { await account.remove(device.id) } }
+            } message: { device in
+                Text("设备编号 " + device.displayCode + "。移除后该设备需要重新登录。")
             }
         }
         #if os(macOS)

@@ -118,7 +118,16 @@ import Foundation
         let snapshot = try await client.snapshot(pad)
         precondition(directory.apply(snapshot, sessionID: directory.sessionID))
         precondition(directory.devices.count == 3)
+        for device in directory.devices {
+            precondition(device.lastSeenAt?.addingTimeInterval(45) == device.onlineUntil)
+            precondition(device.displayCode == String(device.id.uuidString.prefix(8)))
+        }
         precondition(directory.availableHosts(excluding: pad.deviceID, at: Date()).map(\.id) == [mac.deviceID])
+        let legacy = Data("""
+        {"id":"\(mac.deviceID)","platform":"mac","name":"Studio","canHost":true,"onlineUntil":0}
+        """.utf8)
+        let oldDevice = try JSONDecoder().decode(AccountDevice.self, from: legacy)
+        precondition(oldDevice.lastSeenAt == nil && oldDevice.id == mac.deviceID)
         let renamed = try await client.rename(mac.deviceID, name: "办公室 Mac", session: phone)
         let observed = try await client.snapshot(pad)
         precondition(renamed.revision == observed.revision)

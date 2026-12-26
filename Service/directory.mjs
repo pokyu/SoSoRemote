@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 
+const leaseMs = 45000
+const timestamp = ms => new Date(ms).toISOString().split('.')[0] + 'Z'
 const derive = promisify(scrypt)
 const digest = token => createHash('sha256').update(token).digest('hex')
 const requireValue = (ok, status = 400) => { if (!ok) throw status }
@@ -117,7 +119,7 @@ export function directory(file, clock = Date.now, tls) {
           .run(accountID, email, salt, key).changes, 409)
         if (!register) purge.run(accountID, now)
         query('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)').run(deviceID, accountID,
-          name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + 45000)
+          name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + leaseMs)
       })
       return { accountID, deviceID, token }
     }
@@ -131,7 +133,7 @@ export function directory(file, clock = Date.now, tls) {
       if (body.canHost) requireValue(validHost(body.hostname))
       change(owner, () => {
         query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
-          .run(Number(body.canHost), Math.min(now + 45000, me.expires), me.id)
+          .run(Number(body.canHost), Math.min(now + leaseMs, me.expires), me.id)
         if (body.canHost) {
           const previous = query('SELECT hostname FROM lan_hosts WHERE device=?').get(me.id)
           if (previous?.hostname !== body.hostname || me.presence <= now) {
@@ -161,9 +163,11 @@ export function directory(file, clock = Date.now, tls) {
       return { removed: target }
     } else requireValue(route === 'GET /v1/devices', 404)
     const { revision } = query('SELECT revision FROM accounts WHERE id=?').get(owner)
-    const devices = query('SELECT id,name,platform,hosting,presence FROM devices WHERE owner=? ORDER BY rowid')
-      .all(owner).map(({ id, name, platform, hosting, presence }) =>
-        ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: new Date(presence).toISOString().split(".")[0] + "Z" }))
+    const devices = query('SELECT id,name,platform,hosting,presence,expires FROM devices WHERE owner=? ORDER BY rowid')
+      .all(owner).map(({ id, name, platform, hosting, presence, expires }) =>
+        ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
+           // A lease capped by session expiry has no recoverable start time.
+           lastSeenAt: presence < expires ? timestamp(presence - leaseMs) : null }))
     return { accountID: owner, revision, devices }
   }
   const respond = async (req, res) => {

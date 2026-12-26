@@ -57,10 +57,14 @@ test('account isolation, presence, revocation and expiry', async t => {
   assert.equal(snapshot.devices[0].token, undefined)
   assert.equal((await read(other)).devices.length, 1)
   await remove(other, 404)
+  const seen = snapshot.devices[0].lastSeenAt
+  assert.equal(Date.parse(seen), Math.floor(now / 1000) * 1000)
   now += 46000
+  assert.equal((await read(phone)).devices[0].lastSeenAt, seen)
   assert.ok(Date.parse((await read(phone)).devices[0].onlineUntil) < now)
   await resolve(phone, 404)
   await publish()
+  assert.equal(Date.parse((await read(phone)).devices[0].lastSeenAt), Date.parse(seen) + 46000)
   assert.notEqual((await resolve(phone)).generation, second.generation)
   await remove(phone)
   await resolve(phone, 404)
@@ -153,6 +157,8 @@ test('expire old device sessions exactly once without removing offline siblings'
   const phone = await call('login', {...form, platform:'iPhone'})
   const pad = await call('login', {...form, platform:'iPad'})
   now += 29 * day - 1
+  const capped = await call('heartbeat', {canHost:true, hostname:'studio.local'}, mac)
+  assert.equal(capped.devices[0].lastSeenAt, null)
   const before = await call('devices', undefined, phone)
   assert.equal(before.devices.length, 3)
   now++
