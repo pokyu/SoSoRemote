@@ -269,6 +269,24 @@ final class DeviceAccount {
         } catch { report(error) }
     }
 
+    func revokeOthers(membership: String, local: UUID) async {
+        guard let login, login.session.deviceID == local, !busy, let sessionID = directory?.sessionID else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let client = try DirectoryClient(endpoint: login.server)
+            let updated = try await client.revokeOthers(membership: membership, session: login.session)
+            guard apply(updated, sessionID: sessionID) else {
+                message = "请刷新设备列表以确认退出结果。"
+                return
+            }
+            accountSessions.revokeAll()
+            message = nil
+        } catch DirectoryClient.Failure.status(409) {
+            message = "设备列表已变化，未退出其他设备。请刷新后重新确认。"
+        } catch { report(error) }
+    }
+
     func remove(_ id: UUID) async {
         guard let login, !busy else { return }
         busy = true
@@ -310,6 +328,12 @@ struct AccountPanel: View {
     @State private var register = false
     @State private var editingDevice: AccountDevice?
     @State private var removal: AccountDevice?
+    private struct OtherDevices {
+        let membership: String
+        let local: UUID
+        let count: Int
+    }
+    @State private var otherDevices: OtherDevices?
     @State private var confirmForget = false
 
     var body: some View {
@@ -407,6 +431,22 @@ struct AccountPanel: View {
                             }
                         }
                         Button("刷新设备") { Task { await account.refresh(force: true) } }
+                    }
+                    if let directory = account.directory, let membership = directory.membership,
+                       directory.devices.count > 1 {
+                        Button("退出其他设备", role: .destructive) {
+                            otherDevices = OtherDevices(membership: membership, local: login.session.deviceID,
+                                                        count: directory.devices.count - 1)
+                        }
+                        .confirmationDialog("仅保留本机登录？", isPresented: Binding(
+                            get: { otherDevices != nil }, set: { if !$0 { otherDevices = nil } }
+                        ), titleVisibility: .visible, presenting: otherDevices) { selection in
+                            Button("确认退出其他设备", role: .destructive) {
+                                Task { await account.revokeOthers(membership: selection.membership, local: selection.local) }
+                            }
+                        } message: { selection in
+                            Text("其他 \(selection.count) 台设备将退出账号，相关远控会话会断开。")
+                        }
                     }
                     Button("退出登录并移除本机", role: .destructive) {
                         Task { await account.remove(login.session.deviceID) }

@@ -16,6 +16,7 @@ public struct AccountSnapshot: Codable, Sendable {
     public let accountID: UUID
     public let revision: UInt64
     public let devices: [AccountDevice]
+    public private(set) var membership: String? = nil
 }
 
 /// Create a new directory on sign-in. Bind callbacks to that sign-in's
@@ -23,6 +24,7 @@ public struct AccountSnapshot: Codable, Sendable {
 public struct AccountDirectory: Sendable {
     public let accountID: UUID
     public let sessionID = UUID()
+    public private(set) var membership: String?
     public private(set) var revision: UInt64?
     public private(set) var devices: [AccountDevice] = []
 
@@ -35,6 +37,7 @@ public struct AccountDirectory: Sendable {
               Set(snapshot.devices.map(\.id)).count == snapshot.devices.count,
               snapshot.devices.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return false }
+        membership = snapshot.membership
         devices = snapshot.devices
         revision = snapshot.revision
         return true

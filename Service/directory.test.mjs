@@ -174,3 +174,42 @@ test('expire old device sessions exactly once without removing offline siblings'
   assert.deepEqual(restored.devices.map(d => d.id), [fresh.deviceID])
   assert.equal(restored.revision, after.revision + 1)
 })
+
+test('revoke other logins atomically, scoped to the confirmed membership and caller', async t => {
+  const server = directory(':memory:').listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  async function call(path, body, user, status = 200) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path, {
+      method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+      headers: user ? {authorization: 'Bearer ' + user.token} : {}
+    })
+    assert.equal(res.status, status)
+    return res.json()
+  }
+  const form = {email:'batch@example.org', password:'temporary-test-secret', name:'Studio', platform:'mac'}
+  const mac = await call('register', form)
+  const phone = await call('login', {...form, platform:'iPhone'})
+  const other = await call('register', {...form, email:'separate@example.org'})
+  const path = 'devices/revoke-others'
+  const stale = await call('devices', undefined, phone)
+  const pad = await call('login', {...form, platform:'iPad'})
+  await call(path, {membership:stale.membership, keep:phone.deviceID}, phone, 409)
+  const current = await call('devices', undefined, pad)
+  assert.equal(current.devices.length, 3)
+  const body = {membership:current.membership, keep:phone.deviceID}
+  await call(path, body, undefined, 401)
+  await call(path, body, mac, 400)
+  await call(path, {...body, keep:other.deviceID}, other, 409)
+  const before = await call('heartbeat', {canHost:true, hostname:'studio.local'}, mac)
+  assert.equal(current.membership, before.membership)
+  const result = await call(path, body, phone)
+  assert.equal(result.revision, before.revision + 1)
+  assert.deepEqual(result.devices.map(d => d.id), [phone.deviceID])
+  await call('devices', undefined, mac, 401)
+  await call('devices', undefined, pad, 401)
+  await call('resolve', {deviceID:mac.deviceID}, phone, 404)
+  await call(path, body, phone, 409)
+  assert.deepEqual(await call('devices', undefined, phone), result)
+  assert.equal((await call('devices', undefined, other)).devices[0].id, other.deviceID)
+})

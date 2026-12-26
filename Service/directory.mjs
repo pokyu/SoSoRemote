@@ -48,6 +48,8 @@ export function directory(file, clock = Date.now, tls) {
     CREATE INDEX IF NOT EXISTS by_owner_expiry ON devices(owner, expires);
   `)
   const query = sql => db.prepare(sql)
+  const membership = owner => digest(JSON.stringify(
+    query('SELECT id FROM devices WHERE owner=? ORDER BY id').all(owner).map(d => d.id)))
   // All mutations are synchronous after authentication. Publish one revision per change.
   function change(owner, mutate) {
     db.exec('BEGIN IMMEDIATE')
@@ -142,6 +144,12 @@ export function directory(file, clock = Date.now, tls) {
           query('INSERT OR IGNORE INTO publications VALUES(?,?)').run(me.id, randomUUID())
         } else query('DELETE FROM lan_hosts WHERE device=?').run(me.id)
       })
+    } else if (route === 'POST /v1/devices/revoke-others') {
+      requireValue(typeof body.membership === 'string' && typeof body.keep === 'string' && body.keep.toLowerCase() === me.id)
+      change(owner, () => {
+        requireValue(body.membership === membership(owner), 409)
+        query('DELETE FROM devices WHERE owner=? AND id<>?').run(owner, me.id)
+      })
     } else if (route === 'POST /v1/resolve') {
       requireValue(typeof body.deviceID === 'string')
       const host = query(`SELECT d.id, h.hostname, p.generation FROM devices d JOIN lan_hosts h ON h.device=d.id
@@ -168,7 +176,7 @@ export function directory(file, clock = Date.now, tls) {
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
            // A lease capped by session expiry has no recoverable start time.
            lastSeenAt: presence < expires ? timestamp(presence - leaseMs) : null }))
-    return { accountID: owner, revision, devices }
+    return { accountID: owner, revision, devices, membership: membership(owner) }
   }
   const respond = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')

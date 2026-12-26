@@ -372,6 +372,17 @@ extension LibraryUITests {
             app.buttons["移除"].firstMatch.tap()
             app.buttons["移除 TestPhoneOffice"].firstMatch.tap()
             XCTAssertTrue(renamed.waitForNonExistence(timeout: 6))
+            for label in ["SecondPhone", "SecondMac"] {
+                _ = try await directoryRequest("login", ["email": "ui@example.org", "password": "TemporaryTest123",
+                    "platform": label == "SecondMac" ? "mac" : "iPhone", "name": label])
+            }
+            let second = app.staticTexts["SecondMac"].firstMatch
+            XCTAssertTrue(second.waitForExistence(timeout: 10))
+            app.buttons["退出其他设备"].firstMatch.tap()
+            app.buttons["确认退出其他设备"].firstMatch.tap()
+            XCTAssertTrue(second.waitForNonExistence(timeout: 6))
+            XCTAssertFalse(app.staticTexts["SecondPhone"].firstMatch.exists)
+            XCTAssertTrue(app.staticTexts[local].firstMatch.exists)
             app.buttons["退出登录并移除本机"].firstMatch.tap()
             XCTAssertTrue(email.waitForExistence(timeout: 6))
         }

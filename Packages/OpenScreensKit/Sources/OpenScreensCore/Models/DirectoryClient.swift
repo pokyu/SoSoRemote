@@ -136,6 +136,15 @@ public struct DirectoryClient: Sendable {
         return snapshot
     }
 
+    public func revokeOthers(membership: String, session: DirectorySession) async throws -> AccountSnapshot {
+        let body = try JSONEncoder().encode(["membership": membership, "keep": session.deviceID.uuidString])
+        let result: AccountSnapshot = try await request("devices/revoke-others", method: "POST",
+                                                        session: session, body: body)
+        guard result.accountID == session.accountID, result.devices.map(\.id) == [session.deviceID]
+        else { throw URLError(.badServerResponse) }
+        return result
+    }
+
     public func remove(_ device: UUID, session: DirectorySession) async throws {
         struct Receipt: Decodable { let removed: UUID }
         let receipt: Receipt = try await request("devices/" + device.uuidString, method: "DELETE", session: session)
