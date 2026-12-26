@@ -202,3 +202,58 @@ private struct SimulatedFace {
         return false
     }
 }
+
+#if targetEnvironment(simulator)
+extension LibraryUITests {
+    func testAccountDirectory() throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
+        continueAfterFailure = false
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let local = phone ? "TestPhone" : "TestPad"
+        func panel() {
+            app.launch()
+            let button = app.buttons["account.devices"].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 12))
+            button.tap()
+        }
+        panel()
+        let email = app.textFields["邮箱"].firstMatch
+        XCTAssertTrue(email.waitForExistence(timeout: 6))
+        if phone { app.buttons["创建账号"].firstMatch.tap() }
+        email.tap()
+        email.typeText("ui@example.org")
+        let password = app.secureTextFields.firstMatch
+        password.tap()
+        password.typeText("TemporaryTest123")
+        let name = app.textFields["本机名称"].firstMatch
+        name.tap()
+        name.typeText(local)
+        let submit = app.buttons[phone ? "注册并加入本机" : "登录并加入本机"].firstMatch
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        XCTAssertTrue(app.staticTexts[local].firstMatch.waitForExistence(timeout: 8))
+        app.terminate()
+        panel()
+        XCTAssertTrue(app.staticTexts[local].firstMatch.waitForExistence(timeout: 8))
+        if !phone {
+            XCTAssertTrue(app.staticTexts["TestPhone"].firstMatch.exists)
+            app.buttons["管理 TestPhone"].firstMatch.tap()
+            app.buttons["重命名"].firstMatch.tap()
+            let field = app.textFields["account.rename"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            field.typeText("Office")
+            XCTAssertEqual(field.value as? String, "TestPhoneOffice")
+            app.buttons["保存"].firstMatch.tap()
+            let renamed = app.staticTexts["TestPhoneOffice"].firstMatch
+            XCTAssertTrue(renamed.waitForExistence(timeout: 6))
+            app.buttons["管理 TestPhoneOffice"].firstMatch.tap()
+            app.buttons["移除"].firstMatch.tap()
+            app.buttons["移除 TestPhoneOffice"].firstMatch.tap()
+            XCTAssertTrue(renamed.waitForNonExistence(timeout: 6))
+            app.buttons["退出登录并移除本机"].firstMatch.tap()
+            XCTAssertTrue(email.waitForExistence(timeout: 6))
+        }
+    }
+}
+#endif

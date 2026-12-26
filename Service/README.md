@@ -33,3 +33,7 @@ scripts/check-local-mac.sh /tmp/SoSoRemote.dmg
 ## 跨设备联调
 
 请参考 [HTTPS 账号服务部署](HTTPS.md)。
+
+## 双模拟器界面回归
+
+在 Apple Silicon Mac 上使用空闲的本机 8787 端口，执行 `scripts/check-account-ui.sh <iPhone 模拟器 UDID> <iPad 模拟器 UDID>`。测试使用独立应用标识、临时数据库和示例邮箱。手机注册、重启恢复账号后，平板登录同一账号并重启，再修改手机名称、移除手机和退出平板。脚本验证设备表清空。该流程不连接实际的屏幕共享主机。

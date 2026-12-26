@@ -198,7 +198,6 @@ struct AccountPanel: View {
     @State private var server = "http://127.0.0.1:8787"
     @State private var register = false
     @State private var editingDevice: AccountDevice?
-    @State private var newName = ""
     @State private var removal: AccountDevice?
 
     var body: some View {
@@ -264,7 +263,6 @@ struct AccountPanel: View {
                                         }
                                         Menu {
                                             Button("重命名", systemImage: "pencil") {
-                                                newName = device.name
                                                 editingDevice = device
                                             }
                                             if device.id != login.session.deviceID {
@@ -316,16 +314,8 @@ struct AccountPanel: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
-            .alert("重命名设备", isPresented: Binding(
-                get: { editingDevice != nil }, set: { if !$0 { editingDevice = nil } }
-            ), presenting: editingDevice) { device in
-                TextField("设备名称", text: $newName)
-                let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                Button("保存") { Task { await account.rename(device.id, name: trimmed) } }
-                    .disabled(trimmed.isEmpty || trimmed.utf16.count > 80 || trimmed == device.name || account.busy)
-                Button("取消", role: .cancel) {}
-            } message: { _ in
-                Text("同一账号的所有设备都会看到新名称。")
+            .sheet(item: $editingDevice) { device in
+                RenameAccountDevice(account: account, device: device)
             }
             .confirmationDialog("从账号移除此设备？", isPresented: Binding(
                 get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -335,6 +325,57 @@ struct AccountPanel: View {
         }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 480)
+        #endif
+    }
+}
+
+private struct RenameAccountDevice: View {
+    @Environment(\.dismiss) private var dismiss
+    let account: DeviceAccount
+    let device: AccountDevice
+    @State private var name: String
+    @FocusState private var focused: Bool
+
+    init(account: DeviceAccount, device: AccountDevice) {
+        self.account = account
+        self.device = device
+        _name = State(initialValue: device.name)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("设备名称", text: $name)
+                        .accessibilityIdentifier("account.rename")
+                        .autocorrectionDisabled()
+                        .focused($focused)
+                } footer: {
+                    Text("同一账号的所有设备都会看到新名称。")
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("重命名设备")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Task { await account.rename(device.id, name: value) }
+                        dismiss()
+                    }
+                    .disabled(account.busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || name.utf16.count > 80 || name == device.name)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        #if os(macOS)
+        .frame(width: 400, height: 200)
+        #else
+        .presentationDetents([.medium, .large])
         #endif
     }
 }
