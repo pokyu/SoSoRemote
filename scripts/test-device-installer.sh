@@ -122,4 +122,37 @@ check_run '' '1' y 0 'probe,build AA,check AA,install AA' 'https://directory.exa
 check_run '' '1' y 0 'probe,build AA,check AA,install AA' 'https://alt.example.org'
 echo http://invalid.example.org > 账号服务.txt
 check_run '' '1' y 1 ''
-echo '27 installer cases passed'
+rm 账号服务.txt
+record="$HOME/Library/Application Support/SoSoRemote/Installer/last-install"
+test ! -e "$record"
+url=https://directory.example.org/team
+both='probe,build AA,check AA,install AA,build CC,check CC,install CC'
+check_run '' '1 2' s 0 "$both" "$url"
+test "$(stat -f %Lp "$record")" = 600
+printf '%s\n' "$DEVELOPMENT_TEAM" "$url" AA CC | cmp - "$record"
+# On repeat, the second prompt is the installation confirmation.
+check_run '' r '' 0 '' "$url" single n
+check_run '' r '' 0 "$both" "$url" single y
+check_run install-AA 1 s 1 'build AA,check AA,install AA'
+printf '%s\n' "$DEVELOPMENT_TEAM" "$url" AA CC | cmp - "$record"
+echo https://alt.example.org > 账号服务.txt
+check_run '' r '' 1 '' "$url" single y
+echo "$url" > 账号服务.txt
+DEVELOPMENT_TEAM=B123456789 check_run '' r '' 1 '' "$url" single y
+sed -i '' 's/"udid":"AA"/"udid":"DD"/' usr/bin/xcrun
+check_run '' r '' 1 '' "$url" single y
+sed -i '' 's/"udid":"CC"/"udid":"AA"/;s/"udid":"DD"/"udid":"CC"/' usr/bin/xcrun
+check_run '' r '' 0 "$both" "$url" single y
+rm 账号服务.txt
+check_run '' 1 s 0 'build CC,check CC,install CC'
+check_run '' r '' 0 'build CC,check CC,install CC' '' single y
+check_run '' d '' 0 ''
+test ! -e "$record"
+check_run '' r '' 1 ''
+check_run '' 1 s 0 'build CC,check CC,install CC'
+sed -i '' 's/"paired"/"unpaired"/g' usr/bin/xcrun
+check_run '' r '' 1 ''
+test -f "$record"
+check_run '' d '' 0 ''
+test ! -e "$record"
+echo '42 installer cases passed'

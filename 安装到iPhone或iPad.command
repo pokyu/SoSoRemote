@@ -20,10 +20,50 @@ for device in json.load(open(sys.argv[1]))['result']['devices']:
     if not udid: continue
     print(udid, hardware.get('marketingName',''), device['deviceProperties'].get('name','').replace('\n',' '))
 PY
+settings="$HOME/Library/Application Support/SoSoRemote/Installer"
+saved="$settings/last-install"
+if [[ ! -s "$work/targets" && -f "$saved" ]]; then
+    echo '未找到配对的 iPhone 或 iPad。'
+    read -r -p '输入 d 清除本机安装记录，其他输入退出：' choice
+    if [[ "$choice" == d ]]; then
+        rm -f "$saved"
+        echo '已清除本机安装记录。'
+        exit 0
+    fi
+    exit 1
+fi
 if [[ ! -s "$work/targets" ]]; then echo '未找到配对的 iPhone 或 iPad。请在 Xcode 的 Devices and Simulators 确认设备可用。'; exit 1; fi
 cat -n "$work/targets"
+repeat=0
+if [[ -f "$saved" ]]; then
+    echo '输入 r 复用上次保存的设备、团队和服务地址，输入 d 删除记录。'
+fi
 read -r -a numbers -p '输入设备序号，多台用空格分隔（例如 1 2）：'
 [[ ${#numbers[@]} -gt 0 ]] || exit 1
+if [[ ${#numbers[@]} == 1 && ${numbers[0]} == d ]]; then
+    rm -f "$saved"
+    echo '已清除本机安装记录。'
+    exit 0
+fi
+if [[ ${#numbers[@]} == 1 && ${numbers[0]} == r ]]; then
+    [[ -f "$saved" ]] || { echo '没有保存过安装记录。'; exit 1; }
+    repeat=1
+    numbers=()
+    {
+        IFS= read -r team
+        IFS= read -r directory
+        while IFS= read -r id; do
+            [[ "$id" =~ ^[A-Fa-f0-9-]+$ ]] || exit 1
+            index=$(awk -v id="$id" '("id" $1)==("id" id) {print NR; exit}' "$work/targets")
+            [[ -n "$index" ]] || { echo "上次选择的设备 $id 未配对或不可用，请重新选择。"; exit 1; }
+            numbers+=("$index")
+        done
+    } < "$saved"
+    [[ ${#numbers[@]} -gt 0 ]] || exit 1
+    if [[ -n "${DEVELOPMENT_TEAM:-}" && "$DEVELOPMENT_TEAM" != "$team" ]]; then
+        echo '开发团队已变化，请重新选择设备和团队。'; exit 1
+    fi
+fi
 targets=()
 echo '本次安装设备'
 for number in "${numbers[@]}"; do
@@ -36,10 +76,17 @@ for number in "${numbers[@]}"; do
     targets+=("$udid")
     printf '  %s\n' "$line"
 done
-team=${DEVELOPMENT_TEAM:-}
-if [[ -z "$team" ]]; then read -r -p '输入 Apple 开发团队 Team ID（10 位）：' team; fi
+if (( !repeat )); then
+    team=${DEVELOPMENT_TEAM:-}
+    if [[ -z "$team" ]]; then read -r -p '输入 Apple 开发团队 Team ID（10 位）：' team; fi
+fi
 [[ "$team" =~ ^[0-9A-Z]{10}$ ]] || { echo 'Team ID 格式不正确'; exit 1; }
-if [[ -f 账号服务.txt ]]; then
+if (( repeat )); then
+    if [[ -f 账号服务.txt && "$(cat 账号服务.txt)" != "$directory" ]]; then
+        echo '安装包预设地址已变化，请重新选择设备并核对账号服务。'; exit 1
+    fi
+    if [[ -z "$directory" ]]; then echo '上次未预填服务地址，登录前请在 App 内填写。'; fi
+elif [[ -f 账号服务.txt ]]; then
     preset=$(cat 账号服务.txt)
     /usr/bin/python3 scripts/validate-directory.py "$preset"
     echo "此安装包预设账号服务为 $preset"
@@ -54,8 +101,9 @@ if [[ -n "$directory" ]]; then
 fi
 bundle="dev.pokyu.sosoremote.t$team"
 echo "将使用 $team 自动签名，按需向 Apple 注册设备并安装 ${bundle}。此版本不启用 iCloud 同步。"
-read -r -p '继续安装？[y/N] ' action
-[[ "$action" == y || "$action" == Y ]] || exit 0
+echo '输入 s 安装并在全部成功后将设备标识、团队和服务地址保存在此 Mac，供下次更新。'
+read -r -p '继续安装？[y 仅安装 / s 安装并记住 / N 取消] ' action
+[[ "$action" == [yYsS] ]] || exit 0
 if [[ -n "$directory" ]]; then
     status=$(curl -q --silent --show-error --proto '=https' --connect-timeout 4 --max-time 8 \
         --max-filesize 65536 --output "$work/status.json" --write-out '%{http_code}' \
@@ -123,4 +171,17 @@ for udid in "${targets[@]}"; do
 done
 echo "安装成功 $((${#targets[@]} - failed)) 台，失败 $failed 台。"
 (( failed == 0 )) || exit 1
+if [[ "$action" == [sS] ]]; then
+    if ! (
+        umask 077
+        mkdir -p "$settings" || exit 1
+        tmp=$(mktemp "$settings/install.XXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        printf '%s\n' "$team" "$directory" "${targets[@]}" > "$tmp" && mv -f "$tmp" "$saved"
+    ); then
+        echo '安装已完成，但未能保存安装记录。'
+    else
+        echo '已保存。下次选择设备时输入 r 即可复用。'
+    fi
+fi
 echo '请在设备上打开 OpenScreens。'
