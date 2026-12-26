@@ -342,7 +342,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
           const key = digest(ticket)
           const receipt = waitFor(receipts, key, res, 8000)
           receipts.get(key).relay = body.relay === true
-          inbox.finish(body.relay === true ? {ticket, relay:true, controllerID:me.id} : {ticket})
+          inbox.finish(body.relay === true ? {ticket, relay:true, controllerID:me.id, generation:host.generation} : {ticket})
           const result = await receipt
           if (!result) query('DELETE FROM connection_tickets WHERE fingerprint=?').run(key)
           requireValue(result, 504)

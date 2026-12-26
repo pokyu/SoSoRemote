@@ -39,6 +39,9 @@ public struct DirectoryClient: Sendable {
         self.endpoint = endpoint.appendingPathComponent("v1")
     }
 
+    #if SOSO_RELAY_TEST
+    private static let transport = RelayFixture.session
+    #else
     private static let transport: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -48,8 +51,10 @@ public struct DirectoryClient: Sendable {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
+    #endif
+
     private func request<T: Decodable>(_ path: String, method: String, session: DirectorySession? = nil,
-                                       body: Data? = nil, revision: UInt64? = nil, wait: Bool = false) async throws -> T {
+                                       body: Data? = nil, revision: UInt64? = nil, wait: Bool = false, allowRelay: Bool = false) async throws -> T {
         try await beforeRequest?()
         try Task.checkCancellation()
         var req = URLRequest(url: endpoint.appendingPathComponent(path))
@@ -57,6 +62,7 @@ public struct DirectoryClient: Sendable {
         req.httpBody = body
         if let revision { req.setValue(String(revision), forHTTPHeaderField: "X-Directory-Revision") }
         if wait, revision != nil { req.setValue("wait=8", forHTTPHeaderField: "Prefer") }
+        if allowRelay { req.setValue("relay", forHTTPHeaderField: "Prefer") }
         if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let session { req.setValue("Bearer " + session.token, forHTTPHeaderField: "Authorization") }
         let (data, response) = try await Self.transport.data(for: req)
@@ -147,6 +153,7 @@ public struct DirectoryClient: Sendable {
     }
 
     public struct AcceptedConnection: Decodable, Sendable {
+        public let relayID: UUID?
         public let hostID: UUID
         public let controllerID: UUID
         public let generation: UUID
@@ -166,28 +173,54 @@ public struct DirectoryClient: Sendable {
         guard ticket.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil else { throw URLError(.badURL) }
         let data = try JSONEncoder().encode(["ticket": ticket])
         let result: AcceptedConnection = try await request("tickets/redeem", method: "POST", session: session, body: data)
-        guard result.hostID == session.deviceID, result.controllerID != result.hostID
+        guard result.hostID == session.deviceID, result.controllerID != result.hostID, result.relayID == nil
         else { throw URLError(.badServerResponse) }
         return result
     }
 
-    public func answerNextTicket(session: DirectorySession) async throws -> AcceptedConnection? {
-        struct Inbox: Decodable { let ticket: String? }
-        let offer: Inbox = try await request("tickets/inbox", method: "GET", session: session)
+    public func answerNextTicket(session: DirectorySession,
+                                 acceptRelay: (@Sendable (UUID) async -> Bool)? = nil) async throws -> AcceptedConnection? {
+        struct Inbox: Decodable {
+            let ticket: String?
+            let controllerID: UUID?
+            let generation: UUID?
+            let relay: Bool?
+        }
+        let enabled = acceptRelay != nil && endpoint.scheme == "https"
+        let offer: Inbox = try await request("tickets/inbox", method: "GET", session: session, allowRelay: enabled)
         try Task.checkCancellation()
         guard let ticket = offer.ticket else { return nil }
-        return try await redeemTicket(ticket, session: session)
+        guard offer.relay == true else { return try await redeemTicket(ticket, session: session) }
+        guard enabled, let acceptRelay, let controller = offer.controllerID, controller != session.deviceID,
+              let generation = offer.generation, ticket.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil
+        else { throw URLError(.badServerResponse) }
+        let approved = await acceptRelay(controller)
+        try Task.checkCancellation()
+        struct Reply: Encodable { let ticket: String; let relay: Bool }
+        let data = try JSONEncoder().encode(Reply(ticket: ticket, relay: approved))
+        let result: AcceptedConnection = try await request("tickets/redeem", method: "POST", session: session, body: data)
+        guard approved, result.relayID != nil, result.controllerID == controller,
+              result.hostID == session.deviceID, result.generation == generation
+        else { throw URLError(.badServerResponse) }
+        return result
+    }
+
+    public func requestRelay(_ host: Publication, session: DirectorySession) async throws -> AcceptedConnection {
+        guard endpoint.scheme == "https", host.responds == true, host.id != session.deviceID else {
+            throw URLError(.unsupportedURL)
+        }
+        return try await confirmHost(host, session: session, relay: true)
     }
 
     public func authorizeDial(_ host: Publication, session: DirectorySession) async throws {
         let live = try await resolve(host.id, session: session)
         guard live == host else { throw URLError(.resourceUnavailable) }
-        try await confirmHost(live, session: session)
+        if live.responds == true { _ = try await confirmHost(live, session: session, relay: false) }
     }
 
-    private func confirmHost(_ host: Publication, session: DirectorySession) async throws {
-        guard host.responds == true else { return }
-        let data = try JSONEncoder().encode(["deviceID": host.id, "generation": host.generation])
+    private func confirmHost(_ host: Publication, session: DirectorySession, relay: Bool) async throws -> AcceptedConnection {
+        struct Confirmation: Encodable { let deviceID: UUID; let generation: UUID; let relay: Bool? }
+        let data = try JSONEncoder().encode(Confirmation(deviceID: host.id, generation: host.generation, relay: relay ? true : nil))
         // During long-poll renewal only, allow time for the next listener.
         for attempt in 0...4 {
             try Task.checkCancellation()
@@ -195,8 +228,9 @@ public struct DirectoryClient: Sendable {
                 let result: AcceptedConnection = try await request("tickets/confirm", method: "POST",
                                                                    session: session, body: data)
                 guard result.hostID == host.id, result.controllerID == session.deviceID,
-                      result.generation == host.generation else { throw URLError(.badServerResponse) }
-                return
+                      result.generation == host.generation, (result.relayID != nil) == relay
+                else { throw URLError(.badServerResponse) }
+                return result
             } catch Failure.status(409) where attempt < 4 {
                 try await Task.sleep(for: .milliseconds(250))
             }

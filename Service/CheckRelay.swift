@@ -1,0 +1,73 @@
+import Foundation
+import Security
+
+enum RelayFixture {
+    static let session = URLSession(configuration: .ephemeral, delegate: Trust(), delegateQueue: nil)
+
+    private final class Trust: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            guard challenge.protectionSpace.host == "127.0.0.1",
+                  let trust = challenge.protectionSpace.serverTrust,
+                  let bytes = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])),
+                  let anchor = SecCertificateCreateWithData(nil, bytes as CFData),
+                  SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
+                  SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+                  SecTrustEvaluateWithError(trust, nil)
+            else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+    }
+}
+
+@main struct CheckRelay {
+    static func main() async throws {
+        let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
+        let password = UUID().uuidString
+        let mac = try await client.signIn(email: "test@example.org", password: password, name: "Mac",
+                                          platform: .mac, register: true, invitation: readLine()!)
+        let phone = try await client.signIn(email: "test@example.org", password: password, name: "Phone", platform: .iPhone)
+        _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local", responds: true)
+        let host = try await client.resolve(mac.deviceID, session: phone)
+        let direct = Task { try await client.answerNextTicket(session: mac) }
+        do {
+            _ = try await client.requestRelay(host, session: phone)
+            fatalError("Implicit approval")
+        } catch DirectoryClient.Failure.status(409) {}
+        try await client.authorizeDial(host, session: phone)
+        let receipt = try await direct.value
+        precondition(receipt?.controllerID == phone.deviceID && receipt?.relayID == nil)
+
+        let denied = Task {
+            try await client.answerNextTicket(session: mac) { id in
+                precondition(id == phone.deviceID)
+                return false
+            }
+        }
+        do {
+            _ = try await client.requestRelay(host, session: phone)
+            fatalError("Denial ignored")
+        } catch DirectoryClient.Failure.status(403) {}
+        do {
+            _ = try await denied.value
+            fatalError("Unexpected grant")
+        } catch DirectoryClient.Failure.status(403) {}
+
+        let approved = Task { try await client.answerNextTicket(session: mac) { $0 == phone.deviceID } }
+        let grant = try await client.requestRelay(host, session: phone)
+        let answer = try await approved.value
+        precondition(grant.relayID != nil && grant.relayID == answer?.relayID)
+        try await client.remove(phone.deviceID, session: mac)
+        do {
+            _ = try await client.snapshot(phone)
+            fatalError("Removed phone retained access")
+        } catch DirectoryClient.Failure.status(401) {}
+        print("Native relay opt-in, direct fallback, denial, approval and revocation passed")
+    }
+}
