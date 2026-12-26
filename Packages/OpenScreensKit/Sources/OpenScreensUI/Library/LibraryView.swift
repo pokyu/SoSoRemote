@@ -969,6 +969,11 @@ private struct AccountMacStrip: View {
                             .disabled(account.busy || pending != nil)
                             .accessibilityLabel("连接 " + device.name + " " + device.displayCode)
                             .accessibilityIdentifier("account.connect." + device.id.uuidString)
+                            .contextMenu {
+                                if let login = account.login {
+                                    AccountPictureMenu(accountID: login.session.accountID, host: device.id)
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 16)

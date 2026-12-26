@@ -9,15 +9,31 @@ import Foundation
             let session = DirectorySession(accountID: UUID(uuidString: CommandLine.arguments[3])!,
                                            deviceID: UUID(uuidString: CommandLine.arguments[4])!, token: "TEST_SECRET")
             typealias Preference = MacDiscoveryPreference
+            func picture() -> AccountPicturePreset {
+                .load(account: session.accountID, host: session.deviceID, defaults: defaults)
+            }
+            func savePicture(_ choice: AccountPicturePreset) {
+                choice.save(account: session.accountID, host: session.deviceID, defaults: defaults)
+            }
             func load() -> Preference? { Preference.load(server: service, session: session, defaults: defaults) }
             switch CommandLine.arguments[5] {
             case "save":
+                precondition(picture() == .inherit && picture().targetFPS == nil)
+                savePicture(.smooth)
+                precondition(picture() == .smooth && picture().targetFPS == 60)
+                savePicture(.economical)
                 precondition(load() == nil)
                 Preference.lan.save(server: service, session: session, defaults: defaults)
                 precondition(load() == .lan)
                 Preference.tailscale.save(server: service, session: session, defaults: defaults)
                 precondition(defaults.synchronize())
             case "restore":
+                precondition(picture() == .economical && picture().targetFPS == 30)
+                precondition(AccountPicturePreset.load(account: UUID(), host: session.deviceID, defaults: defaults) == .inherit)
+                precondition(AccountPicturePreset.load(account: session.accountID, host: UUID(), defaults: defaults) == .inherit)
+                savePicture(.lossless)
+                precondition(picture() == .lossless && picture().targetFPS == 60)
+                savePicture(.inherit)
                 precondition(load() == .tailscale)
                 precondition(!String(describing: defaults.persistentDomain(forName: suite)).contains(session.token))
                 let other = URL(string: "https://other.example.org")!
@@ -30,6 +46,8 @@ import Foundation
                 precondition(defaults.synchronize())
             default:
                 precondition(load() == nil)
+                precondition(picture() == .inherit)
+                print("Picture presets persisted, isolated and reset across launches")
                 defaults.removePersistentDomain(forName: suite)
                 print("Discovery preference restored, scoped and cleared across launches")
             }

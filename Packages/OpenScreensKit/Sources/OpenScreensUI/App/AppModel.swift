@@ -584,7 +584,8 @@ public final class SessionManager {
             target = ConnectionTarget(host: "127.0.0.1", port: Int(port), name: destination.name, kind: .linux)
         }
         #endif
-        let session = openTemporary(target)
+        let preset = AccountPicturePreset.load(account: login.session.accountID, host: publication.id)
+        let session = openTemporary(target, picture: preset)
         DeviceAccount.shared.accountSessions.register(session.id, host: publication.id) { [weak self, weak session] in
             guard let self, let session else { return }
             self.close(session)
@@ -606,7 +607,7 @@ public final class SessionManager {
         return session
     }
 
-    private func openTemporary(_ target: ConnectionTarget) -> RemoteSession {
+    private func openTemporary(_ target: ConnectionTarget, picture: AccountPicturePreset = .inherit) -> RemoteSession {
         var computer = Computer(
             name: target.name ?? "",
             host: target.host,
@@ -617,6 +618,14 @@ public final class SessionManager {
             settings: settings.defaultConnection)
         if !target.kind.isApple {
             computer.settings = ConnectionSettings.defaults(for: target.kind)
+        } else if let fps = picture.targetFPS {
+            computer.settings.frameRate = fps
+            switch picture {
+            case .smooth: computer.settings.quality = .highPerformance
+            case .economical: computer.settings.quality = .standard
+            case .lossless: computer.settings.quality = .fullQuality
+            case .inherit: break
+            }
         }
         computer.origin = target.origin
         computer.ssh.isEnabled = target.usesSSH

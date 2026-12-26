@@ -417,6 +417,9 @@ struct AccountPanel: View {
                                             }
                                         }
                                         Menu {
+                                            if device.platform == .mac, device.id != login.session.deviceID {
+                                                AccountPictureMenu(accountID: login.session.accountID, host: device.id)
+                                            }
                                             Button("重命名", systemImage: "pencil") {
                                                 editingDevice = device
                                             }
@@ -572,5 +575,25 @@ private struct RenameAccountDevice: View {
         #else
         .presentationDetents([.medium, .large])
         #endif
+    }
+}
+
+struct AccountPictureMenu: View {
+    let accountID: UUID
+    let host: UUID
+
+    var body: some View {
+        Menu("下次连接画质", systemImage: "display") {
+            Picker("下次连接画质", selection: Binding(
+                get: { AccountPicturePreset.load(account: accountID, host: host) },
+                set: { $0.save(account: accountID, host: host) }
+            )) {
+                Text("跟随全局设置").tag(AccountPicturePreset.inherit)
+                Text("流畅 · 目标 60 fps").tag(AccountPicturePreset.smooth)
+                Text("省流量 · 目标 30 fps").tag(AccountPicturePreset.economical)
+                Text("无损 · 适合局域网").tag(AccountPicturePreset.lossless)
+            }
+            .pickerStyle(.inline)
+        }
     }
 }

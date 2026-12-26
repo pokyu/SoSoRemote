@@ -152,3 +152,30 @@ public final class AccountSessionRegistry {
         }
     }
 }
+
+/// Local launch preference for one account host. No credentials or addresses.
+public enum AccountPicturePreset: String, CaseIterable, Sendable {
+    case inherit, smooth, economical, lossless
+
+    public var targetFPS: Int? {
+        switch self {
+        case .inherit: nil
+        case .smooth, .lossless: 60
+        case .economical: 30
+        }
+    }
+
+    private static func key(_ account: UUID, _ host: UUID) -> String {
+        "SoSoRemote.picture.\(account.uuidString).\(host.uuidString)"
+    }
+
+    public static func load(account: UUID, host: UUID, defaults: UserDefaults = .standard) -> Self {
+        Self(rawValue: defaults.string(forKey: key(account, host)) ?? "") ?? .inherit
+    }
+
+    public func save(account: UUID, host: UUID, defaults: UserDefaults = .standard) {
+        let key = Self.key(account, host)
+        if self == .inherit { defaults.removeObject(forKey: key) }
+        else { defaults.set(rawValue, forKey: key) }
+    }
+}

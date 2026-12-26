@@ -313,6 +313,14 @@ extension LibraryUITests {
         let connect = app.buttons["account.connect." + id.uppercased()].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
         XCTAssertTrue(connect.label.contains("TestStudio"))
+        connect.press(forDuration: 0.8)
+        let pictureMenu = app.buttons["下次连接画质"].firstMatch
+        XCTAssertTrue(pictureMenu.waitForExistence(timeout: 5))
+        pictureMenu.tap()
+        let economical = app.buttons["省流量 · 目标 30 fps"].firstMatch
+        XCTAssertTrue(economical.waitForExistence(timeout: 5))
+        economical.tap()
+        XCTAssertTrue(economical.waitForNonExistence(timeout: 5))
         connect.tap()
         let connected = await server.waitForEvents(timeout: .seconds(12)) { $0.contains(.connected) }
         guard connected else { return XCTFail("No RFB connection from account shortcut") }
