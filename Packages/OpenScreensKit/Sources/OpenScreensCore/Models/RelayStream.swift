@@ -78,7 +78,13 @@ actor RelayStream {
         }
     }
 
-    public func read() async throws -> Data {
+    #if SOSO_DESKTOP_TEST
+    private(set) var receiveCount = 0
+    private var expandedReads = false
+    func setExpandedReads(_ enabled: Bool) { expandedReads = enabled }
+    #endif
+
+    func read() async throws -> Data {
         guard !reading else { throw URLError(.cannotLoadFromNetwork) }
         reading = true
         defer { reading = false }
@@ -88,8 +94,14 @@ actor RelayStream {
                 defer { pending = Data() }
                 return pending
             }
+            #if SOSO_DESKTOP_TEST
+            receiveCount += 1
+            let size = expandedReads ? 65556 : 65536
+            #else
+            let size = 65536
+            #endif
             return try await withCheckedThrowingContinuation { continuation in
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, error in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: size) { data, _, _, error in
                     if let data, !data.isEmpty { continuation.resume(returning: data) }
                     else if let error { continuation.resume(throwing: error) }
                     else { continuation.resume(throwing: URLError(.networkConnectionLost)) }

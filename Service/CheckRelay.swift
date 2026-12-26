@@ -163,6 +163,11 @@ enum RelayFixture {
         #if SOSO_DESKTOP_TEST
         let buffered = RelayDesktopConnection(b)
         try await buffered.connect()
+        if ProcessInfo.processInfo.environment["RELAY_LOAD_CHECK"] == "1" {
+            for mode in [false, true, true, false, false, true] {
+                try await checkRelayLoad(sender: a, viewer: buffered, probe: b.loadProbe, grouped: mode)
+            }
+        }
         let large = Data(repeating: 0x5a, count: 3 * 1024 * 1024) + frame
         async let transfer: Void = a.write(large)
         try await Task.sleep(for: .milliseconds(150))

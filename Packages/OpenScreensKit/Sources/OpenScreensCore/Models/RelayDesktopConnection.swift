@@ -38,7 +38,7 @@ actor RelayDesktopConnection: RFBConnection {
 
     private func append(_ bytes: Data) -> Bool {
         guard !closed else { return false }
-        buffer.append(bytes)
+        if buffer.isEmpty { buffer = bytes } else { buffer.append(bytes) }
         available?.resume()
         available = nil
         paused = buffer.count >= Self.highWater
@@ -71,7 +71,7 @@ actor RelayDesktopConnection: RFBConnection {
 
     private func receive(_ count: Int, exact: Bool) async throws -> Data {
         guard !closed, reader != nil else { throw VNCProtocolError.connectionClosed }
-        guard !reading, count >= 0, !exact || count <= 256 * 1024 * 1024 else {
+        guard !reading, count >= 0, exact || count > 0, !exact || count <= 256 * 1024 * 1024 else {
             throw VNCProtocolError.protocolViolation("Invalid relay read")
         }
         reading = true
@@ -87,8 +87,16 @@ actor RelayDesktopConnection: RFBConnection {
                     continue
                 }
                 let n = min(count - result.count, buffer.count)
-                result.append(buffer.prefix(n))
-                buffer.removeFirst(n)
+                if result.isEmpty && n == buffer.count && buffer.startIndex == 0 && (!exact || n == count) {
+                    result = buffer
+                    buffer = Data()
+                } else {
+                    if exact && result.isEmpty && n < count {
+                        result.reserveCapacity(min(count, Self.highWater))
+                    }
+                    result.append(buffer.prefix(n))
+                    buffer.removeFirst(n)
+                }
                 if paused && buffer.count < Self.highWater / 2 { startReader() }
                 if !exact { break }
             }

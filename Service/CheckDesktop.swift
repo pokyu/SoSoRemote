@@ -143,3 +143,49 @@ func checkLoopback(client: DirectoryClient, trust: RelayTrust, mac: DirectorySes
     await engine.disconnect()
     print("Authenticated loopback desktop, encrypted input and host stop passed")
 }
+
+// Local wire benchmark, excluding the display decoder and screen capture.
+func checkRelayLoad(sender: SecureRelay, viewer: RelayDesktopConnection, probe: RelayStream, grouped: Bool) async throws {
+    let chunks = (0..<16).map { Data(repeating: UInt8($0), count: 65536) }
+    let expected = chunks.reduce(into: Data()) { $0.append($1) }
+    let blocks = 3072
+    await probe.setExpandedReads(grouped)
+    let before = await probe.receiveCount
+    let start = ContinuousClock.now
+    let frames = Task {
+        for index in 0..<blocks {
+            let block = chunks[index % chunks.count]
+            try await sender.write(block)
+        }
+    }
+    let receive = Task {
+        for _ in 0..<(blocks / 16) {
+            let bytes = try await viewer.read(exactly: expected.count)
+            precondition(bytes == expected)
+        }
+        return ContinuousClock.now
+    }
+    var samples = [(ContinuousClock.Instant, Double)]()
+    for index in 0..<120 {
+        let event = Data([5, 1, 0, UInt8(index), 0, 1])
+        let sent = ContinuousClock.now
+        try await viewer.send(event)
+        let input = try await sender.read()
+        let elapsed = sent.duration(to: .now)
+        precondition(input == event)
+        samples.append((sent, Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15))
+        try await Task.sleep(for: .milliseconds(2))
+    }
+    try await frames.value
+    let finish = try await receive.value
+    let elapsed = start.duration(to: finish)
+    let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+    let times = samples.filter { $0.0 < finish }.map { $0.1 }.sorted()
+    precondition(!times.isEmpty)
+    let rank = (times.count * 95 + 99) / 100 - 1
+    let reads = await probe.receiveCount - before
+    await probe.setExpandedReads(false)
+    print(grouped ? "65556" : "65536", reads, "receives", String(format:
+        "192 MiB %.1f MiB/s, %d input events under load, ms p50 %.3f p95 %.3f max %.3f",
+        192 / seconds, times.count, times[(times.count - 1) / 2], times[rank], times.last!))
+}

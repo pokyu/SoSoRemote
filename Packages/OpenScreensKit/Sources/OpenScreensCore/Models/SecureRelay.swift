@@ -24,6 +24,9 @@ extension DirectoryClient {
 
 actor SecureRelay {
     enum Failure: Error { case identity, invalidRecord, closed }
+    #if SOSO_DESKTOP_TEST
+    nonisolated var loadProbe: RelayStream { raw }
+    #endif
     private let raw: RelayStream
     private let outbound: SymmetricKey
     private let inbound: SymmetricKey
@@ -133,7 +136,9 @@ actor SecureRelay {
     private func transmit(_ data: Data) async throws {
         guard !failed else { throw Failure.closed }
         do {
-            var packet = Data()
+            // Four length bytes and a 16-byte tag per record, including idle records.
+            let records = max(1, (data.count + Self.maxPayload - 1) / Self.maxPayload)
+            var packet = Data(capacity: data.count + records * 20)
             var rest = data[...]
             repeat {
                 let part = rest.prefix(Self.maxPayload)
@@ -141,8 +146,8 @@ actor SecureRelay {
                 let sealed = try ChaChaPoly.seal(part, using: outbound, nonce: nonce(sent), authenticating: header)
                 sent += 1
                 packet.append(header)
-                packet.append(sealed.ciphertext)
-                packet.append(sealed.tag)
+                // The receiver derives the 12-byte nonce from its record counter.
+                packet.append(sealed.combined.dropFirst(12))
                 rest = rest.dropFirst(part.count)
             } while !rest.isEmpty
             lastWrite = .now
@@ -161,13 +166,16 @@ actor SecureRelay {
         do {
             while true {
                 try Task.checkCancellation()
+                if pending.isEmpty { pending = try await raw.read() }
                 while pending.count < 4 { pending.append(try await raw.read()) }
-                let header = pending.prefix(4)
-                let length = header.reduce(0) { ($0 << 8) | Int($1) }
+                let length = pending.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
                 guard (0...Self.maxPayload).contains(length) else { throw Failure.invalidRecord }
                 let size = 4 + length + 16
+                // Wait only for the remainder of this record. Small input events
+                // never wait for the next record or a full video-sized buffer.
                 while pending.count < size { pending.append(try await raw.read()) }
                 let record = pending.prefix(size)
+                let header = record.prefix(4)
                 let sealed = try ChaChaPoly.SealedBox(nonce: nonce(received),
                     ciphertext: record.dropFirst(4).prefix(length), tag: record.suffix(16))
                 let clear = try ChaChaPoly.open(sealed, using: inbound, authenticating: header)
