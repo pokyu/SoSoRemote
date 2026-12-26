@@ -367,11 +367,14 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       res.statusCode = 204
       return
     }
-    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation
+    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation,h.hostname
       FROM devices d LEFT JOIN installations i ON i.device=d.id AND i.owner=d.owner
+      LEFT JOIN lan_hosts h ON h.device=d.id
       WHERE d.owner=? ORDER BY d.rowid`)
-      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation }) =>
+      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation, hostname }) =>
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
+           // The device list describes the selected network, not the address.
+           network: hosting && hostname ? (hostname.endsWith('.ts.net') ? 'tailscale' : 'lan') : undefined,
            // Local picture settings only. Never accept this as a connection or device ID.
            pictureKey: platform === 'mac' && installation ? digest('picture/' + owner + '/' + installation) : undefined,
            // A lease capped by session expiry has no recoverable start time.
