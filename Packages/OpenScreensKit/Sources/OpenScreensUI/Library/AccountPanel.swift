@@ -630,7 +630,7 @@ struct AccountPanel: View {
     let connect: (DeviceAccount.Destination) -> Void
     @State private var email = ""
     @State private var password = ""
-    @State private var server: String = {
+    private static let defaultServer: String = {
         if let value = Bundle.main.object(forInfoDictionaryKey: "SoSoRemoteDirectoryURL") as? String,
            let url = URL(string: value), url.scheme == "https",
            (try? DirectoryClient(endpoint: url)) != nil { return value }
@@ -640,6 +640,7 @@ struct AccountPanel: View {
         return ""
         #endif
     }()
+    @State private var server = AccountPanel.defaultServer
     @State private var register = false
     @State private var invitation = ""
     #if os(iOS)
@@ -819,6 +820,21 @@ struct AccountPanel: View {
                             #if os(iOS)
                             .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
+                        #if os(macOS)
+                        if local.available {
+                            HStack {
+                                if server != "http://127.0.0.1:8787" {
+                                    Button("使用本机服务") { server = "http://127.0.0.1:8787" }
+                                        .accessibilityIdentifier("account.useLocal")
+                                }
+                                if Self.defaultServer.hasPrefix("https://"), server != Self.defaultServer {
+                                    Button("恢复预设地址") { server = Self.defaultServer }
+                                        .accessibilityIdentifier("account.usePreset")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        #endif
                         if register && server.lowercased().hasPrefix("https://") {
                             SecureField("注册邀请码（按服务要求填写）", text: $invitation)
                                 .autocorrectionDisabled()
@@ -846,7 +862,11 @@ struct AccountPanel: View {
                     }
                     .disabled(server.isEmpty || email.isEmpty || password.count < 12 || !account.storageAvailable)
                     Button(register ? "已有账号，去登录" : "创建账号") { invitation = ""; register.toggle() }
-                    .onChange(of: server) { invitation = "" }
+                    .onChange(of: server) {
+                        invitation = ""
+                        password = ""
+                        account.message = nil
+                    }
                 }
                 if let message = account.message { Text(message).foregroundStyle(.red) }
             }

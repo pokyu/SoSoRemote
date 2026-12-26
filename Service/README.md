@@ -22,13 +22,14 @@
 
 ## Mac 本机快速安装版
 
-使用 Apple 芯片 Mac，macOS 15 或更高版本。打开开发版 DMG，将 SoSoRemote 拖入 Applications。打开应用，在设备库工具栏点击人像，用默认地址创建测试账号。登录或恢复登录会自动启动内置服务，端口被其他进程占用时会拒绝登录。手动停止后，在本次运行中后台同步不会重启它。应用退出后服务随之停止，数据库保留在用户资源库的 Application Support/dev.pokyu.sosoremote/directory.sqlite。仅支持同一台 Mac 和本机模拟器，不向其他设备开放。此版本使用本地临时签名，未公证。
+使用 Apple 芯片 Mac，macOS 15 或更高版本。打开开发版 DMG，将 SoSoRemote 拖入 Applications。打开应用，在设备库工具栏点击人像。带有远程预设地址的安装包可点“使用本机服务”切换到本地，再创建测试账号。可点“恢复预设地址”切回。切换时密码和邀请码会清空，两套服务的账号互相独立。登录或恢复登录会自动启动内置服务，端口被其他进程占用时会拒绝登录。手动停止后，在本次运行中后台同步不会重启它。应用退出后服务随之停止，数据库保留在用户资源库的 Application Support/dev.pokyu.sosoremote/directory.sqlite。仅支持同一台 Mac 和本机模拟器，不向其他设备开放。此版本使用本地临时签名，未公证。
 
 在项目根目录用 Xcode 26.6 和独立安装的 arm64 Node 24.12.0 构建。打包时需要 Node 可执行文件上级目录中的 LICENSE。应用已内置运行环境，安装者无需另装 Node。测试需要本机 TCP 8787 空闲。
 
 ```sh
-xcodebuild -project OpenScreens.xcodeproj -scheme OpenScreens -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath /tmp/SoSoRemoteBuild CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM= OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote build
-scripts/local-mac-dmg.sh /tmp/SoSoRemoteBuild/Build/Products/Debug/OpenScreens.app /tmp/SoSoRemote.dmg
+# 构建经过优化的 Release 版本，仍使用本机临时签名。
+scripts/build-local-mac.sh /tmp/SoSoRemote.dmg
+# 可选的第二个参数是预填的 HTTPS 服务地址。
 scripts/check-local-mac.sh /tmp/SoSoRemote.dmg
 ```
 

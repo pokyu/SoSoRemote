@@ -18,6 +18,15 @@ root="$work/image"
 app="$root/SoSoRemote.app"
 mkdir -p "$root"
 ditto "$source_app" "$app"
+# The embedded runtime ships only for arm64. Thin the staged executable
+# before signing, leaving Xcode's build products untouched.
+binary="$app/Contents/MacOS/OpenScreens"
+xcrun lipo "$binary" -verify_arch arm64
+if [[ $(xcrun lipo "$binary" -archs) != arm64 ]]; then
+    xcrun lipo "$binary" -thin arm64 -output "$work/arm64"
+    mv "$work/arm64" "$binary"
+fi
+test -x "$binary"
 mkdir -p "$app/Contents/Helpers"
 cp "$runtime" "$app/Contents/Helpers/node"
 cp "$license" "$app/Contents/Resources/Node-LICENSE.txt"
@@ -42,8 +51,13 @@ SoSoRemote 本机开发版 · Apple 芯片 · macOS 15 及以上
 测试数据位于 ~/Library/Application Support/dev.pokyu.sosoremote/directory.sqlite
 TXT
 if [[ -n "$directory" ]]; then
-    sed -i '' '/^本机与同一台 Mac/,$d' "$root/使用说明.txt"
-    printf '请在三端核对预设账号服务 %s，再使用同一账号登录。\n' "$directory" >> "$root/使用说明.txt"
+    sed -i '' '/^点击工具栏人像/,$d' "$root/使用说明.txt"
+    printf '点击工具栏人像。请在三端核对预设账号服务 %s，确认服务已上线再使用同一账号登录。\n' "$directory" >> "$root/使用说明.txt"
+    cat >>"$root/使用说明.txt" <<'LOCAL'
+仅在本机体验时，点“使用本机服务”，再创建测试账号。登录时将自动启动服务。
+本机服务只供这台 Mac 与本机模拟器使用。账号与预设服务相互独立，请勿使用常用密码。
+切回预设服务请先退出本机账号。切换地址会清空密码和邀请码。
+LOCAL
 fi
 hdiutil create -quiet -volname SoSoRemote -srcfolder "$root" -format UDZO "$destination"
 hdiutil verify -quiet "$destination"

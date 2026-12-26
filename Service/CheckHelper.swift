@@ -28,8 +28,15 @@ import Foundation
             fatalError("Contacted another process on an occupied port")
         } catch LocalDirectory.Failure.unavailable {}
         let client = try DirectoryClient(endpoint: url) { try await helper.requireReady() }
-        let session = try await client.signIn(email: "test@example.org", password: UUID().uuidString,
-                                               name: "Local", platform: .mac, register: true)
+        let password = UUID().uuidString
+        let installation = UUID()
+        let session = try await client.signIn(email: "test@example.org", password: password,
+                                               name: "Local", platform: .mac, register: true, installation: installation)
+        _ = try await client.rename(session.deviceID, name: "工作室", session: session)
+        for platform in [AccountDevice.Platform.iPhone, .iPad] {
+            _ = try await client.signIn(email: "test@example.org", password: password,
+                                        name: platform.rawValue, platform: platform, installation: UUID())
+        }
         helper.stop()
         try await wait { !helper.running }
         do {
@@ -38,7 +45,18 @@ import Foundation
         } catch LocalDirectory.Failure.unavailable {}
         helper.start()
         let snapshot = try await client.snapshot(session)
-        precondition(snapshot.devices.count == 1)
+        precondition(snapshot.devices.count == 3)
+        let renewed = try await client.signIn(email: "test@example.org", password: password,
+                                              name: "Local", platform: .mac, installation: installation)
+        let devices = try await client.snapshot(renewed).devices
+        precondition(devices.count == 3)
+        precondition(devices.filter { $0.platform == .mac }.map(\.name) == ["工作室"])
+        precondition(devices.contains { $0.platform == .iPhone } && devices.contains { $0.platform == .iPad })
+        do {
+            _ = try await client.snapshot(session)
+            fatalError("Old login remained valid after reinstall login")
+        } catch DirectoryClient.Failure.status(401) {}
+        print("Three device records, Mac rename, login deduplication and token replacement passed")
         helper.stop()
         try await wait { !helper.running }
         print("Local helper: launch, collision, restart, persistence, stop passed")
