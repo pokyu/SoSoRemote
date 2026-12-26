@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app=${1:?provide the full path to an iOS Release .app}
+mode=${2:-signed}
+plist="$app/Info.plist"
+read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
+[[ $(read_key CFBundleSupportedPlatforms:0) == iPhoneOS ]] || { echo 'Expected an iPhoneOS build' >&2; exit 1; }
+[[ $(read_key UIDeviceFamily:0) == 1 && $(read_key UIDeviceFamily:1) == 2 ]]
+binary="$app/$(read_key CFBundleExecutable)"
+xcrun lipo -verify_arch arm64 "$binary"
+xcrun vtool -show-build "$binary" | grep -Eq 'platform IOS$'
+bash scripts/check-ios-app.sh "$app"
+case "$mode" in
+  signed)
+    test -s "$app/embedded.mobileprovision"
+    codesign --verify --strict --deep "$app" ;;
+  unsigned)
+    [[ ! -f "$app/embedded.mobileprovision" ]]
+    if codesign -d "$app" 2>/dev/null; then echo 'Unexpected signature' >&2; exit 1; fi ;;
+  *) exit 2 ;;
+esac
+echo "iPhone + iPad · iOS $(read_key MinimumOSVersion)+ · arm64 · $mode"
