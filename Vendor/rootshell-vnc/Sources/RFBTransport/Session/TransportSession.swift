@@ -1429,24 +1429,44 @@ public actor TransportSession {
     /// extension used by its media connection. Conventional servers retain
     /// ordinary RFB wheel-button events.
     public func sendScrollEvent(_ event: AppleScrollEvent) async throws {
+        try await sendScrollEvents([event])
+    }
+
+    /// Drain only samples already queued together. No added timer or
+    /// reordering across key, button, gesture or clipboard boundaries.
+    public func sendScrollEvents(_ events: [AppleScrollEvent]) async throws {
+        guard !events.isEmpty else { return }
         if let foreign {
-            try await foreign.scroll(event)
+            for event in events { try await foreign.scroll(event) }
             return
         }
+        var payload = Data()
+        for event in events {
+            appendScroll(event, to: &payload)
+        }
+        guard !payload.isEmpty else { return }
+        try await sendClientPayload(payload)
+        await noteInput()
+    }
+
+    static func appendPreciseScroll(_ event: AppleScrollEvent, to payload: inout Data) {
+        payload.append(ClientMessage.appleScrollEvent(event).serialize())
+        if event.momentumPhase == .none, event.scrollPhase != .none {
+            payload.append(ClientMessage.appleGestureScrollEvent(
+                AppleGestureScrollEvent(
+                    deltaX: Float(event.pointDeltaX),
+                    deltaY: Float(event.pointDeltaY),
+                    naturalScrolling: true,
+                    gesturePhase: event.scrollPhase,
+                    x: event.x,
+                    y: event.y)
+            ).serialize())
+        }
+    }
+
+    private func appendScroll(_ event: AppleScrollEvent, to payload: inout Data) {
         if supportsApplePreciseInput {
-            var payload = ClientMessage.appleScrollEvent(event).serialize()
-            if event.momentumPhase == .none, event.scrollPhase != .none {
-                payload.append(ClientMessage.appleGestureScrollEvent(
-                    AppleGestureScrollEvent(
-                        deltaX: Float(event.pointDeltaX),
-                        deltaY: Float(event.pointDeltaY),
-                        naturalScrolling: true,
-                        gesturePhase: event.scrollPhase,
-                        x: event.x,
-                        y: event.y)
-                ).serialize())
-            }
-            try await sendClientPayload(payload)
+            Self.appendPreciseScroll(event, to: &payload)
             return
         }
 
@@ -1460,7 +1480,6 @@ public actor TransportSession {
         // sample's press/release pairs so accelerated scrolling does not turn
         // into dozens of actor hops and socket writes while retaining every
         // individual wheel transition on the wire.
-        var payload = Data(capacity: wheelMasks.count * 12)
         for wheelMask in wheelMasks {
             payload.append(ClientMessage.pointerEvent(
                 buttonMask: Self.pointerButtonMaskForWire(
@@ -1475,7 +1494,6 @@ public actor TransportSession {
                 x: event.x,
                 y: event.y).serialize())
         }
-        try await sendClientPayload(payload)
     }
 
     /// Send the native begin/end gesture envelope for both Apple Standard and

@@ -8,6 +8,7 @@ final class RepeatedUpdatesTests: XCTestCase {
     private final class EagerServer: @unchecked Sendable {
         private let lock = NSLock()
         private var requests: [UInt64] = []
+        private var wheels: [Data] = []
         private var keys: [UInt64] = []
         private var changes: Bool
 
@@ -20,11 +21,13 @@ final class RepeatedUpdatesTests: XCTestCase {
         }
 
         var requestTimes: [UInt64] { with { requests } }
+        var wheelWrites: [Data] { with { wheels } }
         var keyTimes: [UInt64] { with { keys } }
 
         func answer(_ message: Data) -> Data? {
             with {
                 let now = DispatchTime.now().uptimeNanoseconds
+                if message.first == 5 { wheels.append(message) }
                 if message.first == 4 { keys.append(now) }
                 // The first comes behind the rest of the handshake.
                 guard message.suffix(8) == Data([0, 0, 0, 0, 0, 64, 0, 48]) else { return nil }
@@ -93,6 +96,51 @@ final class RepeatedUpdatesTests: XCTestCase {
         let before = eager.requestTimes.count
         try await session.sendInputEvents([.key(downFlag: true, key: 0x61)])
         try await wait(for: "a request with the key") { eager.requestTimes.count > before }
+        await session.disconnect()
+        await shown.value
+    }
+
+    func testWheelScrollWakesIdlePictureButEmptySampleDoesNot() async throws {
+        let eager = EagerServer(changes: false)
+        let (session, shown) = try await connect(to: eager, waiting: .seconds(60))
+        try await wait(for: "idle delay") { await session.delayedUpdateRequest != nil }
+        let before = eager.requestTimes.count
+        try await session.sendScrollEvent(AppleScrollEvent(deltaY: 0, x: 10, y: 20))
+        XCTAssertEqual(eager.requestTimes.count, before)
+        try await session.sendScrollEvent(AppleScrollEvent(deltaY: 1, x: 10, y: 20))
+        XCTAssertGreaterThan(eager.requestTimes.count, before)
+        await session.disconnect()
+        await shown.value
+    }
+
+    func testPreciseScrollPreservesGestureOrderAndMomentum() {
+        var payload = Data()
+        var expected = Data()
+        for phase in [AppleScrollEvent.Phase.began, .changed, .ended] {
+            let event = AppleScrollEvent(pointDeltaY: 3, scrollPhase: phase, x: 12, y: 20)
+            TransportSession.appendPreciseScroll(event, to: &payload)
+            expected.append(ClientMessage.appleScrollEvent(event).serialize())
+            expected.append(ClientMessage.appleGestureScrollEvent(AppleGestureScrollEvent(
+                deltaX: 0, deltaY: 3, naturalScrolling: true, gesturePhase: phase, x: 12, y: 20
+            )).serialize())
+        }
+        let coast = AppleScrollEvent(pointDeltaY: 2, momentumPhase: .began, x: 12, y: 20)
+        TransportSession.appendPreciseScroll(coast, to: &payload)
+        expected.append(ClientMessage.appleScrollEvent(coast).serialize())
+        XCTAssertEqual(payload, expected)
+    }
+
+    func testQueuedWheelSamplesKeepOrderInOneWrite() async throws {
+        let eager = EagerServer(changes: false)
+        let (session, shown) = try await connect(to: eager)
+        try await session.sendScrollEvents([
+            AppleScrollEvent(deltaY: 1, x: 10, y: 20),
+            AppleScrollEvent(deltaY: -1, x: 30, y: 40)
+        ])
+        XCTAssertEqual(eager.wheelWrites, [Data([
+            5, 8, 0, 10, 0, 20, 5, 0, 0, 10, 0, 20,
+            5, 16, 0, 30, 0, 40, 5, 0, 0, 30, 0, 40
+        ])])
         await session.disconnect()
         await shown.value
     }

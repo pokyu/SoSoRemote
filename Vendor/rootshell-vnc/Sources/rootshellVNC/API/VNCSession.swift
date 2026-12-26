@@ -4948,7 +4948,14 @@ public final class VNCSession {
                     try? await Task.sleep(
                         for: .nanoseconds(Int64(clamping: nanoseconds)))
                 case .scroll(let event):
-                    try? await transport.sendScrollEvent(event)
+                    var samples = [event]
+                    while samples.count < 16,
+                          case .scroll(let sample)? = self.inputQueue.peek() {
+                        _ = self.inputQueue.dequeue()
+                        self.heldInput.note(.scroll(sample))
+                        samples.append(sample)
+                    }
+                    try? await transport.sendScrollEvents(samples)
                 case .directTouch(let contact):
                     try? await transport.sendDirectTouch(contact)
                 case .gesture(let event):
