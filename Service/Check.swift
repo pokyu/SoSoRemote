@@ -133,6 +133,13 @@ import Foundation
         precondition(renamed.revision == observed.revision)
         precondition(directory.apply(observed, sessionID: directory.sessionID))
         precondition(directory.devices.first(where: { $0.id == mac.deviceID })?.name == "办公室 Mac")
+        let code = String(mac.deviceID.uuidString.prefix(8)).lowercased()
+        for search in ["办公室", "mac", code] {
+            precondition(directory.availableHosts(excluding: pad.deviceID, at: Date(), matching: search).map(\.id) == [mac.deviceID])
+        }
+        precondition(directory.availableHosts(excluding: mac.deviceID, at: Date(), matching: code).isEmpty)
+        precondition(directory.availableHosts(excluding: pad.deviceID, at: Date().addingTimeInterval(60), matching: code).isEmpty)
+        precondition(directory.availableHosts(excluding: pad.deviceID, at: Date(), matching: "not-found").isEmpty)
         let unchanged = try await client.resolve(mac.deviceID, session: phone)
         precondition(resumed == unchanged)
         let privateHost = "studio.tail-example.ts.net"

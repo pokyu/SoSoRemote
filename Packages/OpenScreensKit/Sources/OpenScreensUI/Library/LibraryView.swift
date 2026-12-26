@@ -50,6 +50,15 @@ public struct LibraryView: View {
                 .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 320)
         } detail: {
             content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if activeFilter == .all, !model.isLocked, let local = account.login?.session.deviceID {
+                        AccountMacStrip(account: account, local: local, search: searchText) { target in
+                            guard !model.isLocked, !showsSession, !showsAccount else { return }
+                            guard let target else { showsAccount = true; return }
+                            if let session = model.sessions.openAccount(target) { present(session) }
+                        }
+                    }
+                }
                 .libraryNotices()
                 .updateBanner()
                 .supportCard()
@@ -205,6 +214,19 @@ public struct LibraryView: View {
             NearbyContent(searchText: searchText)
         } else if activeFilter == .tailscale {
             TailscaleContent(searchText: searchText)
+        } else if model.library.computers.isEmpty, activeFilter == .all, account.login != nil {
+            if searchText.isEmpty {
+                ContentUnavailableView {
+                    Label("本地收藏", systemImage: "star")
+                } description: {
+                    Text("同账号的在线 Mac 会显示在上方。也可以手动添加其他电脑。")
+                } actions: {
+                    Button("管理账号设备") { showsAccount = true }
+                    Button("添加电脑") { addComputer() }
+                }
+            } else {
+                emptySearch
+            }
         } else if model.library.computers.isEmpty {
             EmptyLibraryView(
                 onAdd: { addComputer() },
@@ -225,7 +247,7 @@ public struct LibraryView: View {
                             systemImage: activeFilter.symbolName,
                             description: Text(emptyDescription))
                     } else {
-                        ContentUnavailableView.search(text: searchText)
+                        emptySearch
                     }
                 } else {
                     switch model.settings.libraryLayout {
@@ -236,6 +258,16 @@ public struct LibraryView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var emptySearch: some View {
+        if activeFilter == .all, let local = account.login?.session.deviceID,
+           account.directory?.availableHosts(excluding: local, at: .now, matching: searchText).isEmpty == false {
+            Color.clear
+        } else {
+            ContentUnavailableView.search(text: searchText)
         }
     }
 
@@ -879,6 +911,71 @@ private struct EmptyLibraryView: View {
             Text(text)
                 .font(.callout)
                 .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A shortcut to published hosts. Only the device ID enters the lookup.
+/// The session manager rechecks the login and monitors revocation.
+private struct AccountMacStrip: View {
+    let account: DeviceAccount
+    let local: UUID
+    let search: String
+    let open: (DeviceAccount.Destination?) -> Void
+    @State private var pending: UUID?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { tick in
+            let hosts = account.directory?.availableHosts(excluding: local, at: tick.date, matching: search) ?? []
+            if !hosts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(hosts) { device in
+                            Button {
+                                guard pending == nil else { return }
+                                pending = device.id
+                                Task {
+                                    defer { pending = nil }
+                                    let target = await account.resolve(device)
+                                    guard !Task.isCancelled else { return }
+                                    open(target)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "desktopcomputer")
+                                        .font(.title2).foregroundStyle(.tint)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(device.name).font(.headline).lineLimit(1)
+                                        HStack(spacing: 5) {
+                                            Circle().fill(.green).frame(width: 6, height: 6)
+                                            Text("账号在线 · " + device.displayCode)
+                                                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                    if pending == device.id {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Image(systemName: "arrow.right.circle.fill")
+                                            .font(.title2).foregroundStyle(.tint)
+                                    }
+                                }
+                                .padding(12)
+                                .frame(width: 248)
+                                .background(.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(account.busy || pending != nil)
+                            .accessibilityLabel("连接 " + device.name + " " + device.displayCode)
+                            .accessibilityIdentifier("account.connect." + device.id.uuidString)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

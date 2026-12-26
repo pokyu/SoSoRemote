@@ -41,8 +41,12 @@ public struct AccountDirectory: Sendable {
     }
 
     /// UI eligibility only. The service must authorize every connection.
-    public func availableHosts(excluding localID: UUID, at now: Date) -> [AccountDevice] {
-        devices.filter { $0.id != localID && $0.canHost && $0.onlineUntil > now }
+    public func availableHosts(excluding localID: UUID, at now: Date, matching search: String = "") -> [AccountDevice] {
+        devices.filter {
+            $0.id != localID && $0.canHost && $0.onlineUntil > now &&
+            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
+                || $0.displayCode.localizedCaseInsensitiveContains(search))
+        }
     }
 }
 

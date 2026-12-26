@@ -309,11 +309,13 @@ extension LibraryUITests {
         _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local"], token: token)
         // No refresh tap: the open panel must notice a new publication.
         XCTAssertTrue(app.staticTexts["TestStudio"].firstMatch.waitForExistence(timeout: 9))
-        let connect = app.buttons["连接"].firstMatch
+        app.buttons["完成"].firstMatch.tap()
+        let connect = app.buttons["account.connect." + id.uppercased()].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
+        XCTAssertTrue(connect.label.contains("TestStudio"))
         connect.tap()
         let connected = await server.waitForEvents(timeout: .seconds(12)) { $0.contains(.connected) }
-        guard connected else { return XCTFail("No RFB connection from account panel") }
+        guard connected else { return XCTFail("No RFB connection from account shortcut") }
         let canvas = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Screen of")).firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 6))
@@ -352,6 +354,7 @@ extension LibraryUITests {
         XCTAssertTrue(closed)
         let account = app.buttons["account.devices"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 6))
+        XCTAssertTrue(connect.waitForNonExistence(timeout: 18))
         if !phone {
             account.tap()
             XCTAssertTrue(app.staticTexts["TestPhone"].firstMatch.waitForExistence(timeout: 5))
