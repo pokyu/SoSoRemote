@@ -49,7 +49,27 @@ export function directory(file, clock = Date.now, tls) {
     }
   }
   let attempts = []
-  async function handle(req) {
+  // Bound memory even when every request uses a different account.
+  // Reserve before awaiting scrypt so concurrent requests share the limits.
+  function admit(email, address, now, res) {
+    attempts = attempts.filter(entry => entry.time > now - 60000)
+    const account = digest(email)
+    const scopes = [
+      [attempts.filter(entry => entry.account === account), 8],
+      [attempts.filter(entry => entry.address === address), 32],
+      [attempts, 240]
+    ]
+    let retry = 0
+    for (const [entries, limit] of scopes) {
+      if (entries.length >= limit) retry = Math.max(retry, entries[0].time + 60000 - now)
+    }
+    if (retry > 0) {
+      res.setHeader('Retry-After', Math.ceil(retry / 1000))
+      throw 429
+    }
+    attempts.push({ account, address, time: now })
+  }
+  async function handle(req, res) {
     const route = req.method + ' ' + req.url
     const chunks = []
     let bytes = 0
@@ -63,15 +83,13 @@ export function directory(file, clock = Date.now, tls) {
     requireValue(body && typeof body === 'object' && !Array.isArray(body))
     const now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
-      attempts = attempts.filter(time => time > now - 60000)
-      requireValue(attempts.length < 20, 429)
-      attempts.push(now)
       const { password, platform, name } = body
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
       requireValue(typeof password === 'string' && password.length >= 12 && password.length <= 256)
       requireValue(typeof name === 'string' && name.trim() && name.length <= 80)
       requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
+      admit(email, req.socket.remoteAddress, now, res)
       const register = route.endsWith('/register')
       const user = query('SELECT * FROM accounts WHERE email=?').get(email)
       const salt = user?.salt ?? randomBytes(16)
@@ -130,7 +148,7 @@ export function directory(file, clock = Date.now, tls) {
   const respond = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Content-Type', 'application/json')
-    try { res.end(JSON.stringify(await handle(req))) }
+    try { res.end(JSON.stringify(await handle(req, res))) }
     catch (err) {
       res.statusCode = Number.isInteger(err) ? err : 500
       res.end(JSON.stringify({ status: res.statusCode }))

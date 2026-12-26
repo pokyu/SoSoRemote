@@ -61,3 +61,61 @@ test('account isolation, presence, revocation and expiry', async t => {
   now += 31 * 86400000
   await read(phone, 401)
 })
+
+test('a busy account cannot consume the login budget of another account', async t => {
+  let now = Date.now()
+  const server = directory(':memory:', () => now).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + server.address().port + '/v1/'
+  async function submit(route, email) {
+    const response = await fetch(base + route, {
+      method: 'POST',
+      body: JSON.stringify({ email, password: 'directory-test-password', name: 'test', platform: 'mac' })
+    })
+    await response.text()
+    return response
+  }
+  for (let i = 0; i < 20; i++) {
+    const res = await submit('login', i % 2 ? ' A@example.org ' : 'a@example.org')
+    assert.equal(res.status, i < 8 ? 401 : 429)
+  }
+  assert.equal((await submit('register', 'b@example.org')).status, 200)
+  now += 12001
+  const limited = await submit('register', 'a@example.org')
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('retry-after'), '48')
+  now += 47999
+  assert.equal((await submit('register', 'a@example.org')).status, 200)
+})
+
+test('shared address limit leaves active device heartbeats available', async t => {
+  let now = Date.now()
+  const server = directory(':memory:', () => now).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + server.address().port + '/v1/'
+  const create = i => fetch(base + 'register', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'user' + i + '@example.org', password: 'directory-test-password',
+      platform: 'iPhone', name: 'phone' })
+  })
+  const first = await (await create(0)).json()
+  for (let i = 1; i < 31; i++) {
+    const res = await create(i)
+    assert.equal(res.status, 200)
+    await res.text()
+  }
+  const pair = await Promise.all([create(31), create(32)])
+  assert.deepEqual(pair.map(res => res.status).sort(), [200, 429])
+  for (const res of pair) await res.text()
+  const heartbeat = await fetch(base + 'heartbeat', {
+    method: 'POST', headers: { authorization: 'Bearer ' + first.token }, body: '{"canHost":false}'
+  })
+  assert.equal(heartbeat.status, 200)
+  assert.equal((await heartbeat.json()).devices.length, 1)
+  now += 60000
+  const next = await create(33)
+  assert.equal(next.status, 200)
+  await next.text()
+})
