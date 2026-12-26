@@ -1061,6 +1061,7 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
     /// Releases anything held down, so nothing stays stuck when the view
     /// stops receiving events.
     func releaseAllInput() {
+        discardComposition()
         cancelFingers()
         if !buttons.isEmpty {
             buttons = []

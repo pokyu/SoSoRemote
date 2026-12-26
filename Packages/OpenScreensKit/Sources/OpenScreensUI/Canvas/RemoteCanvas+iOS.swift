@@ -27,7 +27,7 @@ public struct RemoteCanvas: UIViewRepresentable {
 /// The view is split across three files: this one owns the picture, layout
 /// and the locally drawn pointer; `TouchInput+iOS` owns gestures; and
 /// `KeyboardInput+iOS` owns hardware and on-screen keyboards.
-public final class RemoteCanvasView: UIView {
+public final class RemoteCanvasView: RemoteTypingSurface {
     let session: RemoteSession
 
     /// Holds everything that is part of the picture, and keeps it to the
@@ -94,6 +94,11 @@ public final class RemoteCanvasView: UIView {
     public init(session: RemoteSession) {
         self.session = session
         super.init(frame: .zero)
+        commit = { [weak session] text in session?.type(text) }
+        remoteDelete = { [weak session] in
+            guard let session, session.canSendInput else { return }
+            session.tap(.special(.delete))
+        }
         backgroundColor = .black
         isMultipleTouchEnabled = true
         clipsToBounds = true

@@ -431,6 +431,11 @@ extension LibraryUITests {
         XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
         let second = listen()
         reconnect.tap()
+        // A tap during the menu entrance animation can leave the menu open.
+        if !reconnect.waitForNonExistence(timeout: 1), reconnect.isHittable {
+            reconnect.tap()
+        }
+        XCTAssertTrue(reconnect.waitForNonExistence(timeout: 3))
         try await second.value
         let reconnected = await server.waitForEvents(timeout: .seconds(15)) { $0.contains(.connected) }
         guard reconnected else { return XCTFail("Missing authorized reconnect") }

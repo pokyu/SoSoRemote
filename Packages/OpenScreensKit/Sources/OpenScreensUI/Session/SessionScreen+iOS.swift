@@ -936,7 +936,7 @@ private struct TypingTrackpad: UIViewRepresentable {
 /// arrows above the keys as on the phone's own screen. A keyboard paired
 /// with the phone types here too, for as long as the trackpad is on the
 /// screen, whether or not the phone's own keyboard is up.
-final class TypingTrackpadView: UIView, UIKeyInput {
+final class TypingTrackpadView: RemoteTypingSurface {
     private let session: RemoteSession
     /// Told when the keyboard goes away by itself, to keep the button that
     /// brings it out in step.
@@ -952,6 +952,11 @@ final class TypingTrackpadView: UIView, UIKeyInput {
     init(session: RemoteSession) {
         self.session = session
         super.init(frame: .zero)
+        commit = { [weak session] text in session?.type(text) }
+        remoteDelete = { [weak session] in
+            guard let session, session.canSendInput else { return }
+            session.tap(.special(.delete))
+        }
         backgroundColor = .clear
         let pad = TrackpadSurfaceView(session: session)
         pad.translatesAutoresizingMaskIntoConstraints = false
@@ -980,6 +985,7 @@ final class TypingTrackpadView: UIView, UIKeyInput {
         if window != nil {
             becomeFirstResponder()
         } else {
+            discardComposition()
             hardwareKeys.releaseAll(for: session)
         }
     }
@@ -989,6 +995,7 @@ final class TypingTrackpadView: UIView, UIKeyInput {
             becomeFirstResponder()
         }
         guard visible != showsSoftwareKeyboard else { return }
+        if !visible { discardComposition() }
         showsSoftwareKeyboard = visible
         reloadInputViews()
     }
@@ -1006,6 +1013,7 @@ final class TypingTrackpadView: UIView, UIKeyInput {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
+            discardComposition()
             hardwareKeys.releaseAll(for: session)
             if showsSoftwareKeyboard {
                 showsSoftwareKeyboard = false
@@ -1047,32 +1055,6 @@ final class TypingTrackpadView: UIView, UIKeyInput {
             super.pressesCancelled(unhandled, with: event)
         }
     }
-
-    // MARK: Typing
-
-    var hasText: Bool { true }
-
-    func insertText(_ text: String) {
-        guard session.canSendInput else { return }
-        // Modifiers latched from the row above the keys wrap the next
-        // character, which is what turns "c" into ⌘C.
-        session.type(text)
-    }
-
-    func deleteBackward() {
-        guard session.canSendInput else { return }
-        session.tap(.special(.delete))
-    }
-
-    // The remote computer has its own ideas about correction and
-    // capitalisation; the phone's keyboard should not second-guess them.
-    var autocorrectionType: UITextAutocorrectionType = .no
-    var autocapitalizationType: UITextAutocapitalizationType = .none
-    var spellCheckingType: UITextSpellCheckingType = .no
-    var smartQuotesType: UITextSmartQuotesType = .no
-    var smartDashesType: UITextSmartDashesType = .no
-    var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
-    var keyboardAppearance: UIKeyboardAppearance = .dark
 
     private func makeAccessory() -> UIView {
         let bar = KeyboardAccessoryBar(

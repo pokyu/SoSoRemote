@@ -8,11 +8,11 @@ import UIKit
 //
 // The canvas is always the first responder while a session is live. A
 // hardware keyboard reaches it through the press events below; the on-screen
-// keyboard reaches it through `UIKeyInput`. Whether the on-screen keyboard is
+// keyboard reaches it through `UITextInput`. Whether the on-screen keyboard is
 // visible is controlled by swapping the input view: an empty view keeps focus
 // (so hardware keys keep working) without showing any keys.
 
-extension RemoteCanvasView: UIKeyInput, UITextInputTraits {
+extension RemoteCanvasView {
 
     public override var canBecomeFirstResponder: Bool { true }
 
@@ -32,6 +32,7 @@ extension RemoteCanvasView: UIKeyInput, UITextInputTraits {
 
     func setSoftwareKeyboardVisible(_ visible: Bool) {
         guard visible != showsSoftwareKeyboard else { return }
+        if !visible { discardComposition() }
         showsSoftwareKeyboard = visible
         if visible, keyboardAccessory == nil {
             keyboardAccessory = makeKeyboardAccessory()
@@ -61,59 +62,6 @@ extension RemoteCanvasView: UIKeyInput, UITextInputTraits {
             host.view.heightAnchor.constraint(equalToConstant: KeyboardAccessoryBar.height),
         ])
         return container
-    }
-
-    // MARK: On-screen keyboard
-
-    public var hasText: Bool { true }
-
-    public func insertText(_ text: String) {
-        guard session.canSendInput else { return }
-        // Modifiers latched from the key bar wrap the next character, which
-        // is what turns "c" into ⌘C.
-        session.type(text)
-    }
-
-    public func deleteBackward() {
-        guard session.canSendInput else { return }
-        session.tap(.special(.delete))
-    }
-
-    // Remote text fields have their own ideas about correction and
-    // capitalisation; the local keyboard should not second-guess them.
-    public var autocorrectionType: UITextAutocorrectionType {
-        get { .no }
-        set {}
-    }
-
-    public var autocapitalizationType: UITextAutocapitalizationType {
-        get { .none }
-        set {}
-    }
-
-    public var spellCheckingType: UITextSpellCheckingType {
-        get { .no }
-        set {}
-    }
-
-    public var smartQuotesType: UITextSmartQuotesType {
-        get { .no }
-        set {}
-    }
-
-    public var smartDashesType: UITextSmartDashesType {
-        get { .no }
-        set {}
-    }
-
-    public var smartInsertDeleteType: UITextSmartInsertDeleteType {
-        get { .no }
-        set {}
-    }
-
-    public var keyboardAppearance: UIKeyboardAppearance {
-        get { .dark }
-        set {}
     }
 
     // MARK: Hardware keyboard
