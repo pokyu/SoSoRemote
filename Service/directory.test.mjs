@@ -461,3 +461,38 @@ test('waiting readers see committed changes only for their account and lose acce
   await send('devices/' + mac.deviceID, undefined, phone.token, 'DELETE')
   assert.equal((await revoked.result).status, 401)
 })
+
+test('active desktop monitor reacts to withdrawal and controller removal', {timeout: 4500}, async t => {
+  const server = directory(':memory:').listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const base = 'http://127.0.0.1:' + server.address().port + '/v1/'
+  const send = (path, body, token) => fetch(base + path, {
+    method: body ? 'POST' : 'DELETE', body: JSON.stringify(body),
+    headers: token ? {authorization: 'Bearer ' + token} : {}
+  })
+  const form = {name:'Studio', platform:'mac', email:'monitor@example.org', password:'test-only-password'}
+  const host = await (await send('register', form)).json()
+  const phone = await (await send('login', {...form, platform:'iPhone'})).json()
+  const target = {deviceID: host.deviceID}
+  const announce = canHost => send('heartbeat', {canHost, hostname:'studio.local'}, host.token)
+  async function monitor() {
+    await announce(true)
+    const {generation} = await (await send('resolve', target, phone.token)).json()
+    assert.ok(generation)
+    const started = once(server, 'request')
+    const result = send('resolve', {...target, watchGeneration:generation}, phone.token)
+    await started
+    await send('heartbeat', {canHost:false}, phone.token)
+    return {result}
+  }
+  const first = await monitor()
+  await announce(false)
+  assert.equal((await first.result).status, 404)
+  const moved = await monitor()
+  await send('heartbeat', {canHost:true, hostname:'new.local'}, host.token)
+  assert.equal((await (await moved.result).json()).hostname, 'new.local')
+  const second = await monitor()
+  await send('devices/' + phone.deviceID, undefined, host.token)
+  assert.equal((await second.result).status, 401)
+})

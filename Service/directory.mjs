@@ -97,6 +97,14 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       map.set(key, {generation, finish})
     })
   }
+  async function waitForChange(owner, key, res, timeout) {
+    const group = watchers.get(owner) ?? new Map()
+    if (group.has(key) || res.destroyed) return false
+    watchers.set(owner, group)
+    await waitFor(group, key, res, timeout)
+    if (!group.size && watchers.get(owner) === group) watchers.delete(owner)
+    return true
+  }
   const membership = owner => digest(JSON.stringify(
     query('SELECT id FROM devices WHERE owner=? ORDER BY id').all(owner).map(d => d.id)))
   // All mutations are synchronous after authentication. Publish one revision per change.
@@ -268,13 +276,37 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       return accepted
     } else if (route === 'POST /v1/resolve' || route === 'POST /v1/tickets' || route === 'POST /v1/tickets/confirm') {
       requireValue(typeof body.deviceID === 'string')
-      const host = query(`SELECT d.id, h.hostname, p.generation FROM devices d JOIN lan_hosts h ON h.device=d.id
+      const lookup = query(`SELECT d.id, h.hostname, p.generation, d.presence, d.expires FROM devices d JOIN lan_hosts h ON h.device=d.id
         JOIN publications p ON p.device=d.id
         WHERE d.owner=? AND d.id=? AND d.id<>? AND d.platform='mac' AND d.hosting=1
-        AND d.presence>? AND d.expires>?`).get(owner, body.deviceID.toLowerCase(), me.id, now, now)
-      requireValue(host, 404)
-      const responds = !!query('SELECT 1 FROM responding_hosts WHERE host=?').get(host.id)
-      if (responds) host.responds = true
+        AND d.presence>? AND d.expires>?`)
+      const published = () => {
+        const row = lookup.get(owner, body.deviceID.toLowerCase(), me.id, now, now)
+        requireValue(row, 404)
+        const {presence, expires, ...host} = row
+        if (query('SELECT 1 FROM responding_hosts WHERE host=?').get(host.id)) host.responds = true
+        return {host, until: Math.min(presence, expires, me.expires)}
+      }
+      let {host, until} = published()
+      if (route === 'POST /v1/resolve' && typeof body.watchGeneration === 'string'
+          && body.watchGeneration.toLowerCase() === host.generation) {
+        const deadline = performance.now() + 5000
+        const key = me.id + '/' + host.id
+        while (!res.destroyed) {
+          const remaining = Math.min(deadline - performance.now(), until - now)
+          if (remaining <= 0) break
+          const waited = await waitForChange(owner, key, res, remaining)
+          if (res.destroyed) return
+          now = clock()
+          requireValue(query('SELECT 1 FROM devices WHERE id=? AND owner=? AND token=? AND expires>?')
+            .get(me.id, owner, digest(token), now), 401)
+          const next = published()
+          if (!waited || next.host.generation !== host.generation || next.host.hostname !== host.hostname
+              || next.host.responds !== host.responds) return next.host
+          until = next.until
+        }
+      }
+      const responds = host.responds === true
       const confirm = route === 'POST /v1/tickets/confirm'
       if (route === 'POST /v1/tickets' || confirm) {
         const inbox = inboxes.get(host.id)
@@ -311,11 +343,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     const currentRevision = () => query('SELECT revision FROM accounts WHERE id=?').get(owner).revision
     if (route === 'GET /v1/devices' && req.headers['prefer'] === 'wait=8'
         && req.headers['x-directory-revision'] === String(currentRevision())) {
-      const group = watchers.get(owner) ?? new Map()
-      if (!group.has(me.id) && !res.destroyed) {
-        watchers.set(owner, group)
-        await waitFor(group, me.id, res, Math.min(8000, me.expires - now))
-        if (!group.size && watchers.get(owner) === group) watchers.delete(owner)
+      if (await waitForChange(owner, me.id, res, Math.min(8000, me.expires - now))) {
         if (res.destroyed) return
         now = clock()
         requireValue(query('SELECT 1 FROM devices WHERE id=? AND owner=? AND token=? AND expires>?')

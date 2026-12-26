@@ -17,7 +17,9 @@ test('Swift session checks recover from outages but fail closed on revocation', 
     [{...original, generation: '00000000-0000-4000-8000-000000000003'}],
     [504, 504, 504], [503], ['stall']
   ]
-  const replies = cases.flat()
+  const replies = cases.flatMap((attempts, index) => attempts.map((value, attempt) => ({
+    value, watch: index > 0 && attempt === 0
+  })))
   let requests = 0
   const server = createServer(async (req, res) => {
     assert.equal(req.method, 'POST')
@@ -25,8 +27,11 @@ test('Swift session checks recover from outages but fail closed on revocation', 
     assert.equal(req.headers.authorization, 'Bearer fixture')
     let data = ''
     for await (const chunk of req) data += chunk
-    assert.equal(JSON.parse(data).deviceID, original.id)
-    const value = replies[requests++]
+    const body = JSON.parse(data)
+    assert.equal(body.deviceID, original.id)
+    // Initial resolution and retries must never wait for changes.
+    const {value, watch} = replies[requests++]
+    assert.equal(body.watchGeneration?.toLowerCase(), watch ? original.generation : undefined)
     if (value === 'stall') return
     res.statusCode = typeof value === 'number' ? value : 200
     res.end(JSON.stringify(value))
