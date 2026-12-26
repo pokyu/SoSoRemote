@@ -462,7 +462,13 @@ extension LibraryUITests {
             }
             let second = app.staticTexts["SecondMac"].firstMatch
             XCTAssertTrue(second.waitForExistence(timeout: 10))
-            app.buttons["退出其他设备"].firstMatch.tap()
+            let revoke = app.buttons["退出其他设备"].firstMatch
+            // The compact iPad sheet loads the last form rows only after scrolling.
+            if !revoke.waitForExistence(timeout: 2) || !revoke.isHittable {
+                app.swipeUp()
+            }
+            XCTAssertTrue(revoke.waitForExistence(timeout: 6))
+            revoke.tap()
             app.buttons["确认退出其他设备"].firstMatch.tap()
             XCTAssertTrue(second.waitForNonExistence(timeout: 6))
             XCTAssertFalse(app.staticTexts["SecondPhone"].firstMatch.exists)
