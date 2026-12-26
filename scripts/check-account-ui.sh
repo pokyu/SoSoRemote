@@ -25,6 +25,9 @@ run_case() {
         -destination "platform=iOS Simulator,id=$id" -jobs 6 ARCHS=arm64 \
         OPENSCREENS_BUNDLE_ID="$bundle" -only-testing:"OpenScreens iOS UITests/LibraryUITests/$name" \
         test > "$work/$id-$name.log" 2>&1
+    if [[ "$name" == testAccountDirectory ]]; then
+        grep -E "Authorized transport recovery:|Desktop disconnect after removal" "$work/$id-$name.log"
+    fi
     grep "$name.*passed (" "$work/$id-$name.log"
 }
 run_case "$phone" testAccountDirectory

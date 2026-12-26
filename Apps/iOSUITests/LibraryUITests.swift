@@ -526,9 +526,38 @@ extension LibraryUITests {
         try await second.value
         let reconnected = await server.waitForEvents(timeout: .seconds(15)) { $0.contains(.connected) }
         guard reconnected else { return XCTFail("Missing authorized reconnect") }
+        XCTAssertTrue(canvas.waitForExistence(timeout: 6))
+        try await Task.sleep(for: .seconds(1))
+        // Lose the socket without a host logout. Recovery must obtain a fresh
+        // ticket before opening another RFB connection, without a menu tap.
+        server.clearEvents()
+        let lostAt = ContinuousClock.now
+        server.endSessions(announced: false)
+        let lost = await server.waitForEvents(timeout: .seconds(3)) { $0.contains(.disconnected) }
+        XCTAssertTrue(lost)
+        // Change the framebuffer while disconnected so a stale canvas fails.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 800, height: 600)
+        let updated = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            UIColor(red: 0.1, green: 0.85, blue: 0.35, alpha: 1).setFill()
+            renderer.fill(CGRect(origin: .zero, size: size))
+        }
+        server.setImage(try XCTUnwrap(updated.cgImage))
+        let recovery = listen()
+        try await recovery.value
+        let restored = await server.waitForEvents(timeout: .seconds(15)) { $0.contains(.authenticated) }
+        XCTAssertTrue(restored, "Missing automatic recovery")
+        print("Authorized transport recovery:", lostAt.duration(to: .now))
+        XCTAssertEqual(server.events.filter { $0 == .connected }.count, 1)
         server.clearEvents()
         XCTAssertTrue(canvas.waitForExistence(timeout: 6))
         try await Task.sleep(for: .seconds(1))
+        let pixels = try XCTUnwrap(canvas.screenshot().image.cgImage.flatMap(SessionUITests.Pixels.init))
+        let color = try XCTUnwrap(pixels.colour(x: pixels.width * 2 / 5, y: pixels.height / 2, reach: 4))
+        XCTAssertEqual(color.red, 0.1, accuracy: 0.1)
+        XCTAssertEqual(color.green, 0.85, accuracy: 0.1)
+        XCTAssertEqual(color.blue, 0.35, accuracy: 0.1)
         // An off-centre tap distinguishes direct touch from a trackpad click.
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         let tapped = await server.waitForEvents(timeout: .seconds(4)) { events in
@@ -572,6 +601,7 @@ extension LibraryUITests {
         let account = app.buttons["account.devices"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 6))
         XCTAssertTrue(connect.waitForNonExistence(timeout: 18))
+        XCTAssertFalse(server.events.contains(.connected), "Reconnected after device removal")
         if !phone {
             account.tap()
             XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 5))

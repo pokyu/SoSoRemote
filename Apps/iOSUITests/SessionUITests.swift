@@ -177,7 +177,7 @@ final class SessionUITests: XCTestCase {
     }
 
     /// The pixels of an image as sRGB, whatever it was made in.
-    private struct Pixels {
+    struct Pixels {
         let width: Int
         let height: Int
         private let bytes: [UInt8]
