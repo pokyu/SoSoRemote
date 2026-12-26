@@ -571,9 +571,9 @@ public final class SessionManager {
     func openAccount(_ destination: DeviceAccount.Destination) -> RemoteSession? {
         // The account sheet may finish dismissing after the directory changed.
         guard let login = DeviceAccount.shared.login, login.session.deviceID == destination.deviceID,
-              DeviceAccount.shared.directory?.devices.contains(where: {
+              let device = DeviceAccount.shared.directory?.devices.first(where: {
                   $0.id == destination.publication.id && $0.canHost
-              }) == true,
+              }),
               let client = try? DeviceAccount.client(login.server) else { return nil }
         let publication = destination.publication
         var target = ConnectionTarget(host: publication.hostname, name: destination.name)
@@ -587,7 +587,7 @@ public final class SessionManager {
             target = ConnectionTarget(host: "127.0.0.1", port: Int(port), name: destination.name, kind: .linux)
         }
         #endif
-        let preset = AccountPicturePreset.load(account: login.session.accountID, host: publication.id)
+        let preset = AccountPicturePreset.load(account: login.session.accountID, device: device)
         let session = openTemporary(target, picture: preset, accountSession: true)
         let expectedHost = target.host, expectedPort = target.port
         let controller = destination.deviceID

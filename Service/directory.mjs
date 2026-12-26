@@ -367,9 +367,13 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       res.statusCode = 204
       return
     }
-    const devices = query('SELECT id,name,platform,hosting,presence,expires FROM devices WHERE owner=? ORDER BY rowid')
-      .all(owner).map(({ id, name, platform, hosting, presence, expires }) =>
+    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation
+      FROM devices d LEFT JOIN installations i ON i.device=d.id AND i.owner=d.owner
+      WHERE d.owner=? ORDER BY d.rowid`)
+      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation }) =>
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
+           // Local picture settings only. Never accept this as a connection or device ID.
+           pictureKey: platform === 'mac' && installation ? digest('picture/' + owner + '/' + installation) : undefined,
            // A lease capped by session expiry has no recoverable start time.
            lastSeenAt: presence < expires ? timestamp(presence - leaseMs) : null }))
     return { accountID: owner, revision, serverTime: timestamp(now), devices, membership: membership(owner),

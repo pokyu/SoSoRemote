@@ -9,6 +9,7 @@ public struct AccountDevice: Codable, Equatable, Identifiable, Sendable {
     public let canHost: Bool
     public let onlineUntil: Date
     public private(set) var lastSeenAt: Date? = nil
+    public private(set) var pictureKey: String? = nil
     public var displayCode: String { String(id.uuidString.prefix(8)) }
 }
 
@@ -178,6 +179,32 @@ public enum AccountPicturePreset: String, CaseIterable, Sendable {
 
     private static func key(_ account: UUID, _ host: UUID) -> String {
         "SoSoRemote.picture.\(account.uuidString).\(host.uuidString)"
+    }
+
+    private static func key(_ account: UUID, device: AccountDevice) -> String {
+        guard device.platform == .mac, let value = device.pictureKey,
+              value.utf8.count == 64, value.allSatisfy({ $0.isASCII && $0.isHexDigit })
+        else { return key(account, device.id) }
+        return "SoSoRemote.picture.\(account.uuidString).installation.\(value)"
+    }
+
+    /// Upgrade a preference while the pre-upgrade login ID is still known.
+    public static func migrate(account: UUID, device: AccountDevice, defaults: UserDefaults = .standard) {
+        let old = key(account, device.id)
+        let current = key(account, device: device)
+        guard old != current, let raw = defaults.string(forKey: old), Self(rawValue: raw) != nil else { return }
+        if defaults.object(forKey: current) == nil { defaults.set(raw, forKey: current) }
+        defaults.removeObject(forKey: old)
+    }
+
+    public static func load(account: UUID, device: AccountDevice, defaults: UserDefaults = .standard) -> Self {
+        Self(rawValue: defaults.string(forKey: key(account, device: device)) ?? "") ?? .inherit
+    }
+
+    public func save(account: UUID, device: AccountDevice, defaults: UserDefaults = .standard) {
+        let current = Self.key(account, device: device)
+        if self == .inherit { defaults.removeObject(forKey: current) }
+        else { defaults.set(rawValue, forKey: current) }
     }
 
     public static func load(account: UUID, host: UUID, defaults: UserDefaults = .standard) -> Self {

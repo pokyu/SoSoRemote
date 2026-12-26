@@ -996,7 +996,7 @@ private struct AccountMacStrip: View {
                             .accessibilityIdentifier("account.connect." + device.id.uuidString)
                             .contextMenu {
                                 if let login = account.login {
-                                    AccountPictureMenu(accountID: login.session.accountID, host: device.id)
+                                    AccountPictureMenu(accountID: login.session.accountID, device: device)
                                 }
                             }
                         }

@@ -309,18 +309,27 @@ test('login automatically replaces only the matching account installation', asyn
   await call('PATCH', 'devices/' + a.deviceID, {name:'Studio'}, b)
   await call('POST', 'heartbeat', {canHost:true, hostname:'studio.local'}, a)
   await call('POST', 'login', {...form, password:'incorrect-password'}, null, 401)
-  await call('GET', 'devices', undefined, a)
+  const original = (await call('GET', 'devices', undefined, a)).devices
+  const picture = original.find(d => d.id === a.deviceID).pictureKey
+  assert.match(picture, /^[0-9a-f]{64}$/)
+  assert.notEqual(picture, original.find(d => d.id === b.deviceID).pictureKey)
+  assert.notEqual(picture, (await call('GET', 'devices', undefined, other)).devices[0].pictureKey)
   const fresh = await call('POST', 'login', form)
   await call('GET', 'devices', undefined, a, 401)
   const rows = (await call('GET', 'devices', undefined, b)).devices
   assert.equal(rows.length, 2)
   const current = rows.find(row => row.id === fresh.deviceID)
+  assert.notEqual(fresh.deviceID, a.deviceID)
+  assert.equal(current.pictureKey, picture)
+  await call('POST', 'resolve', {deviceID:a.deviceID}, b, 404)
   assert.equal(current.name, 'Studio')
   assert.equal(current.canHost, false)
   assert.equal((await call('GET', 'devices', undefined, other)).devices.length, 1)
   await call('DELETE', 'devices/' + fresh.deviceID, undefined, fresh)
   const again = await call('POST', 'login', form)
-  assert.equal((await call('GET', 'devices', undefined, again)).devices.length, 2)
+  const restored = (await call('GET', 'devices', undefined, again)).devices
+  assert.equal(restored.length, 2)
+  assert.equal(restored.find(d => d.id === again.deviceID).pictureKey, picture)
 })
 
 test('invite registration is atomic, expires and does not restrict subsequent logins', async t => {

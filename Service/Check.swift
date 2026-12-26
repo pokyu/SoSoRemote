@@ -104,9 +104,10 @@ import Foundation
         try await client.checkService()
         let invitation = CommandLine.arguments.contains("--invite") ? readLine() : nil
         let password = UUID().uuidString
+        let macInstallation = UUID()
         func join(_ platform: AccountDevice.Platform) async throws -> DirectorySession {
             try await client.signIn(email: "test@example.org", password: password, name: platform.rawValue,
-                                    platform: platform, register: platform == .mac, invitation: invitation)
+                                    platform: platform, register: platform == .mac, installation: platform == .mac ? macInstallation : nil, invitation: invitation)
         }
         let mac = try await join(.mac)
         let phone = try await join(.iPhone)
@@ -279,6 +280,24 @@ import Foundation
             _ = try await client.snapshot(mac)
             fatalError("Revoked session still accepted")
         } catch DirectoryClient.Failure.status(401) {}
+        let preferences = "SoSoRemote.Check." + UUID().uuidString
+        let local = UserDefaults(suiteName: preferences)!
+        defer { local.removePersistentDomain(forName: preferences) }
+        let previousMac = returned.devices.first { $0.id == mac.deviceID }!
+        precondition(previousMac.pictureKey != nil)
+        AccountPicturePreset.smooth.save(account: pad.accountID, host: mac.deviceID, defaults: local)
+        AccountPicturePreset.migrate(account: pad.accountID, device: previousMac, defaults: local)
+        precondition(AccountPicturePreset.load(account: pad.accountID, host: mac.deviceID, defaults: local) == .inherit)
+        let login = try await client.signIn(email: "test@example.org", password: password, name: "Renamed",
+                                            platform: .mac, installation: macInstallation)
+        let newMac = try await client.snapshot(pad).devices.first { $0.id == login.deviceID }!
+        precondition(newMac.id != previousMac.id && !newMac.canHost)
+        precondition(AccountPicturePreset.load(account: pad.accountID, device: newMac, defaults: local) == .smooth)
+        precondition(AccountPicturePreset.load(account: UUID(), device: newMac, defaults: local) == .inherit)
+        AccountPicturePreset.inherit.save(account: pad.accountID, device: newMac, defaults: local)
+        precondition(AccountPicturePreset.load(account: pad.accountID, device: previousMac, defaults: local) == .inherit)
+        try await client.remove(login.deviceID, session: pad)
+        print("Migrated picture preset survived host removal and fresh login without restoring sharing")
         let updated = try await client.snapshot(pad)
         precondition(directory.apply(updated, sessionID: directory.sessionID))
         precondition(directory.devices.count == 2)

@@ -20,6 +20,9 @@ final class DeviceAccount {
     @discardableResult
     private func apply(_ snapshot: AccountSnapshot, sessionID: UUID) -> Bool {
         guard directory?.apply(snapshot, sessionID: sessionID) == true, let directory else { return false }
+        for device in snapshot.devices where device.pictureKey != nil {
+            AccountPicturePreset.migrate(account: snapshot.accountID, device: device)
+        }
         accountSessions.reconcile(directory)
         return true
     }
@@ -760,7 +763,7 @@ struct AccountPanel: View {
                                         }
                                         Menu {
                                             if device.platform == .mac, device.id != login.session.deviceID {
-                                                AccountPictureMenu(accountID: login.session.accountID, host: device.id)
+                                                AccountPictureMenu(accountID: login.session.accountID, device: device)
                                             }
                                             Button("重命名", systemImage: "pencil") {
                                                 editingDevice = device
@@ -1007,13 +1010,13 @@ private struct RenameAccountDevice: View {
 
 struct AccountPictureMenu: View {
     let accountID: UUID
-    let host: UUID
+    let device: AccountDevice
 
     var body: some View {
         Menu("下次连接画质", systemImage: "display") {
             Picker("下次连接画质", selection: Binding(
-                get: { AccountPicturePreset.load(account: accountID, host: host) },
-                set: { $0.save(account: accountID, host: host) }
+                get: { AccountPicturePreset.load(account: accountID, device: device) },
+                set: { $0.save(account: accountID, device: device) }
             )) {
                 Text("跟随全局设置").tag(AccountPicturePreset.inherit)
                 Text("流畅 · 目标 60 fps").tag(AccountPicturePreset.smooth)
