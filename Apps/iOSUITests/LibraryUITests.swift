@@ -248,7 +248,11 @@ extension LibraryUITests {
     func testOfflineSignOut() throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
         continueAfterFailure = false
-        openAccountPanel()
+        app.launch()
+        let retry = app.buttons["account.retrySync"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        retry.tap()
+        app.buttons["account.devices"].firstMatch.tap()
         let logout = app.buttons["退出登录并移除本机"].firstMatch
         XCTAssertTrue(logout.waitForExistence(timeout: 8))
         logout.tap()
@@ -358,6 +362,11 @@ extension LibraryUITests {
         let connect = app.buttons["account.connect." + id.uppercased()].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
         XCTAssertTrue(connect.label.contains("TestStudio"))
+        // The library must notice both withdrawal and republication without opening the panel.
+        _ = try await directoryRequest("heartbeat", ["canHost": false], token: token)
+        XCTAssertTrue(connect.waitForNonExistence(timeout: 8))
+        _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local", "responds": true], token: token)
+        XCTAssertTrue(connect.waitForExistence(timeout: 8))
         connect.press(forDuration: 0.8)
         let pictureMenu = app.buttons["下次连接画质"].firstMatch
         XCTAssertTrue(pictureMenu.waitForExistence(timeout: 5))

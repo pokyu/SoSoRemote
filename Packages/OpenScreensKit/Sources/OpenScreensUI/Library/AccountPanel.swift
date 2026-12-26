@@ -135,6 +135,8 @@ final class DeviceAccount {
         return nil
     }
 
+    private(set) var statusUnconfirmed = false
+    @ObservationIgnored private var readingSession: UUID?
     private var lastSync: Date?
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -181,6 +183,7 @@ final class DeviceAccount {
         login = nil
         directory = nil
         lastSync = nil
+        statusUnconfirmed = false
         storageAvailable = status == errSecSuccess || status == errSecItemNotFound
         message = storageAvailable ? nil : "钥匙串清理失败，请重新打开应用。"
     }
@@ -308,6 +311,7 @@ final class DeviceAccount {
         updateInbox(enabled: publishing && host != nil && snapshot.ticketInbox == true, client: client, session: saved.session)
         #endif
         apply(snapshot, sessionID: id)
+        statusUnconfirmed = false
         lastSync = Date()
         message = unavailable ? "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。" : nil
     }
@@ -315,16 +319,23 @@ final class DeviceAccount {
     // A visible panel can read more often than we publish presence. Avoid
     // disabling controls or overwriting a newer session during a slow read.
     func readDevices() async {
-        guard !busy, let login, let id = directory?.sessionID else { return }
+        guard !busy, let login, let id = directory?.sessionID, readingSession != id else { return }
+        readingSession = id
+        defer { if readingSession == id { readingSession = nil } }
+        let revision = directory?.revision
         do {
             let client = try Self.client(login.server)
-            guard let snapshot = try await client.changes(login.session, since: directory?.revision),
-                  !Task.isCancelled, !busy else { return }
-            apply(snapshot, sessionID: id)
+            let snapshot = try await client.changes(login.session, since: revision)
+            guard !Task.isCancelled, !busy, directory?.sessionID == id,
+                  directory?.revision == revision else { return }
+            // HTTP 204 confirms the cached revision without extending any lease.
+            if let snapshot { apply(snapshot, sessionID: id) }
+            statusUnconfirmed = false
         } catch {
-            guard !Task.isCancelled, !busy, directory?.sessionID == id else { return }
-            // The regular heartbeat reports connectivity errors and retries.
+            guard !Task.isCancelled, !busy, directory?.sessionID == id,
+                  directory?.revision == revision else { return }
             if case DirectoryClient.Failure.status(401) = error { report(error) }
+            else { statusUnconfirmed = true }
         }
     }
 
@@ -333,7 +344,12 @@ final class DeviceAccount {
         busy = true
         defer { busy = false }
         do { try await sync(login) }
-        catch { if !Task.isCancelled { report(error) } }
+        catch {
+            if !Task.isCancelled {
+                statusUnconfirmed = true
+                report(error)
+            }
+        }
     }
 
     func rename(_ id: UUID, name: String) async {
@@ -490,16 +506,16 @@ struct AccountPanel: View {
                                         VStack(alignment: .leading) {
                                             Text(device.name).font(.headline)
                                             let online = account.directory?.isOnline(device, at: time.date) == true
-                                            Text((online ? "在线" : "离线") + " · " + device.displayCode)
+                                            Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.displayCode)
                                                 .foregroundStyle(.secondary).font(.caption)
                                                 .monospacedDigit()
-                                            if online {
+                                            if online && !account.statusUnconfirmed {
                                                 Text(device.platform == .mac
                                                      ? (device.canHost ? "已开启发现" : "未开启发现")
                                                      : "仅控制端")
                                                     .foregroundStyle(.secondary).font(.caption2)
                                             }
-                                            if !online, let seen = device.lastSeenAt {
+                                            if !account.statusUnconfirmed, !online, let seen = device.lastSeenAt {
                                                 Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))
                                                     .foregroundStyle(.secondary).font(.caption2)
                                             }
@@ -507,7 +523,7 @@ struct AccountPanel: View {
                                         Spacer()
                                         if device.id == login.session.deviceID { Text("本机") }
                                         else {
-                                            if device.canHost && account.directory?.isOnline(device, at: time.date) == true {
+                                            if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
                                                 Button("连接") {
                                                     Task {
                                                         if let target = await account.resolve(device) {

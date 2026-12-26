@@ -83,6 +83,13 @@ public struct LibraryView: View {
             if !model.isLocked, await account.startAccountDemo() { showsAccount = true }
         }
         #endif
+        .task(id: visibleDirectory) {
+            guard visibleDirectory != nil else { return }
+            while !Task.isCancelled {
+                await account.readDevices()
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            }
+        }
         .task(id: accountPhase) {
             #if os(iOS)
             guard accountPhase == .active else { return }
@@ -667,6 +674,13 @@ public struct LibraryView: View {
         #endif
     }
 
+    /// Only poll while the library can display account shortcuts.
+    private var visibleDirectory: UUID? {
+        guard accountPhase == .active, !model.isLocked, activeFilter == .all,
+              !showsSession, !showsAccount else { return nil }
+        return account.directory?.sessionID
+    }
+
     /// Whether a session is on screen in place of the library.
     private var showsSession: Bool {
         #if os(iOS)
@@ -932,7 +946,19 @@ private struct AccountMacStrip: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { tick in
             let hosts = account.directory?.availableHosts(excluding: local, at: tick.date, matching: search) ?? []
-            if !hosts.isEmpty {
+            if account.statusUnconfirmed {
+                HStack {
+                    Label("设备状态待确认", systemImage: "wifi.exclamationmark")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("重新同步") { Task { await account.refresh(force: true) } }
+                        .disabled(account.busy)
+                        .accessibilityIdentifier("account.retrySync")
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            } else if !hosts.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(hosts) { device in
