@@ -185,6 +185,22 @@ struct AccountPanel: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(macOS)
+                if LocalDirectory.shared.available {
+                    Section {
+                        let service = LocalDirectory.shared
+                        HStack {
+                            Label(service.status, systemImage: "server.rack")
+                            Spacer()
+                            Button(service.running ? "停止服务" : "启动本地服务") {
+                                if service.running { service.stop() } else { service.start() }
+                            }
+                        }
+                    } footer: {
+                        Text("仅限本机测试。停止服务会中断依赖它的账号连接。")
+                    }
+                }
+                #endif
                 if let login = account.login {
                     Section {
                         Label(login.email, systemImage: "person.crop.circle")

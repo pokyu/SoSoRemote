@@ -2,7 +2,6 @@ import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { pathToFileURL } from 'node:url'
 
 const derive = promisify(scrypt)
 const digest = token => createHash('sha256').update(token).digest('hex')
@@ -128,9 +127,23 @@ export function directory(file, clock = Date.now) {
   return server
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.main) {
   process.umask(0o077)
   const server = directory(process.env.DIRECTORY_DB || 'directory.sqlite')
+  server.on('error', error => {
+    console.error(error.code)
+    process.exit(error.code === 'EADDRINUSE' ? 98 : 1)
+  })
+  if (process.env.DIRECTORY_PARENT_PID) {
+    const parent = Number(process.env.DIRECTORY_PARENT_PID)
+    const stop = () => {
+      clearInterval(timer)
+      server.close()
+      server.closeAllConnections()
+    }
+    const timer = setInterval(() => { if (process.ppid !== parent) stop() }, 500)
+    process.once('SIGTERM', stop)
+  }
   server.listen(Number(process.env.PORT ?? 8787), '127.0.0.1', () =>
     console.log('Directory listening on 127.0.0.1:' + server.address().port))
 }

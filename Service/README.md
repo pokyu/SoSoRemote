@@ -17,3 +17,15 @@
 从账号面板发起的连接使用独立临时会话。客户端每隔 5 秒向目录核对发布标识及主机名。关闭发现、移除任意一端、登录失效、地址变化、重新发布或请求失败都会让客户端在核对失败后结束该会话。请求资源超时设为 15 秒。网络中断可能导致断开，应用挂起时无法保证检查时间。升级服务后需等 Mac 下一次心跳创建发布标识。
 
 这项检查由客户端执行。它不会关闭系统屏幕共享，也不能撤销已知系统凭证、手动连接或其他客户端的访问权限。设备离线后，最后一次发布最多有效 45 秒。此版本没有公网打洞或中继。
+
+## Mac 本机快速安装版
+
+使用 Apple 芯片 Mac，macOS 15 或更高版本。打开开发版 DMG，将 SoSoRemote 拖入 Applications。打开应用，在设备库工具栏点击人像，选择“启动本地服务”。看到运行中后，用默认地址创建测试账号。应用退出后服务随之停止，数据库保留在用户资源库的 Application Support/dev.pokyu.sosoremote/directory.sqlite。仅支持同一台 Mac 和本机模拟器，不向其他设备开放。此版本使用本地临时签名，未公证。
+
+在项目根目录用 Xcode 26.6 和独立安装的 arm64 Node 24.12.0 构建。打包时需要 Node 可执行文件上级目录中的 LICENSE。应用已内置运行环境，安装者无需另装 Node。测试需要本机 TCP 8787 空闲。
+
+```sh
+xcodebuild -project OpenScreens.xcodeproj -scheme OpenScreens -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath /tmp/SoSoRemoteBuild CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM= OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote build
+scripts/local-mac-dmg.sh /tmp/SoSoRemoteBuild/Build/Products/Debug/OpenScreens.app /tmp/SoSoRemote.dmg
+scripts/check-local-mac.sh /tmp/SoSoRemote.dmg
+```
