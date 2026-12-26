@@ -270,7 +270,7 @@ export function directory(file, clock = Date.now, tls) {
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
            // A lease capped by session expiry has no recoverable start time.
            lastSeenAt: presence < expires ? timestamp(presence - leaseMs) : null }))
-    return { accountID: owner, revision, devices, membership: membership(owner),
+    return { accountID: owner, revision, serverTime: timestamp(now), devices, membership: membership(owner),
       ticketInbox: !!query('SELECT 1 FROM responding_hosts WHERE host=?').get(me.id) }
   }
   const respond = async (req, res) => {

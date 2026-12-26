@@ -161,6 +161,7 @@ test('expire old device sessions exactly once without removing offline siblings'
   assert.equal(capped.devices[0].lastSeenAt, null)
   const before = await call('devices', undefined, phone)
   assert.equal(before.devices.length, 3)
+  assert.equal(Date.parse(before.serverTime), Math.floor(now / 1000) * 1000)
   now++
   const conditional = (user, revision) => fetch(base + 'devices', {
     headers: { authorization: 'Bearer ' + user.token, 'X-Directory-Revision': String(revision) }
@@ -221,7 +222,9 @@ test('revoke other logins atomically, scoped to the confirmed membership and cal
   await call('devices', undefined, pad, 401)
   await call('resolve', {deviceID:mac.deviceID}, phone, 404)
   await call(path, body, phone, 409)
-  assert.deepEqual(await call('devices', undefined, phone), result)
+  const updated = await call('devices', undefined, phone)
+  assert.ok(Date.parse(updated.serverTime) >= Date.parse(result.serverTime))
+  assert.deepEqual(updated, {...result, serverTime: updated.serverTime})
   assert.equal((await call('devices', undefined, other)).devices[0].id, other.deviceID)
 })
 
