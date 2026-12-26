@@ -279,12 +279,17 @@ public final class RemoteCanvasView: UIView {
         }
         let isCover = !isOnExternalDisplay && session.canvasBridge.hingePosture == .folded
         let occlusions: [CGRect]
+        #if compiler(>=6.4)
         if #available(iOS 27.1, *), isCover, bounds.width > bounds.height {
             occlusions = reservedRegions(kind: .occlusion).map(\.frame)
         } else {
             occlusions = []
         }
         let corners = edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+        #else
+        occlusions = []
+        let corners = safeAreaInsets
+        #endif
         return SessionChromeLayout(
             size: bounds.size,
             safeArea: Viewport.Insets(
@@ -552,6 +557,7 @@ public final class RemoteCanvasView: UIView {
     /// How a foldable is held decides what the lower part of the screen is
     /// for, and moves the picture out of the way of it.
     private func installHingeObserver() {
+        #if compiler(>=6.4)
         guard #available(iOS 27.1, *) else { return }
         let interaction = UIHingeInteraction { [weak self] _, update in
             // How the phone is folded says nothing about a desktop drawn on
@@ -582,6 +588,7 @@ public final class RemoteCanvasView: UIView {
             self.setNeedsLayout()
         }
         addInteraction(interaction)
+        #endif
     }
 }
 

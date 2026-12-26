@@ -1,4 +1,7 @@
 import OpenScreensCore
+#if os(macOS)
+import SystemConfiguration
+#endif
 import Security
 import SwiftUI
 
@@ -15,6 +18,41 @@ final class DeviceAccount {
     private(set) var busy = false
     private(set) var storageAvailable = true
     var message: String?
+    #if os(macOS)
+    private(set) var publishLAN = false
+    private var hostname: String? {
+        guard publishLAN, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
+        return label + ".local"
+    }
+    func setPublishing(_ enabled: Bool) async {
+        guard !busy, login != nil else { return }
+        publishLAN = enabled
+        if enabled && hostname == nil {
+            publishLAN = false
+            message = "无法获取本机局域网名称。"
+            return
+        }
+        await refresh(force: true)
+    }
+    #else
+    private var hostname: String? { nil }
+    #endif
+
+    func resolve(_ device: AccountDevice) async -> ConnectionTarget? {
+        guard !busy, let login else { return nil }
+        busy = true
+        defer { busy = false }
+        do {
+            let client = try DirectoryClient(endpoint: login.server)
+            let host = try await client.resolve(device.id, session: login.session)
+            message = nil
+            return ConnectionTarget(host: host, name: device.name)
+        } catch DirectoryClient.Failure.status(404) {
+            message = "设备已离线或停止共享，请刷新设备。"
+        } catch { report(error) }
+        return nil
+    }
+
     private var lastSync: Date?
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -40,6 +78,9 @@ final class DeviceAccount {
 
     private func clear() {
         let status = SecItemDelete(query as CFDictionary)
+        #if os(macOS)
+        publishLAN = false
+        #endif
         login = nil
         directory = nil
         lastSync = nil
@@ -94,8 +135,8 @@ final class DeviceAccount {
 
     private func sync(_ saved: Login) async throws {
         let client = try DirectoryClient(endpoint: saved.server)
-        // Presence alone never signals that screen sharing is enabled.
-        let snapshot = try await client.snapshot(saved.session, heartbeat: false)
+        let host = hostname
+        let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host)
         guard let id = directory?.sessionID else { return }
         _ = directory?.apply(snapshot, sessionID: id)
         lastSync = Date()
@@ -127,6 +168,7 @@ final class DeviceAccount {
 struct AccountPanel: View {
     @Environment(\.dismiss) private var dismiss
     let account: DeviceAccount
+    let connect: (ConnectionTarget) -> Void
     @State private var email = ""
     @State private var password = ""
     @State private var name = ""
@@ -142,6 +184,16 @@ struct AccountPanel: View {
                         Label(login.email, systemImage: "person.crop.circle")
                         Text(login.server.absoluteString).foregroundStyle(.secondary)
                     }
+                    #if os(macOS)
+                    Section {
+                        Toggle("允许同账号设备发现这台 Mac", isOn: Binding(
+                            get: { account.publishLAN },
+                            set: { enabled in Task { await account.setPublishing(enabled) } }
+                        ))
+                    } footer: {
+                        Text("请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址，重启应用后需重新开启。")
+                    }
+                    #endif
                     Section("我的设备") {
                         TimelineView(.periodic(from: .now, by: 5)) { time in
                             VStack(spacing: 16) {
@@ -158,6 +210,16 @@ struct AccountPanel: View {
                                         Spacer()
                                         if device.id == login.session.deviceID { Text("本机") }
                                         else {
+                                            if device.canHost && device.onlineUntil > time.date {
+                                                Button("连接") {
+                                                    Task {
+                                                        if let target = await account.resolve(device) {
+                                                            connect(target)
+                                                        }
+                                                    }
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                            }
                                             Button("移除", role: .destructive) { removal = device }
                                                 .buttonStyle(.borderless)
                                         }

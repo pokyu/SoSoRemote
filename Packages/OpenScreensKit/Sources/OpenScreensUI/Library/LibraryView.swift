@@ -17,6 +17,7 @@ public struct LibraryView: View {
     @State private var taggingComputer: Computer?
     @State private var collapsedTagSections: Set<String> = []
     @Environment(\.scenePhase) private var accountPhase
+    @State private var accountTarget: ConnectionTarget?
     @State private var showsAccount = false
     private let account = DeviceAccount.shared
     @State private var showsQuickConnect = false
@@ -56,9 +57,22 @@ public struct LibraryView: View {
                 .toolbar { toolbar }
         }
         .searchable(text: $searchText, prompt: "Search Computers")
-        .sheet(isPresented: $showsAccount) { AccountPanel(account: account) }
+        .sheet(isPresented: $showsAccount, onDismiss: {
+            guard let target = accountTarget else { return }
+            accountTarget = nil
+            guard !model.isLocked else { return }
+            connect(to: target)
+        }) {
+            AccountPanel(account: account) { target in
+                guard showsAccount, !model.isLocked else { return }
+                accountTarget = target
+                showsAccount = false
+            }
+        }
         .task(id: accountPhase) {
+            #if os(iOS)
             guard accountPhase == .active else { return }
+            #endif
             while !Task.isCancelled {
                 await account.refresh()
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }

@@ -420,6 +420,7 @@ struct SessionControls: View {
     }
 
     private func cameraRegions(in geometry: GeometryProxy) -> [CGRect] {
+        #if compiler(>=6.4)
         guard #available(iOS 27.1, *), bridge.hingePosture == .folded,
               geometry.size.width > geometry.size.height else { return [] }
         // The strip is measured in the canvas's physical coordinates.
@@ -427,6 +428,9 @@ struct SessionControls: View {
             SessionChromeLayout.cameraExclusion(
                 region.frame, top: region.margins.top, bottom: region.margins.bottom)
         }
+        #else
+        return []
+        #endif
     }
 
     // MARK: Over the picture
