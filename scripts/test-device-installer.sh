@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp 安装到iPhone或iPad.command "$work/install"
-cp scripts/validate-directory.py scripts/profile-covers.py "$work/"
+cp scripts/device-archive.py scripts/validate-directory.py scripts/profile-covers.py "$work/"
 cd "$work"
 mkdir -p usr/bin scripts
-mv validate-directory.py profile-covers.py scripts/
+mv validate-directory.py profile-covers.py device-archive.py scripts/
 cat >usr/bin/curl <<'MOCK'
 #!/bin/bash
 set -eu
@@ -61,6 +61,12 @@ if [[ $2 == list ]]; then
 ]}}
 JSON
 else
+    if [[ "$7" == */Payload/* ]]; then
+        test -f "$7/fixture"
+        echo "reinstall $6" >> calls
+        [[ "$FAIL" != cached-install ]]
+        exit
+    fi
     echo "install $6" >> calls
     if [[ "$FAIL" == reuse && "$6" == CC && $(cat current) == AA ]]; then exit 1; fi
     [[ "$FAIL" != "install-$6" ]]
@@ -81,6 +87,11 @@ done
 MOCK
 cat >scripts/check-device-build.sh <<'MOCK'
 [[ "$2" == signed && "$3" == "$EXPECTED" && "$4" == dev.pokyu.sosoremote.tA123456789 ]] || exit 42
+if [[ "$1" == */Payload/* ]]; then
+    echo "check cache" >> calls
+    [[ "$FAIL" != cached-check ]]
+    exit
+fi
 id=$(cat current)
 echo "check $id" >> calls
 [[ "$FAIL" != "check-$id" ]]
@@ -150,9 +161,32 @@ check_run '' d '' 0 ''
 test ! -e "$record"
 check_run '' r '' 1 ''
 check_run '' 1 s 0 'build CC,check CC,install CC'
+# Exercise real IPA packing/extraction using a mock app and signed-build verifier.
+mkdir -p Apps Config OpenScreens.xcodeproj Packages Vendor
+cp install 安装到iPhone或iPad.command
+app="$HOME/Library/Developer/Xcode/DerivedData/SoSoRemote-$DEVELOPMENT_TEAM/Build/Products/Release-iphoneos/OpenScreens.app"
+mkdir -p "$app"
+echo sample > "$app/fixture"
+cache="$(dirname "$record")/Development-IPAs"
+check_run '' '1 2' s 0 'build CC,check CC,install CC,check CC,install AA' '' shared
+test -s "$cache/CC.ipa" && test -s "$cache/AA.ipa"
+unzip -p "$cache/AA.ipa" Payload/OpenScreens.app/fixture | cmp - "$app/fixture"
+check_run '' r '' 0 'check cache,reinstall CC,check cache,reinstall AA' '' shared y
+check_run '' 2 s 0 'build AA,check AA,install AA'
+test ! -e "$cache/CC.ipa"
+check_run '' r '' 0 'check cache,reinstall AA' '' single y
+check_run cached-check r '' 0 'check cache,build AA,check AA,install AA' '' single y
+check_run cached-install r '' 0 'check cache,reinstall AA,build AA,check AA,install AA' '' single y
+check_run '' r '' 0 'build AA,check AA,install AA' '' expired y
+echo change > Apps/input.swift
+check_run '' r '' 0 'build AA,check AA,install AA' '' single y
+rm Apps/input.swift
+echo damaged > "$cache/AA.ipa"
+check_run '' r '' 0 'build AA,check AA,install AA' '' single y
 sed -i '' 's/"paired"/"unpaired"/g' usr/bin/xcrun
 check_run '' r '' 1 ''
 test -f "$record"
 check_run '' d '' 0 ''
 test ! -e "$record"
-echo '42 installer cases passed'
+test ! -e "$cache"
+echo '51 installer cases passed'

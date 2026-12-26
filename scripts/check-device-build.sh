@@ -22,7 +22,11 @@ bash scripts/check-ios-app.sh "$app"
 case "$mode" in
   signed)
     test -s "$app/embedded.mobileprovision"
-    codesign --verify --strict --deep "$app" ;;
+    codesign --verify --strict --deep "$app"
+    if [[ ${4:-} == dev.pokyu.sosoremote.t* ]]; then
+        codesign -dv "$app" 2>&1 | grep -Fx "TeamIdentifier=${4#dev.pokyu.sosoremote.t}" >/dev/null ||
+            { echo '签名团队不匹配，已停止安装。' >&2; exit 1; }
+    fi ;;
   unsigned)
     [[ ! -f "$app/embedded.mobileprovision" ]]
     if codesign -d "$app" 2>/dev/null; then echo 'Unexpected signature' >&2; exit 1; fi ;;

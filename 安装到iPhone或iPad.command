@@ -22,11 +22,16 @@ for device in json.load(open(sys.argv[1]))['result']['devices']:
 PY
 settings="$HOME/Library/Application Support/SoSoRemote/Installer"
 saved="$settings/last-install"
+archives="$settings/Development-IPAs"
+forget_install() {
+    /usr/bin/python3 scripts/device-archive.py clear "$archives"
+    rm -f "$saved"
+}
 if [[ ! -s "$work/targets" && -f "$saved" ]]; then
     echo '未找到配对的 iPhone 或 iPad。'
     read -r -p '输入 d 清除本机安装记录，其他输入退出：' choice
     if [[ "$choice" == d ]]; then
-        rm -f "$saved"
+        forget_install
         echo '已清除本机安装记录。'
         exit 0
     fi
@@ -41,7 +46,7 @@ fi
 read -r -a numbers -p '输入设备序号，多台用空格分隔（例如 1 2）：'
 [[ ${#numbers[@]} -gt 0 ]] || exit 1
 if [[ ${#numbers[@]} == 1 && ${numbers[0]} == d ]]; then
-    rm -f "$saved"
+    forget_install
     echo '已清除本机安装记录。'
     exit 0
 fi
@@ -101,7 +106,7 @@ if [[ -n "$directory" ]]; then
 fi
 bundle="dev.pokyu.sosoremote.t$team"
 echo "将使用 $team 自动签名，按需向 Apple 注册设备并安装 ${bundle}。此版本不启用 iCloud 同步。"
-echo '输入 s 安装并在全部成功后将设备标识、团队和服务地址保存在此 Mac，供下次更新。'
+echo '输入 s 安装并在全部成功后将设备标识、团队、服务地址和签名 IPA 保存在此 Mac，供下次更新。'
 read -r -p '继续安装？[y 仅安装 / s 安装并记住 / N 取消] ' action
 [[ "$action" == [yYsS] ]] || exit 0
 if [[ -n "$directory" ]]; then
@@ -129,18 +134,43 @@ CHECK
 fi
 build="$HOME/Library/Developer/Xcode/DerivedData/SoSoRemote-$team"
 app="$build/Build/Products/Release-iphoneos/OpenScreens.app"
-can_reuse() {
-    [[ -f "$work/verified" ]] || return 1
-    security cms -D -i "$app/embedded.mobileprovision" 2>/dev/null |
-        /usr/bin/python3 scripts/profile-covers.py "$team" "$bundle" "$1"
+key=""
+if (( repeat )) || [[ "$action" == [sS] ]]; then
+    key=$(/usr/bin/python3 scripts/device-archive.py key "$team" "$directory") || key=""
+fi
+mkdir "$work/packages"
+profile_covers() {
+    security cms -D -i "$1/embedded.mobileprovision" 2>/dev/null |
+        /usr/bin/python3 scripts/profile-covers.py "$team" "$bundle" "$2"
+}
+install_verified() {
+    local candidate=$1 device=$2
+    xcrun devicectl device install app --device "$device" "$candidate" || return 1
+    if [[ "$action" == [sS] && -n "$key" ]]; then
+        /usr/bin/python3 scripts/device-archive.py pack "$candidate" "$work/packages/$device.ipa" ||
+            echo "设备安装成功，未能保存 IPA。"
+    fi
+    return 0
 }
 install_device() (
     set -e
     local udid=$1
-    if can_reuse "$udid"; then
+    local cached="$work/$udid/Payload/OpenScreens.app"
+    if (( repeat )) && [[ -n "$key" && -f "$archives/$udid.ipa" && -f "$archives/source" ]] &&
+        [[ "$(cat "$archives/source")" == "$key" ]]; then
+        if /usr/bin/python3 scripts/device-archive.py extract "$archives/$udid.ipa" "$work/$udid" &&
+            profile_covers "$cached" "$udid" &&
+            bash scripts/check-device-build.sh "$cached" signed "$directory" "$bundle" &&
+            install_verified "$cached" "$udid"; then
+            echo "已从本机签名 IPA 重装，无需编译。"
+            exit 0
+        fi
+        echo "本机 IPA 不可用，正在检查本次构建。"
+    fi
+    if [[ -f "$work/verified" ]] && profile_covers "$app" "$udid"; then
         echo "签名已覆盖此设备，复用本次构建。"
         if bash scripts/check-device-build.sh "$app" signed "$directory" "$bundle" &&
-            xcrun devicectl device install app --device "$udid" "$app"; then
+            install_verified "$app" "$udid"; then
             exit 0
         fi
         echo "复用未成功，正在为此设备重新构建。"
@@ -153,7 +183,7 @@ install_device() (
         CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' -quiet build
     bash scripts/check-device-build.sh "$app" signed "$directory" "$bundle"
     touch "$work/verified"
-    xcrun devicectl device install app --device "$udid" "$app"
+    install_verified "$app" "$udid"
 )
 failed=0
 for udid in "${targets[@]}"; do
@@ -182,6 +212,13 @@ if [[ "$action" == [sS] ]]; then
         echo '安装已完成，但未能保存安装记录。'
     else
         echo '已保存。下次选择设备时输入 r 即可复用。'
+        if [[ -n "$key" ]] && [[ "$key" == "$(/usr/bin/python3 scripts/device-archive.py key "$team" "$directory")" ]] &&
+            printf '%s\n' "$key" > "$work/packages/source" &&
+            /usr/bin/python3 scripts/device-archive.py save "$work/packages" "$archives"; then
+            echo "开发版安装包目录 $archives"
+        else
+            echo '未更新签名 IPA，下次将重新检查。'
+        fi
     fi
 fi
 echo '请在设备上打开 OpenScreens。'
