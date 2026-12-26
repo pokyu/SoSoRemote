@@ -406,6 +406,14 @@ extension LibraryUITests {
         // No refresh tap: the open panel must notice a new publication.
         XCTAssertTrue(app.staticTexts["TestStudio"].firstMatch.waitForExistence(timeout: 9))
         XCTAssertTrue(app.staticTexts["已开启发现"].firstMatch.waitForExistence(timeout: 9))
+        let panelConnect = app.buttons["连接"].firstMatch
+        XCTAssertTrue(panelConnect.waitForExistence(timeout: 5))
+        panelConnect.tap()
+        let cancelLookup = app.buttons["account.cancelLookup"].firstMatch
+        XCTAssertTrue(cancelLookup.waitForExistence(timeout: 4))
+        cancelLookup.tap()
+        XCTAssertTrue(cancelLookup.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(server.events.contains(.connected))
         app.buttons["完成"].firstMatch.tap()
         let connect = app.buttons["account.connect." + id.uppercased()].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
@@ -432,8 +440,13 @@ extension LibraryUITests {
                 XCTAssertEqual(accepted["hostID"] as? String, id)
             }
         }
-        let listener = listen()
         connect.tap()
+        let retry = app.buttons["account.retryLookup"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["账号服务暂时未响应，请稍后重试。"].firstMatch.exists)
+        XCTAssertFalse(server.events.contains(.connected))
+        let listener = listen()
+        retry.tap()
         try await listener.value
         let connected = await server.waitForEvents(timeout: .seconds(12)) { $0.contains(.connected) }
         guard connected else { return XCTFail("No RFB connection from account shortcut") }

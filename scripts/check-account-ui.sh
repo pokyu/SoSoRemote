@@ -7,7 +7,7 @@ pad=${2:?iPad simulator UDID required}
 work=$(mktemp -d)
 bundle="dev.pokyu.accountcheck.run$(uuidgen | tr -d '-')"
 echo "Test logs: $work"
-DIRECTORY_DB="$work/db" node Service/directory.mjs > "$work/service.log" &
+DIRECTORY_DB="$work/db" node scripts/account-ui-service.mjs > "$work/service.log" &
 pid=$!
 cleanup() {
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
@@ -29,6 +29,7 @@ run_case() {
 }
 run_case "$phone" testAccountDirectory
 run_case "$pad" testAccountDirectory
+test "$(grep -c '^Lookup cancelled$' "$work/service.log")" = 2
 test "$(sqlite3 -readonly "$work/db" 'SELECT count(*) FROM devices')" = 0
 run_case "$phone" testRevokedPhoneReturns
 kill "$pid"

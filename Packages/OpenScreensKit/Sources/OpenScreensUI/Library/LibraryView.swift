@@ -943,12 +943,15 @@ private struct AccountMacStrip: View {
     let local: UUID
     let search: String
     let open: (DeviceAccount.Destination?) -> Void
-    @State private var pending: UUID?
+    @State private var lookup = AccountLookup()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { tick in
             let hosts = account.directory?.availableHosts(excluding: local, at: tick.date, matching: search) ?? []
-            if account.statusUnconfirmed {
+            if lookup.device != nil {
+                AccountLookupBanner(lookup: lookup, account: account, open: open)
+            } else if account.statusUnconfirmed {
                 HStack {
                     Label("设备状态待确认", systemImage: "wifi.exclamationmark")
                         .foregroundStyle(.secondary)
@@ -965,14 +968,7 @@ private struct AccountMacStrip: View {
                     HStack(spacing: 10) {
                         ForEach(hosts) { device in
                             Button {
-                                guard pending == nil else { return }
-                                pending = device.id
-                                Task {
-                                    defer { pending = nil }
-                                    let target = await account.resolve(device)
-                                    guard !Task.isCancelled else { return }
-                                    open(target)
-                                }
+                                lookup.start(device, account: account, open: open)
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "desktopcomputer")
@@ -986,12 +982,8 @@ private struct AccountMacStrip: View {
                                         }
                                     }
                                     Spacer(minLength: 0)
-                                    if pending == device.id {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Image(systemName: "arrow.right.circle.fill")
-                                            .font(.title2).foregroundStyle(.tint)
-                                    }
+                                    Image(systemName: "arrow.right.circle.fill")
+                                        .font(.title2).foregroundStyle(.tint)
                                 }
                                 .padding(12)
                                 .frame(width: 248)
@@ -999,7 +991,7 @@ private struct AccountMacStrip: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(account.busy || pending != nil)
+                            .disabled(account.busy)
                             .accessibilityLabel("连接 " + device.name + " " + device.displayCode)
                             .accessibilityIdentifier("account.connect." + device.id.uuidString)
                             .contextMenu {
@@ -1015,5 +1007,8 @@ private struct AccountMacStrip: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onDisappear { lookup.cancel() }
+        .onChange(of: phase) { if phase == .background { lookup.cancel() } }
+        .onChange(of: local) { lookup.cancel() }
     }
 }

@@ -138,14 +138,24 @@ final class DeviceAccount {
         do {
             let client = try Self.client(login.server)
             let host = try await client.resolve(device.id, session: login.session)
-            guard self.login?.session.deviceID == login.session.deviceID else { return nil }
+            guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
             message = nil
             return Destination(publication: host, deviceID: login.session.deviceID, name: device.name)
-        } catch DirectoryClient.Failure.status(404) {
-            message = "设备已离线或停止共享，请刷新设备。"
-        } catch DirectoryClient.Failure.status(409), DirectoryClient.Failure.status(504) {
-            message = "目标 Mac 未响应，请检查被控端应用和网络后重试。"
-        } catch { report(error) }
+        } catch {
+            guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
+            switch error {
+            case DirectoryClient.Failure.status(404):
+                message = "设备已离线或停止共享，请检查目标 Mac。"
+            case DirectoryClient.Failure.status(403):
+                message = "账号无权访问此设备。"
+            case DirectoryClient.Failure.status(502), DirectoryClient.Failure.status(503),
+                 DirectoryClient.Failure.status(504), URLError.timedOut:
+                message = "账号服务暂时未响应，请稍后重试。"
+            case URLError.notConnectedToInternet, URLError.networkConnectionLost:
+                message = "网络已断开，请检查网络连接。"
+            default: report(error)
+            }
+        }
         return nil
     }
 
@@ -541,7 +551,79 @@ private struct AccountPasswordSheet: View {
     }
 }
 
+/// Each visible entry point owns its lookup. Leaving it cancels the request
+/// and prevents a late response from opening a desktop in another context.
+@MainActor @Observable
+final class AccountLookup {
+    private(set) var device: AccountDevice?
+    private(set) var failure: String?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        device = nil
+        failure = nil
+    }
+
+    func start(_ target: AccountDevice, account: DeviceAccount,
+               open: @escaping (DeviceAccount.Destination?) -> Void) {
+        guard !account.busy, let session = account.directory?.sessionID else { return }
+        cancel()
+        device = target
+        task = Task { @MainActor in
+            guard !Task.isCancelled, account.directory?.sessionID == session else { return }
+            let result = await account.resolve(target)
+            guard !Task.isCancelled else { return }
+            task = nil
+            guard account.directory?.sessionID == session else {
+                device = nil
+                if account.login == nil { open(nil) }
+                return
+            }
+            if let result {
+                device = nil
+                open(result)
+            } else {
+                failure = account.message ?? "设备状态已变化，请重试。"
+                account.message = nil
+            }
+        }
+    }
+}
+
+struct AccountLookupBanner: View {
+    let lookup: AccountLookup
+    let account: DeviceAccount
+    let open: (DeviceAccount.Destination?) -> Void
+
+    var body: some View {
+        if let device = lookup.device {
+            HStack(spacing: 12) {
+                if lookup.failure == nil { ProgressView().controlSize(.small) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name).font(.headline).lineLimit(1)
+                    Text(lookup.failure ?? "正在确认设备状态…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if lookup.failure != nil {
+                    Button("重试") { lookup.start(device, account: account, open: open) }
+                        .disabled(account.busy)
+                        .accessibilityIdentifier("account.retryLookup")
+                }
+                Button(lookup.failure == nil ? "取消" : "关闭") { lookup.cancel() }
+                    .accessibilityIdentifier("account.cancelLookup")
+            }
+            .buttonStyle(.bordered)
+            .padding(12)
+            .background(.regularMaterial)
+        }
+    }
+}
+
 struct AccountPanel: View {
+    @State private var lookup = AccountLookup()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     let account: DeviceAccount
@@ -668,10 +750,8 @@ struct AccountPanel: View {
                                         else {
                                             if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
                                                 Button("连接") {
-                                                    Task {
-                                                        if let target = await account.resolve(device) {
-                                                            connect(target)
-                                                        }
+                                                    lookup.start(device, account: account) { target in
+                                                        if let target { connect(target) }
                                                     }
                                                 }
                                                 .buttonStyle(.borderedProminent)
@@ -772,13 +852,21 @@ struct AccountPanel: View {
             }
             .formStyle(.grouped)
             .disabled(account.busy)
+            .safeAreaInset(edge: .top) {
+                AccountLookupBanner(lookup: lookup, account: account) { target in
+                    if let target { connect(target) }
+                }
+            }
+            .onDisappear { lookup.cancel() }
+            .onChange(of: phase) { if phase == .background { lookup.cancel() } }
+            .onChange(of: account.directory?.sessionID) { lookup.cancel() }
             .navigationTitle("账号与设备")
             .task(id: phase == .active ? account.directory?.sessionID : nil) {
                 guard phase == .active, account.login != nil else { return }
                 await account.watchDevices()
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { lookup.cancel(); dismiss() } }
             }
             .sheet(item: $editingDevice) { device in
                 RenameAccountDevice(account: account, device: device)
