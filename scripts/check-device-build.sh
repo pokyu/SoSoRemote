@@ -8,7 +8,7 @@ read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 [[ $(read_key CFBundleSupportedPlatforms:0) == iPhoneOS ]] || { echo 'Expected an iPhoneOS build' >&2; exit 1; }
 [[ $(read_key UIDeviceFamily:0) == 1 && $(read_key UIDeviceFamily:1) == 2 ]]
 binary="$app/$(read_key CFBundleExecutable)"
-xcrun lipo -verify_arch arm64 "$binary"
+xcrun lipo "$binary" -verify_arch arm64
 xcrun vtool -show-build "$binary" | grep -Eq 'platform IOS$'
 bash scripts/check-ios-app.sh "$app"
 case "$mode" in
