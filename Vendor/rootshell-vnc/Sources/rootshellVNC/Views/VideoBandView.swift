@@ -154,11 +154,16 @@ public final class VideoBandLayerRenderer {
         displayLayer.videoGravity = .resize
         displayLayer.masksToBounds = true
         displayLayer.contentsScale = pixelScale
+        containerLayer.addSublayer(displayLayer)
+    }
+
+    private func prepareTimebaseIfNeeded() {
+        guard displayLayer.controlTimebase == nil else { return }
         // A picture given a time is shown at that time on the host's uptime
         // clock, the one the playout times are worked out on. Only pictures
         // that are paced are given one; see `BandFrameCoalescer`.
         var timebase: CMTimebase?
-        if BandFrameCoalescer.pacesPictures, CMTimebaseCreateWithSourceClock(
+        if CMTimebaseCreateWithSourceClock(
             allocator: kCFAllocatorDefault,
             sourceClock: CMClockGetHostTimeClock(),
             timebaseOut: &timebase) == noErr, let timebase {
@@ -166,7 +171,6 @@ public final class VideoBandLayerRenderer {
             CMTimebaseSetRate(timebase, rate: 1)
             displayLayer.controlTimebase = timebase
         }
-        containerLayer.addSublayer(displayLayer)
     }
 
     private static func uptime() -> CMTime {
@@ -477,6 +481,7 @@ public final class VideoBandLayerRenderer {
         let now = DispatchTime.now().uptimeNanoseconds
         // A time further off than any playout delay is a clock gone wrong,
         // and is not waited for either.
+        if presentAt != nil { prepareTimebaseIfNeeded() }
         let timed = presentAt.flatMap {
             displayLayer.controlTimebase != nil
                 && $0 > now &+ Self.presentationLeadNanos && $0 < now &+ Self.longestWaitNanos ? $0 : nil

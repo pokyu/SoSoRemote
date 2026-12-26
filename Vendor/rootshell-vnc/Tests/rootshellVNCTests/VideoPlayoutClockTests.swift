@@ -5,6 +5,22 @@ import XCTest
 /// arrive: these tests give the clock arrivals of known shapes and check
 /// the times it gives back.
 final class VideoPlayoutClockTests: XCTestCase {
+    func testPacingCanChangeBetweenStreamsWithoutRestarting() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func enabled(_ environment: [String: String] = [:]) -> Bool {
+            VideoPlayoutClock.pacingEnabled(defaults: defaults, environment: environment)
+        }
+        XCTAssertFalse(enabled())
+        defaults.set(true, forKey: "SoSoRemote.videoPacing")
+        XCTAssertTrue(enabled())
+        XCTAssertFalse(enabled(["ROOTSHELL_VNC_PACING": "0"]))
+        defaults.set(false, forKey: "SoSoRemote.videoPacing")
+        XCTAssertFalse(enabled())
+        XCTAssertTrue(enabled(["ROOTSHELL_VNC_PACING": "1"]))
+    }
+
     /// 60 pictures a second on Apple's 24 kHz video clock.
     private static let ticksPerPicture: UInt32 = 400
     private static let nanosPerPicture: Double = 1_000_000_000.0 / 60

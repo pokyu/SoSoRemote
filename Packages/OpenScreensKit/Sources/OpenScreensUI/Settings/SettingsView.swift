@@ -265,7 +265,7 @@ struct DefaultConnectionPane: View {
                 Toggle("高性能模式下平滑播放（实验性）", isOn: $videoPacing)
                     .accessibilityIdentifier("settings.videoPacing")
             } footer: {
-                Text("适用于网络抖动时的连续滚动。最多增加 40 毫秒缓冲，优先低延迟时请关闭。重启应用后对所有 Mac 高性能连接生效。")
+                Text("适用于网络抖动时的连续滚动。最多增加 40 毫秒缓冲，优先低延迟时请关闭。下次启动高性能视频流时生效，当前连接可断开后重连。")
             }
             ConnectionSettingsForm(settings: $settings.defaultConnection, kind: .mac)
             Section {

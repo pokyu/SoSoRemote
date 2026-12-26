@@ -106,6 +106,15 @@ public struct VideoPlayoutClock: Sendable {
     /// the sender started a new stream.
     private static let discontinuityNanos: Double = 10_000_000_000
 
+    /// Read once per stream, outside the frame delivery path.
+    public static func pacingEnabled(
+        defaults: UserDefaults = .standard,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        environment["ROOTSHELL_VNC_PACING"].map { $0 == "1" }
+            ?? defaults.bool(forKey: "SoSoRemote.videoPacing")
+    }
+
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
     }

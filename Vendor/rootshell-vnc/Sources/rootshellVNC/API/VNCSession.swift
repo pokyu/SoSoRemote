@@ -6603,9 +6603,7 @@ final class BandFrameCoalescer: @unchecked Sendable {
     /// refresh is shown on one side of it or the other from one picture to
     /// the next. It waits for the times to be placed against the display's
     /// own refreshes.
-    static let pacesPictures: Bool =
-        ProcessInfo.processInfo.environment["ROOTSHELL_VNC_PACING"].map { $0 == "1" }
-        ?? UserDefaults.standard.bool(forKey: "SoSoRemote.videoPacing")
+    private var pacesPictures = VideoPlayoutClock.pacingEnabled()
     /// `ROOTSHELL_VNC_PACING_TRACE=1` writes each picture's timestamp, when
     /// it was ready and when it is to be shown, for working out the pacing.
     static let tracesPacing: Bool =
@@ -6646,6 +6644,7 @@ final class BandFrameCoalescer: @unchecked Sendable {
         accumulator = AtomicBandFrameAccumulator<TimedBand>(
             expectedSourceCount: expectedSourceCount)
         playoutClock.reset()
+        pacesPictures = VideoPlayoutClock.pacingEnabled()
         immediateHopScheduled = false
         fallbackHopScheduled = false
         lock.unlock()
@@ -6663,7 +6662,7 @@ final class BandFrameCoalescer: @unchecked Sendable {
         let readyNanos = DispatchTime.now().uptimeNanoseconds
         lock.lock()
         var presentAt: UInt64?
-        if Self.pacesPictures, let timestamp = timing.rtpTimestamp {
+        if pacesPictures, let timestamp = timing.rtpTimestamp {
             let time = playoutClock.presentationTime(rtpTimestamp: timestamp, readyNanos: readyNanos)
             if time > readyNanos {
                 presentAt = time
