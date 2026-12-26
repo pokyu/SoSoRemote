@@ -268,6 +268,34 @@ extension LibraryUITests {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", model + " · ")).firstMatch
     }
 
+    /// Attach without relaunching: the demo owns its temporary credentials and RFB port.
+    func testSharedDeskFromAccountPanel() async throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.deskcheck.") == true)
+        continueAfterFailure = false
+        let desk = XCUIApplication(bundleIdentifier: "dev.pokyu.sosoremote.desk")
+        XCTAssertNotEqual(desk.state, .notRunning, "Start the shared desk demo before testing")
+        desk.activate()
+        let canvas = desk.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Screen of")).firstMatch
+        if !canvas.exists {
+            let host = desk.staticTexts["共享清单 · 模拟桌面"].firstMatch
+            XCTAssertTrue(host.waitForExistence(timeout: 10))
+            let connect = desk.buttons["连接"].firstMatch
+            XCTAssertTrue(connect.waitForExistence(timeout: 5))
+            connect.tap()
+        }
+        XCTAssertTrue(canvas.waitForExistence(timeout: 15))
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertFalse(desk.textFields.firstMatch.exists)
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        desk.typeText(phone ? "Phone" : "Pad")
+        try await Task.sleep(for: .milliseconds(600))
+        let capture = XCTAttachment(screenshot: desk.screenshot())
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
     func testAccountDirectory() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
         continueAfterFailure = false
