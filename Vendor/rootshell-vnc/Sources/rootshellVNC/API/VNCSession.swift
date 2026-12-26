@@ -6432,7 +6432,6 @@ final class LatestLossSSRC: @unchecked Sendable {
 /// fallback may pair a dirty tile with the last displayed static surface.
 struct AtomicBandFrameAccumulator<Value> {
     let expectedSourceCount: Int
-    private var sources: Set<UInt32> = []
     private var latest: [UInt32: Value] = [:]
     private var pendingSources: Set<UInt32> = []
     /// Freeze a synchronized surface set as soon as every band has advanced.
@@ -6444,11 +6443,10 @@ struct AtomicBandFrameAccumulator<Value> {
         self.expectedSourceCount = expectedSourceCount
     }
 
-    mutating func submit(source: UInt32, value: Value) {
-        sources.insert(source)
+    mutating func submit(source: UInt32, value: Value, preferLatest: Bool = false) {
         latest[source] = value
         pendingSources.insert(source)
-        promoteSynchronizedFrameIfPossible()
+        promoteSynchronizedFrameIfPossible(preferLatest: preferLatest)
     }
 
     var hasSynchronizedFrame: Bool {
@@ -6456,8 +6454,7 @@ struct AtomicBandFrameAccumulator<Value> {
     }
 
     var hasCompletePendingSnapshot: Bool {
-        sources.count == expectedSourceCount
-            && sources.allSatisfy { latest[$0] != nil }
+        latest.count == expectedSourceCount
             && !pendingSources.isEmpty
     }
 
@@ -6476,14 +6473,16 @@ struct AtomicBandFrameAccumulator<Value> {
             return nil
         }
         pendingSources.removeAll(keepingCapacity: true)
-        return latest.filter { sources.contains($0.key) }
+        return latest
     }
 
-    private mutating func promoteSynchronizedFrameIfPossible() {
-        guard synchronizedFrame == nil,
-              sources.count == expectedSourceCount,
+    private mutating func promoteSynchronizedFrameIfPossible(preferLatest: Bool = false) {
+        // During a main-thread stall, replace the waiting picture only when
+        // every band advanced. Timed playback retains its earlier deadline.
+        guard preferLatest || synchronizedFrame == nil,
+              latest.count == expectedSourceCount,
               pendingSources.count == expectedSourceCount else { return }
-        synchronizedFrame = latest.filter { sources.contains($0.key) }
+        synchronizedFrame = latest
         pendingSources.removeAll(keepingCapacity: true)
     }
 }
@@ -6685,7 +6684,8 @@ final class BandFrameCoalescer: @unchecked Sendable {
         }
         accumulator.submit(
             source: ssrc,
-            value: TimedBand(pixelBuffer: pixelBuffer, presentAt: presentAt))
+            value: TimedBand(pixelBuffer: pixelBuffer, presentAt: presentAt),
+            preferLatest: !pacesPictures)
         let shouldScheduleImmediate = accumulator.hasSynchronizedFrame
             && !immediateHopScheduled
         let shouldScheduleFallback = accumulator.hasCompletePendingSnapshot

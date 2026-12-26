@@ -86,4 +86,24 @@ final class AtomicBandFrameAccumulatorTests: XCTestCase {
             accumulator.takeSynchronizedFrame(),
             [1: 11, 2: 21])
     }
+
+    func testImmediateBurstKeepsLatestWholePictureAndPartialSuccessor() {
+        var frames = AtomicBandFrameAccumulator<Int>(expectedSourceCount: 2)
+        for frame in 1...4 {
+            frames.submit(source: 1, value: frame, preferLatest: true)
+            frames.submit(source: 2, value: frame, preferLatest: true)
+        }
+        frames.submit(source: 1, value: 5, preferLatest: true)
+        XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 4, 2: 4])
+        XCTAssertNil(frames.takeSynchronizedFrame())
+        XCTAssertEqual(frames.takeLatestPendingSnapshot(), [1: 5, 2: 4])
+    }
+
+    func testPacedBurstRetainsEarlierDeadline() {
+        var frames = AtomicBandFrameAccumulator<Int>(expectedSourceCount: 1)
+        frames.submit(source: 1, value: 1)
+        frames.submit(source: 1, value: 2)
+        XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 1])
+        XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 2])
+    }
 }
