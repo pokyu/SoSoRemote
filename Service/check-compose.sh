@@ -9,9 +9,11 @@ export SERVICE_UID=$(id -u) SERVICE_GID=$(id -g)
 [[ "$SERVICE_UID" != 0 ]] || { echo 'Run as a non-root user'; exit 1; }
 export SERVICE_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
 project="sosocheck$(basename "$work" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
+export CHECK_GATEWAY=0
 files=(-f compose.yaml)
 if [[ ${2:-} == gateway ]]; then
     [[ $SERVICE_NAME == sosoremote.tmuly.com ]] || exit 2
+    export CHECK_GATEWAY=1
     export GATEWAY_IP=127.0.0.1 GATEWAY_PORT="$SERVICE_PORT" GATEWAY_TLS="$work/edge"
     files+=(-f compose.gateway.yaml)
 fi
@@ -59,12 +61,12 @@ const [, , file, mode] = process.argv
 import {request} from 'node:https'
 const name = process.env.SERVICE_NAME
 const form = {email:'compose@example.org', password:'local-only-test', name:'Studio', platform:'mac'}
-async function call(path, body, token, expected = 200) {
+async function call(path, body, token, expected = 200, extra = {}) {
   // Check SNI and certificate identity without resolving or contacting the real domain.
   const res = await new Promise((resolve, reject) => {
     const req = request({hostname:'127.0.0.1', servername:name, port:process.env.SERVICE_PORT,
       path:'/v1/'+path, method:body?'POST':'GET', signal:AbortSignal.timeout(5000),
-      headers:{host:name, ...(token?{authorization:'Bearer '+token}:{})}}, resolve)
+      headers:{host:name, ...extra, ...(token?{authorization:'Bearer '+token}:{})}}, resolve)
     req.on('error', reject)
     req.end(body ? JSON.stringify(body) : undefined)
   })
@@ -104,6 +106,15 @@ if (mode === 'register') {
   assert.deepEqual((await call('devices',null,mac.token)).devices.map(d => d.id),[mac.deviceID])
   const phone = await call('login',{...form,password:replacement,name:'Phone',platform:'iPhone'})
   assert.equal(phone.accountID,mac.accountID)
+  if (process.env.CHECK_GATEWAY === '1') {
+    // This origin has used one login since restart. Client-controlled
+    // forwarding headers must not change the origin seen by the directory.
+    for (let i = 0; i < 32; i++) {
+      await call('register', {...form,email:'budget'+i+'@example.org'}, null, i < 31 ? 403 : 429,
+        {'X-Forwarded-For':'192.0.2.'+(i+1)})
+    }
+    await call('devices',null,mac.token)
+  }
   console.log('New password, retained device and revoked sibling state survived restart')
 }
 JS
@@ -120,3 +131,22 @@ probe resume
 compose down --timeout 3
 start
 probe changed
+
+if [[ $CHECK_GATEWAY == 1 ]]; then
+    # Reach the same gateway from the isolated network with a different source.
+    compose exec -T directory node --input-type=module -e '
+        import {request} from "node:https"
+        import {readFileSync} from "node:fs"
+        import assert from "node:assert/strict"
+        const name = process.env.SERVICE_NAME
+        const req = request({hostname:"gateway", servername:name, port:8443,
+            method:"POST", path:"/v1/register", headers:{host:name},
+            signal:AbortSignal.timeout(5000), ca:readFileSync(0)}, res => {
+            res.resume()
+            assert.equal(res.statusCode,403)
+            console.log("Gateway kept distinct source budgets and overwrote client forwarding headers")
+        })
+        req.end(JSON.stringify({email:"different@example.org",password:"local-only-test",
+            name:"Studio",platform:"mac"}))
+    ' < "$GATEWAY_TLS/fullchain.pem"
+fi

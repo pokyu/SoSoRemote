@@ -44,7 +44,17 @@ export function issueInvite(file, now = Date.now()) {
   } finally { db.close() }
 }
 
-export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open') {
+export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open', trustedGateway) {
+  if (trustedGateway !== undefined && !isIP(trustedGateway)) throw new Error('Invalid DIRECTORY_GATEWAY_IP')
+  function source(req) {
+    const peer = req.socket.remoteAddress
+    if (!trustedGateway || peer !== trustedGateway) return peer
+    // The dedicated proxy overwrites incoming forwarding headers with a
+    // single socket address. Reject missing values, lists and scoped IPv6.
+    const forwarded = req.headers['x-forwarded-for']
+    requireValue(typeof forwarded === 'string' && !forwarded.includes('%') && isIP(forwarded))
+    return forwarded
+  }
   if (!['invite', 'open', 'closed'].includes(registration)) throw new Error('Invalid DIRECTORY_REGISTRATION')
   const db = new DatabaseSync(file)
   db.exec(`
@@ -175,7 +185,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       requireValue(validPassword(password))
       requireValue(typeof name === 'string' && name.trim() && name.length <= 80)
       requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
-      admit(email, req.socket.remoteAddress, now, res)
+      admit(email, source(req), now, res)
       const register = route.endsWith('/register')
       if (register) requireValue(registration !== 'closed', 403)
       const invited = register && registration === 'invite'
@@ -219,7 +229,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       const { current, replacement } = body
       requireValue(validPassword(current) && validPassword(replacement) && current !== replacement)
       const account = query('SELECT email,salt,verifier FROM accounts WHERE id=?').get(owner)
-      admit(account.email, req.socket.remoteAddress, now, res)
+      admit(account.email, source(req), now, res)
       requireValue(timingSafeEqual(await passwordKey(current, account.salt), account.verifier), 403)
       const salt = randomBytes(16)
       const verifier = await passwordKey(replacement, salt)
@@ -387,7 +397,7 @@ if (process.argv[1] && import.meta.main) {
     process.exit(0)
   }
   const { host, tls } = listenerOptions(process.env)
-  const server = directory(file, Date.now, tls, process.env.DIRECTORY_REGISTRATION)
+  const server = directory(file, Date.now, tls, process.env.DIRECTORY_REGISTRATION, process.env.DIRECTORY_GATEWAY_IP)
   server.on('error', error => {
     console.error(error.code)
     process.exit(error.code === 'EADDRINUSE' ? 98 : 1)

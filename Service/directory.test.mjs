@@ -496,3 +496,35 @@ test('active desktop monitor reacts to withdrawal and controller removal', {time
   await send('devices/' + phone.deviceID, undefined, host.token)
   assert.equal((await second.result).status, 401)
 })
+
+test('only the configured gateway can separate source budgets, never the account budget', async t => {
+  async function start(peer) {
+    const server = directory(':memory:', Date.now, undefined, 'closed', peer).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return async (id, address) => {
+      const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/register', {
+        method: 'POST', headers: {'X-Forwarded-For': address},
+        body: JSON.stringify({email: id + '@example.org', password:'directory-test-password',
+          platform:'mac', name:'Studio'})
+      })
+      await res.text()
+      return res.status
+    }
+  }
+  for (const peer of [undefined, '192.0.2.1']) {
+    const direct = await start(peer)
+    for (let i = 0; i < 33; i++) {
+      assert.equal(await direct(i, '192.0.2.' + (i + 1)), i < 32 ? 403 : 429)
+    }
+  }
+  const gateway = await start('127.0.0.1')
+  for (let i = 0; i < 32; i++) assert.equal(await gateway(i, '192.0.2.2'), 403)
+  assert.equal(await gateway(32, '192.0.2.2'), 429)
+  assert.equal(await gateway(33, '192.0.2.3'), 403)
+  assert.equal(await gateway(34, '192.0.2.3, 192.0.2.4'), 400)
+  assert.equal(await gateway(35, 'not-an-address'), 400)
+  for (let i = 0; i < 9; i++) {
+    assert.equal(await gateway('same', '198.51.100.' + (i + 1)), i < 8 ? 403 : 429)
+  }
+})

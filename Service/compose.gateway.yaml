@@ -1,11 +1,19 @@
 services:
   directory:
     ports: !reset []
+    networks:
+      backend:
+        ipv4_address: "${BACKEND_PREFIX:-10.242.137}.3"
     environment:
       DIRECTORY_REGISTRATION: invite
+      DIRECTORY_GATEWAY_IP: "${BACKEND_PREFIX:-10.242.137}.2"
   gateway:
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     user: "${SERVICE_UID:-1000}:${SERVICE_GID:-1000}"
+    networks:
+      default: {}
+      backend:
+        ipv4_address: "${BACKEND_PREFIX:-10.242.137}.2"
     entrypoint: ["nginx", "-g", "daemon off;"]
     restart: unless-stopped
     depends_on:
@@ -26,3 +34,10 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+networks:
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: "${BACKEND_PREFIX:-10.242.137}.0/29"
