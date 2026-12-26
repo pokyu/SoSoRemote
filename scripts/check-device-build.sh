@@ -7,6 +7,10 @@ plist="$app/Info.plist"
 read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 [[ $(read_key CFBundleSupportedPlatforms:0) == iPhoneOS ]] || { echo 'Expected an iPhoneOS build' >&2; exit 1; }
 [[ $(read_key UIDeviceFamily:0) == 1 && $(read_key UIDeviceFamily:1) == 2 ]]
+if [[ $# -ge 3 ]]; then
+    actual=$(read_key SoSoRemoteDirectoryURL)
+    [[ "$actual" == "$3" ]] || { echo '账号服务地址与安装选择不符，已停止安装。' >&2; exit 1; }
+fi
 binary="$app/$(read_key CFBundleExecutable)"
 xcrun lipo "$binary" -verify_arch arm64
 xcrun vtool -show-build "$binary" | grep -Eq 'platform IOS$'

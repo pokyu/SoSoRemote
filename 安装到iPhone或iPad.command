@@ -39,6 +39,26 @@ done
 team=${DEVELOPMENT_TEAM:-}
 if [[ -z "$team" ]]; then read -r -p '输入 Apple 开发团队 Team ID（10 位）：' team; fi
 [[ "$team" =~ ^[0-9A-Z]{10}$ ]] || { echo 'Team ID 格式不正确'; exit 1; }
+read -r -p '可信 HTTPS 账号服务地址（留空后在 App 填写）：' directory
+if [[ -n "$directory" ]]; then
+    /usr/bin/python3 - "$directory" <<'VALIDATE'
+import re, sys
+from urllib.parse import urlsplit
+value = sys.argv[1]
+try:
+    url = urlsplit(value)
+    valid = (re.fullmatch(r'https://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9._/-]*)?', value)
+             and url.hostname and url.hostname not in ('localhost', 'localhost.')
+             and not url.hostname.startswith('127.') and url.port != 0
+             and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)
+                     for part in url.hostname.split('.')))
+except ValueError:
+    valid = False
+if not valid:
+    sys.exit('请填写有效的 HTTPS 服务地址，不要包含密码、参数、片段或本机回环地址。')
+VALIDATE
+    echo "所选设备将预填账号服务地址 $directory"
+fi
 bundle="dev.pokyu.sosoremote.t$team"
 echo "将使用 $team 自动签名，按需向 Apple 注册设备并安装 ${bundle}。此版本不启用 iCloud 同步。"
 read -r -p '继续安装？[y/N] ' action
@@ -50,10 +70,10 @@ install_device() (
     xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Release \
         -destination "platform=iOS,id=$udid" -derivedDataPath "$build" \
         -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-        "DEVELOPMENT_TEAM=$team" "OPENSCREENS_BUNDLE_ID=$bundle" CODE_SIGN_ENTITLEMENTS= \
+        "SOSOREMOTE_DIRECTORY_URL=$directory" "DEVELOPMENT_TEAM=$team" "OPENSCREENS_BUNDLE_ID=$bundle" CODE_SIGN_ENTITLEMENTS= \
         CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' -quiet build
     app="$build/Build/Products/Release-iphoneos/OpenScreens.app"
-    bash scripts/check-device-build.sh "$app"
+    bash scripts/check-device-build.sh "$app" signed "$directory"
     xcrun devicectl device install app --device "$udid" "$app"
 )
 failed=0

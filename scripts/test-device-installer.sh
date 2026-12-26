@@ -29,6 +29,7 @@ MOCK
 cat >usr/bin/xcodebuild <<'MOCK'
 #!/bin/bash
 set -eu
+[[ " $* " == *" SOSOREMOTE_DIRECTORY_URL=$EXPECTED "* ]] || exit 42
 for option in "$@"; do
     if [[ $option == platform=iOS,id=* ]]; then
         id=${option##*=}
@@ -39,6 +40,7 @@ for option in "$@"; do
 done
 MOCK
 cat >scripts/check-device-build.sh <<'MOCK'
+[[ "$2" == signed && "$3" == "$EXPECTED" ]] || exit 42
 id=$(cat current)
 echo "check $id" >> calls
 [[ "$FAIL" != "check-$id" ]]
@@ -46,10 +48,10 @@ MOCK
 chmod +x usr/bin/*
 export DEVELOPMENT_TEAM=A123456789
 check_run() {
-    export FAIL="$1"
+    export FAIL="$1" EXPECTED="${6:-}"
     : > calls
     status=0
-    printf '%s\n%s\n' "$2" "$3" | bash install > output || status=$?
+    printf '%s\n%s\n%s\n' "$2" "$EXPECTED" "$3" | bash install > output 2>&1 || status=$?
     if [[ $status != "$4" || $(paste -sd, calls) != "$5" ]]; then
         cat output calls
         exit 1
@@ -61,4 +63,8 @@ check_run '' '1 2' n 0 ''
 check_run build-AA '1 2' y 1 'build AA,build CC,check CC,install CC'
 check_run check-AA '1 2' y 1 'build AA,check AA,build CC,check CC,install CC'
 check_run install-AA '1 2' y 1 'build AA,check AA,install AA,build CC,check CC,install CC'
-echo '6 installer cases passed'
+check_run '' '1 2' y 0 'build AA,check AA,install AA,build CC,check CC,install CC' 'https://directory.example.org:8443/team'
+for address in 'http://example.org' 'https://127.0.0.1' 'https://user:pw@example.org' 'https://example.org:65536' 'https://example.org/?token=123'; do
+    check_run '' '1' y 1 '' "$address"
+done
+echo '12 installer cases passed'

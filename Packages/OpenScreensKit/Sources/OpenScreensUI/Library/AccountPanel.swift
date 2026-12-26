@@ -115,6 +115,9 @@ final class DeviceAccount {
         defer { busy = false }
         do {
             guard let url = URL(string: server) else { throw DirectoryClient.Failure.invalidEndpoint }
+            #if os(iOS) && !targetEnvironment(simulator)
+            guard url.scheme == "https" else { throw DirectoryClient.Failure.invalidEndpoint }
+            #endif
             let client = try DirectoryClient(endpoint: url)
             #if os(macOS)
             let platform = AccountDevice.Platform.mac
@@ -229,7 +232,16 @@ struct AccountPanel: View {
     @State private var email = ""
     @State private var password = ""
     @State private var name = ""
-    @State private var server = "http://127.0.0.1:8787"
+    @State private var server: String = {
+        if let value = Bundle.main.object(forInfoDictionaryKey: "SoSoRemoteDirectoryURL") as? String,
+           let url = URL(string: value), url.scheme == "https",
+           (try? DirectoryClient(endpoint: url)) != nil { return value }
+        #if os(macOS) || targetEnvironment(simulator)
+        return "http://127.0.0.1:8787"
+        #else
+        return ""
+        #endif
+    }()
     @State private var register = false
     @State private var editingDevice: AccountDevice?
     @State private var removal: AccountDevice?
@@ -336,7 +348,11 @@ struct AccountPanel: View {
                             .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
                     } footer: {
+                        #if os(iOS) && !targetEnvironment(simulator)
+                        Text("请核对与 Mac 相同的可信 HTTPS 账号服务地址。127.0.0.1 只指向本机。测试期间请勿使用常用密码。")
+                        #else
                         Text("使用同一账号管理设备。当前仅开放测试服务，请勿使用常用密码。")
+                        #endif
                     }
                     Button(register ? "注册并加入本机" : "登录并加入本机") {
                         let secret = password
@@ -344,7 +360,7 @@ struct AccountPanel: View {
                         Task { await account.signIn(server: server, email: email, password: secret,
                                                      name: name, register: register) }
                     }
-                    .disabled(email.isEmpty || password.count < 12 || name.isEmpty || !account.storageAvailable)
+                    .disabled(server.isEmpty || email.isEmpty || password.count < 12 || name.isEmpty || !account.storageAvailable)
                     Button(register ? "已有账号，去登录" : "创建账号") { register.toggle() }
                 }
                 if let message = account.message { Text(message).foregroundStyle(.red) }
