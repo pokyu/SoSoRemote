@@ -11,6 +11,10 @@ if [[ $# -ge 3 ]]; then
     actual=$(read_key SoSoRemoteDirectoryURL)
     [[ "$actual" == "$3" ]] || { echo '账号服务地址与安装选择不符，已停止安装。' >&2; exit 1; }
 fi
+if [[ $# -ge 4 && $(read_key CFBundleIdentifier) != "$4" ]]; then
+    echo '应用标识与所选开发团队不符，已停止安装。' >&2
+    exit 1
+fi
 binary="$app/$(read_key CFBundleExecutable)"
 xcrun lipo "$binary" -verify_arch arm64
 xcrun vtool -show-build "$binary" | grep -Eq 'platform IOS$'

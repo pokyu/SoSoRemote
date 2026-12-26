@@ -57,28 +57,66 @@ except ValueError:
 if not valid:
     sys.exit('请填写有效的 HTTPS 服务地址，不要包含密码、参数、片段或本机回环地址。')
 VALIDATE
-    echo "所选设备将预填账号服务地址 $directory"
+    echo "所选设备将预填账号服务地址 ${directory}，确认后将从 Mac 检查服务是否可用。"
 fi
 bundle="dev.pokyu.sosoremote.t$team"
 echo "将使用 $team 自动签名，按需向 Apple 注册设备并安装 ${bundle}。此版本不启用 iCloud 同步。"
 read -r -p '继续安装？[y/N] ' action
 [[ "$action" == y || "$action" == Y ]] || exit 0
+if [[ -n "$directory" ]]; then
+    status=$(curl -q --silent --show-error --proto '=https' --connect-timeout 4 --max-time 8 \
+        --max-filesize 65536 --output "$work/status.json" --write-out '%{http_code}' \
+        "${directory%/}/v1/status") || status=000
+    if [[ "$status" == 200 ]] && /usr/bin/python3 - "$work/status.json" <<'CHECK'
+import json, sys
+try:
+    with open(sys.argv[1], "rb") as stream:
+        body = json.loads(stream.read(65537))
+    ok = (isinstance(body, dict) and body.get("service") == "SoSoRemote-Directory"
+          and type(body.get("api")) is int and body["api"] == 1)
+except (OSError, ValueError, RecursionError):
+    ok = False
+sys.exit(0 if ok else 1)
+CHECK
+    then
+        echo 'Mac 已连接账号服务，请确保移动设备也能访问。'
+    else
+        echo "未能确认账号服务（HTTP ${status}）。请检查网络、证书和服务地址。"
+        read -r -p '保留此地址并继续安装？[y/N] ' proceed || exit 1
+        [[ "$proceed" == y || "$proceed" == Y ]] || exit 1
+    fi
+fi
 build="$HOME/Library/Developer/Xcode/DerivedData/SoSoRemote-$team"
+app="$build/Build/Products/Release-iphoneos/OpenScreens.app"
+can_reuse() {
+    [[ -f "$work/verified" ]] || return 1
+    security cms -D -i "$app/embedded.mobileprovision" 2>/dev/null |
+        /usr/bin/python3 scripts/profile-covers.py "$team" "$bundle" "$1"
+}
 install_device() (
     set -e
     local udid=$1
+    if can_reuse "$udid"; then
+        echo "签名已覆盖此设备，复用本次构建。"
+        if bash scripts/check-device-build.sh "$app" signed "$directory" "$bundle" &&
+            xcrun devicectl device install app --device "$udid" "$app"; then
+            exit 0
+        fi
+        echo "复用未成功，正在为此设备重新构建。"
+    fi
+    rm -f "$work/verified"
     xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Release \
         -destination "platform=iOS,id=$udid" -derivedDataPath "$build" \
         -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
         "SOSOREMOTE_DIRECTORY_URL=$directory" "DEVELOPMENT_TEAM=$team" "OPENSCREENS_BUNDLE_ID=$bundle" CODE_SIGN_ENTITLEMENTS= \
         CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' -quiet build
-    app="$build/Build/Products/Release-iphoneos/OpenScreens.app"
-    bash scripts/check-device-build.sh "$app" signed "$directory"
+    bash scripts/check-device-build.sh "$app" signed "$directory" "$bundle"
+    touch "$work/verified"
     xcrun devicectl device install app --device "$udid" "$app"
 )
 failed=0
 for udid in "${targets[@]}"; do
-    echo "正在为 $udid 构建并安装"
+    echo "正在为 $udid 准备安装"
     set +e
     install_device "$udid"
     result=$?

@@ -7,7 +7,7 @@ unzip -tq "$output"
 python3 - "$output" <<'CHECK'
 import sys, zipfile, pathlib
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    for file in ["安装到iPhone或iPad.command", "真机安装说明.md", "scripts/check-device-build.sh",
+    for file in ["安装到iPhone或iPad.command", "真机安装说明.md", "scripts/check-device-build.sh", "scripts/profile-covers.py",
                  "OpenScreens.xcodeproj/project.pbxproj", "Vendor/rootshell-vnc/Package.swift"]:
         entry = archive.getinfo("SoSoRemote/" + file)
         assert archive.read(entry) == pathlib.Path(file).read_bytes()
