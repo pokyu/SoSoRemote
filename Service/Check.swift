@@ -39,6 +39,13 @@ import Foundation
         precondition(directory.apply(snapshot, sessionID: directory.sessionID))
         precondition(directory.devices.count == 3)
         precondition(directory.availableHosts(excluding: pad.deviceID, at: Date()).map(\.id) == [mac.deviceID])
+        let renamed = try await client.rename(mac.deviceID, name: "办公室 Mac", session: phone)
+        let observed = try await client.snapshot(pad)
+        precondition(renamed.revision == observed.revision)
+        precondition(directory.apply(observed, sessionID: directory.sessionID))
+        precondition(directory.devices.first(where: { $0.id == mac.deviceID })?.name == "办公室 Mac")
+        let unchanged = try await client.resolve(mac.deviceID, session: phone)
+        precondition(resumed == unchanged)
         try await client.remove(mac.deviceID, session: phone)
         do {
             _ = try await client.snapshot(mac)

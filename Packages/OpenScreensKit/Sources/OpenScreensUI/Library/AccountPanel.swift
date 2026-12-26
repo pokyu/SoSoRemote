@@ -157,6 +157,23 @@ final class DeviceAccount {
         catch { if !Task.isCancelled { report(error) } }
     }
 
+    func rename(_ id: UUID, name: String) async {
+        guard let login, !busy, let sessionID = directory?.sessionID else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let client = try DirectoryClient(endpoint: login.server)
+            let snapshot = try await client.rename(id, name: name, session: login.session)
+            guard directory?.apply(snapshot, sessionID: sessionID) == true else {
+                message = "设备列表已变更，请刷新。"
+                return
+            }
+            message = nil
+        } catch DirectoryClient.Failure.status(404) {
+            message = "设备已移除或服务版本过旧，请刷新设备并检查服务版本。"
+        } catch { report(error) }
+    }
+
     func remove(_ id: UUID) async {
         guard let login, !busy else { return }
         busy = true
@@ -180,6 +197,8 @@ struct AccountPanel: View {
     @State private var name = ""
     @State private var server = "http://127.0.0.1:8787"
     @State private var register = false
+    @State private var editingDevice: AccountDevice?
+    @State private var newName = ""
     @State private var removal: AccountDevice?
 
     var body: some View {
@@ -242,8 +261,17 @@ struct AccountPanel: View {
                                                 }
                                                 .buttonStyle(.borderedProminent)
                                             }
-                                            Button("移除", role: .destructive) { removal = device }
-                                                .buttonStyle(.borderless)
+                                        }
+                                        Menu {
+                                            Button("重命名", systemImage: "pencil") {
+                                                newName = device.name
+                                                editingDevice = device
+                                            }
+                                            if device.id != login.session.deviceID {
+                                                Button("移除", systemImage: "trash", role: .destructive) { removal = device }
+                                            }
+                                        } label: {
+                                            Image(systemName: "ellipsis.circle").accessibilityLabel("管理 " + device.name)
                                         }
                                     }
                                 }
@@ -287,6 +315,17 @@ struct AccountPanel: View {
             .navigationTitle("账号与设备")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .alert("重命名设备", isPresented: Binding(
+                get: { editingDevice != nil }, set: { if !$0 { editingDevice = nil } }
+            ), presenting: editingDevice) { device in
+                TextField("设备名称", text: $newName)
+                let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                Button("保存") { Task { await account.rename(device.id, name: trimmed) } }
+                    .disabled(trimmed.isEmpty || trimmed.utf16.count > 80 || trimmed == device.name || account.busy)
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("同一账号的所有设备都会看到新名称。")
             }
             .confirmationDialog("从账号移除此设备？", isPresented: Binding(
                 get: { removal != nil }, set: { if !$0 { removal = nil } }

@@ -133,6 +133,12 @@ export function directory(file, clock = Date.now, tls) {
         AND d.presence>? AND d.expires>?`).get(owner, body.deviceID.toLowerCase(), me.id, now, now)
       requireValue(host, 404)
       return host
+    } else if (req.method === 'PATCH' && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)) {
+      const target = req.url.split('/').pop().toLowerCase()
+      requireValue(typeof body.name === 'string' && body.name.trim().length > 0 &&
+        body.name.length <= 80 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(body.name))
+      change(owner, () => requireValue(query('UPDATE devices SET name=? WHERE owner=? AND id=?')
+        .run(body.name.trim(), owner, target).changes, 404))
     } else if (req.method === 'DELETE' && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)) {
       const target = req.url.split('/').pop().toLowerCase()
       change(owner, () => requireValue(query('DELETE FROM devices WHERE owner=? AND id=?')

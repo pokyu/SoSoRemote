@@ -81,6 +81,14 @@ public struct DirectoryClient: Sendable {
         return address
     }
 
+    public func rename(_ device: UUID, name: String, session: DirectorySession) async throws -> AccountSnapshot {
+        let body = try JSONEncoder().encode(["name": name])
+        let snapshot: AccountSnapshot = try await request("devices/" + device.uuidString, method: "PATCH",
+                                                         session: session, body: body)
+        guard snapshot.accountID == session.accountID else { throw Failure.wrongAccount }
+        return snapshot
+    }
+
     public func remove(_ device: UUID, session: DirectorySession) async throws {
         struct Receipt: Decodable { let removed: UUID }
         let receipt: Receipt = try await request("devices/" + device.uuidString, method: "DELETE", session: session)
