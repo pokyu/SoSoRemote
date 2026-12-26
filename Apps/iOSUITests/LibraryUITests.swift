@@ -407,6 +407,9 @@ extension LibraryUITests {
         if !submit.isHittable { app.swipeUp() }
         submit.tap()
         XCTAssertTrue(deviceLabel(phone ? "iPhone" : "iPad").waitForExistence(timeout: 8))
+        let recovering = app.descendants(matching: .any)["account.recovering"].firstMatch
+        XCTAssertTrue(recovering.waitForExistence(timeout: 5))
+        XCTAssertTrue(recovering.waitForNonExistence(timeout: 6))
         if !phone { XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 6)) }
     }
 

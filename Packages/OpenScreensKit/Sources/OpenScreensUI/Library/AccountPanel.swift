@@ -474,10 +474,21 @@ final class DeviceAccount {
     // disabling controls or overwriting a newer session during a slow read.
     func watchDevices() async {
         var wait = false
+        var retrySeconds = 1
         while !Task.isCancelled {
             let revision = directory?.revision
             let started = ContinuousClock.now
-            await readDevices(wait: wait)
+            // After an outage ask for immediate confirmation. A long poll
+            // could otherwise hide recovery for another eight seconds.
+            await readDevices(wait: wait && !statusUnconfirmed)
+            if statusUnconfirmed {
+                do { try await Task.sleep(for: .seconds(retrySeconds)) }
+                catch { return }
+                retrySeconds = min(4, retrySeconds * 2)
+                wait = false
+                continue
+            }
+            retrySeconds = 1
             // Re-arm after a change. Pace old servers that ignore Prefer and
             // avoid tight retries when a foreground operation owns the model.
             if wait && revision == directory?.revision {
@@ -516,8 +527,11 @@ final class DeviceAccount {
         do { try await sync(login) }
         catch {
             if !Task.isCancelled {
-                statusUnconfirmed = true
-                report(error)
+                if case DirectoryClient.Failure.status(401) = error {
+                    report(error)
+                } else {
+                    statusUnconfirmed = true
+                }
             }
         }
     }
@@ -831,6 +845,11 @@ struct AccountPanel: View {
                             AccountPasswordSheet(account: account, local: login.session.deviceID)
                         }
                         Text(login.server.absoluteString).foregroundStyle(.secondary)
+                        if account.statusUnconfirmed {
+                            Label("设备状态待确认，正在自动重试", systemImage: "wifi.exclamationmark")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("account.recovering")
+                        }
                     }
                     #if os(macOS)
                     Section {

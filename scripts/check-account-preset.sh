@@ -5,7 +5,7 @@ phone=${1:?iPhone simulator ID required}
 pad=${2:?iPad simulator ID required}
 bundle="dev.pokyu.presetcheck.run$(uuidgen | tr -d '-')"
 work=$(mktemp -d)
-env -i PATH="$PATH" DIRECTORY_DB="$work/db" node Service/directory.mjs > "$work/service.log" &
+env -i PATH="$PATH" DIRECTORY_DB="$work/db" TEST_RECOVERY=1 node scripts/account-ui-service.mjs > "$work/service.log" &
 pid=$!
 cleanup() {
     kill "$pid" 2>/dev/null || true
@@ -27,4 +27,5 @@ for id in "$phone" "$pad"; do
 done
 test "$(sqlite3 -readonly "$work/db" 'SELECT count(*) FROM devices')" = 3
 test "$(sqlite3 -readonly "$work/db" 'SELECT count(DISTINCT owner) FROM devices')" = 1
+test "$(grep -c '^Immediate recovery$' "$work/service.log")" = 2
 echo 'Three devices on one local account passed'

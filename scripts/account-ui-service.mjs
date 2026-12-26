@@ -6,7 +6,23 @@ const server = directory(process.env.DIRECTORY_DB)
 const [handle] = server.listeners('request')
 server.off('request', handle)
 const attempts = new Map()
+const interrupted = new Map()
 server.on('request', (req, res) => {
+  if (process.env.TEST_RECOVERY === '1' && req.method === 'GET' && req.url === '/v1/devices') {
+    const auth = req.headers.authorization
+    const count = interrupted.get(auth) ?? 0
+    if (count < 2) {
+      interrupted.set(auth, count + 1)
+      res.writeHead(503).end()
+      return
+    }
+    if (count === 2) {
+      interrupted.set(auth, 3)
+      if (!req.headers.prefer) res.once('finish', () => {
+        if ([200,204].includes(res.statusCode)) console.log('Immediate recovery')
+      })
+    }
+  }
   if (req.method === 'POST' && req.url === '/v1/resolve') {
     const controller = req.headers.authorization
     const attempt = (attempts.get(controller) ?? 0) + 1
