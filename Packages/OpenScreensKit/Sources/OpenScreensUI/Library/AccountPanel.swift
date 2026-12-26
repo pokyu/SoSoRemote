@@ -238,6 +238,14 @@ final class DeviceAccount {
     private(set) var statusUnconfirmed = false
     @ObservationIgnored private var readingSession: UUID?
     private var lastSync: Date?
+    private var ephemeralDemo: Bool {
+        #if DEBUG && os(macOS)
+        StorageLocation.isIsolated && Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.triomac"
+        #else
+        false
+        #endif
+    }
+
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "SoSoRemote") + ".directory",
@@ -245,6 +253,7 @@ final class DeviceAccount {
     }
 
     init() {
+        guard !ephemeralDemo else { return }
         var request = query
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -275,7 +284,7 @@ final class DeviceAccount {
     private func clear() {
         accountSessions.revokeAll()
         failedSignOut = nil
-        let status = SecItemDelete(query as CFDictionary)
+        let status = ephemeralDemo ? errSecSuccess : SecItemDelete(query as CFDictionary)
         if let login, login.server.scheme == "https", let client = try? DirectoryClient(endpoint: login.server) {
             Task { [weak self] in
                 do { try await client.retireRelayIdentity(session: login.session) }
@@ -350,6 +359,23 @@ final class DeviceAccount {
         if login != nil { clear() }
         await signIn(server: "http://127.0.0.1:" + String(port), email: "demo@example.invalid",
                      password: secret, register: register)
+        if let marker = fields["marker"].flatMap(UUID.init(uuidString:)), let session = login?.session {
+            let output = file.deletingLastPathComponent().appendingPathComponent(marker.uuidString + ".json")
+            Task { @MainActor [weak self] in
+                for _ in 0..<300 {
+                    guard self?.login?.session.deviceID == session.deviceID else { return }
+                    if let devices = self?.directory?.devices, devices.count == 3,
+                       let local = devices.first(where: { $0.id == session.deviceID }) {
+                        let report = ["account": session.accountID.uuidString,
+                                      "local": local.id.uuidString, "platform": local.platform.rawValue,
+                                      "devices": devices.map { $0.id.uuidString }.sorted().joined(separator: ",")]
+                        try? JSONEncoder().encode(report).write(to: output, options: .atomic)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+        }
         return true
     }
     #endif
@@ -381,7 +407,7 @@ final class DeviceAccount {
             item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             #endif
             item[kSecValueData as String] = try JSONEncoder().encode(saved)
-            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
+            guard ephemeralDemo || SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
                 try? await client.remove(session.deviceID, session: session)
                 message = "无法保存登录凭证，请检查钥匙串权限。"
                 return

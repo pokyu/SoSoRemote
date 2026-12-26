@@ -3,7 +3,7 @@ import { directory } from './directory.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { writeFile, unlink, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, writeFile, unlink, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -32,7 +32,36 @@ server.on('request', (req, res) => {
     if (res.statusCode === 200) beats.add(createHash('sha256').update(req.headers.authorization).digest('hex'))
   })
 })
-async function launch(model) {
+const reports = []
+function fixture(folder, platform) {
+  if (!mac) return JSON.stringify({port,secret})
+  const marker = randomUUID().toUpperCase()
+  reports.push({platform, file:join(folder,marker + '.json')})
+  return JSON.stringify({port,secret,marker})
+}
+async function verifyTrio() {
+  const results = await Promise.all(reports.map(async ({platform,file}) => {
+    for (let n = 0; n < 150; n++) {
+      try {
+        const result = JSON.parse(await readFile(file,'utf8'))
+        await unlink(file)
+        if (result.platform !== platform) throw Error('设备类型不符 ' + platform)
+        return result
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        await sleep(100)
+      }
+    }
+    throw Error(platform + ' 未同步完整设备列表')
+  }))
+  const ids = results.map(r => r.local).sort()
+  if (results.length !== 3 || new Set(ids).size !== 3 ||
+      results.some(r => !r.account || r.account !== results[0].account || r.devices !== ids.join(','))) {
+    throw Error('三端账号或设备列表不一致')
+  }
+  console.log('已核对 Mac、iPhone 和 iPad 的账号及全部三台设备。')
+}
+async function launch(model, platform) {
   const target = devices.find(d => d.name === model && d.state === 'Booted')
     ?? devices.find(d => d.name === model)
   if (!target) throw Error('请先在 Xcode 创建 ' + model + ' 模拟器')
@@ -42,7 +71,7 @@ async function launch(model) {
   await sim('install', id, app)
   const home = await sim('get_app_container', id, bundle, 'data')
   const file = join(home, 'Documents', 'demo-login.json')
-  await writeFile(file, JSON.stringify({port, secret}), {mode:0o600})
+  await writeFile(file, fixture(join(home, "Documents"), platform), {mode:0o600})
   const first = beats.size
   try {
     await sim('launch', '--terminate-running-process', id, bundle)
@@ -91,8 +120,8 @@ async function launchMac() {
   const root = await mkdtemp(join(tmpdir(), 'SoSoRemote-demo-'))
   const first = beats.size
   try {
-    await writeFile(join(root,'demo-login.json'), JSON.stringify({port,secret}), {mode:0o600})
-    desktop = spawn(join(mac,'Contents/MacOS/OpenScreens'), [], {
+    await writeFile(join(root,'demo-login.json'), fixture(root, 'mac'), {mode:0o600})
+    desktop = spawn(join(mac,'Contents/MacOS/OpenScreens'), ['-ApplePersistenceIgnoreState','YES'], {
       env: {HOME:process.env.HOME, PATH:'/usr/bin:/bin', TMPDIR:tmpdir(), OPENSCREENS_DATA_DIR:root},
       stdio:'ignore'
     })
@@ -113,11 +142,11 @@ function stop() {
 for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.once(signal, stop)
 try {
   if (shared) await launchSharedDesk()
-  await launch('iPhone 17 Pro')
+  await launch('iPhone 17 Pro', 'iPhone')
   if (shared) await publishDesk()
-  await launch('iPad Pro 11-inch (M5)')
+  await launch('iPad Pro 11-inch (M5)', 'iPad')
   await run('open', ['-a','Simulator'])
-  if (mac) await launchMac()
+  if (mac) { await launchMac(); await verifyTrio() }
   console.log((mac ? '三端' : '双端') + '账号演示已启动。可改名、移除设备或退出其他设备。重新运行可重置演示。')
   if (shared) console.log('在两端点共享清单旁的连接。演示仅限本机，切勿输入私人数据。')
   console.log('按 Control+C 停止。两小时后自动结束，临时账号随服务清除。')
