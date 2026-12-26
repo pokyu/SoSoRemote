@@ -31,7 +31,8 @@ function send(path, user, body, extra={}, expected=200) {
     req.end(body ? JSON.stringify(body) : undefined)
   })
 }
-const mac = await send('register',null,{...form,invitation:readFileSync(0,'utf8').trim()})
+const [invitation, ...loadInvites] = readFileSync(0,'utf8').trim().split(/\s+/)
+const mac = await send('register',null,{...form,invitation})
 const phone = await send('login',null,{...form,platform:'iPhone'})
 const pad = await send('login',null,{...form,platform:'iPad'})
 await send('heartbeat',mac,{canHost:true,hostname:'studio.local',responds:true})
@@ -119,3 +120,64 @@ await revoked
 await join(phone,another,403)
 clearTimeout(deadline)
 console.log('Relay passed: authenticated pair, third device refused, duplex binary data, host consent, withdrawal, controller removal and replay rejection')
+
+
+// Use the same HTTPS endpoint, registration flow and host authorization as
+// the basic check. Stage handshakes before starting all transfers together.
+async function concurrentCheck(invitations) {
+  assert.equal(invitations.length, 8)
+  const peers = []
+  const timeout = setTimeout(() => { throw new Error('concurrent relay timed out') }, 45000)
+  try {
+    for (const invitation of invitations) {
+      const account = {...form, email:randomUUID()+'@example.invalid', password:randomUUID()}
+      const studio = await send('register',null,{...account,invitation})
+      const mobile = await send('login',null,{...account,platform:peers.length%2 ? 'iPad' : 'iPhone'})
+      assert.equal(mobile.accountID,studio.accountID)
+      await send('heartbeat',studio,{canHost:true,hostname:'studio.local',responds:true})
+      const publication = await send('resolve',mobile,{deviceID:studio.deviceID})
+      const inbox = send('tickets/inbox',studio,null,{Prefer:'relay'})
+      await sleep(300)
+      const confirmation = send('tickets/confirm',mobile,{
+        deviceID:studio.deviceID,generation:publication.generation,relay:true
+      })
+      const offer = await inbox
+      assert.equal(offer.controllerID,mobile.deviceID)
+      const accepted = await send('tickets/redeem',studio,{ticket:offer.ticket,relay:true})
+      assert.deepEqual(accepted,await confirmation)
+      assert.ok(accepted.relayID)
+      const [host, viewer] = await Promise.all([join(studio,accepted.relayID),join(mobile,accepted.relayID)])
+      peers.push({host,viewer,owner:studio.accountID,bytes:randomBytes(2*1024*1024)})
+    }
+    assert.equal(new Set(peers.map(p => p.owner)).size, peers.length)
+    const times = []
+    const start = performance.now()
+    const rates = await Promise.all(peers.map(async ({host,viewer,bytes}) => {
+      const screen = transfer(host,viewer,bytes).then(() => performance.now())
+      const samples = []
+      for (let i=0; i<40; i++) {
+        await sleep(25)
+        const data = randomBytes(24)
+        const sent = performance.now()
+        await transfer(viewer,host,data)
+        samples.push({sent,ms:performance.now()-sent})
+      }
+      const end = await screen
+      const active = samples.filter(s => s.sent < end)
+      assert.ok(active.length >= 20, 'insufficient overlapping input samples')
+      times.push(...active.map(s => s.ms))
+      const elapsed = end-start
+      assert.ok(elapsed >= 1950, '8 Mbps account cap missing')
+      return bytes.length * 8 / elapsed / 1000
+    }))
+    times.sort((a,b) => a-b)
+    const percentile = p => times[Math.ceil(times.length*p)-1].toFixed(2)
+    console.log('Concurrent relay passed:', peers.length, 'accounts, 2 MiB each, Mbps per account',
+      Math.min(...rates).toFixed(2), 'to', Math.max(...rates).toFixed(2),
+      'input samples', times.length, 'ms p50/p95/max', percentile(.5), percentile(.95), percentile(1))
+  } finally {
+    clearTimeout(timeout)
+    for (const {host,viewer} of peers) { host.destroy(); viewer.destroy() }
+  }
+}
+if (process.env.RELAY_LOAD_CHECK === "1") await concurrentCheck(loadInvites)

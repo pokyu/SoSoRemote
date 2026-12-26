@@ -128,6 +128,11 @@ grep -q ERR_TLS_CERT_ALTNAME_INVALID "$work/wrong"
 compose exec -T directory node /app/directory.mjs invite >"$work/session.invite"
 probe register
 compose exec -T directory node /app/directory.mjs invite >"$work/relay.invite"
+if [[ ${RELAY_LOAD_CHECK:-0} == 1 ]]; then
+    for i in {1..8}; do
+        compose exec -T directory node /app/directory.mjs invite >>"$work/relay.invite"
+    done
+fi
 node check-relay.mjs <"$work/relay.invite"
 compose down --timeout 3
 start
