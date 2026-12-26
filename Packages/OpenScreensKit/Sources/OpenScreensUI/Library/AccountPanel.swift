@@ -19,7 +19,19 @@ final class DeviceAccount {
     private(set) var storageAvailable = true
     var message: String?
     #if os(macOS)
-    private(set) var publishing = false
+    private let heartbeat = MacPublicationHeartbeat()
+    private(set) var publishing = false {
+        didSet {
+            if publishing {
+                heartbeat.start { [weak self] in
+                    guard let self, self.publishing else { return }
+                    await self.refresh(force: true)
+                }
+            } else {
+                heartbeat.stop()
+            }
+        }
+    }
     var useTailscale = false
     private var hostname: String? {
         guard publishing, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
@@ -149,6 +161,8 @@ final class DeviceAccount {
         var host = hostname
         var unavailable = false
         #if os(macOS)
+        // Send the withdrawal before stopping the task that initiated it.
+        defer { if unavailable { publishing = false } }
         if publishing && useTailscale {
             let devices = try? await TailscaleLocalSource(timeout: .seconds(4)).devices()
             try Task.checkCancellation()
@@ -158,7 +172,6 @@ final class DeviceAccount {
             } else {
                 host = nil
                 unavailable = true
-                publishing = false
             }
         }
         #endif
@@ -284,7 +297,8 @@ struct AccountPanel: View {
                     } footer: {
                         Text(account.useTailscale
                             ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
-                            : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址，重启应用后需重新开启。")
+                            : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址。")
+                        Text("关闭设备库窗口后仍可发现这台 Mac。退出应用后停止续期，重启应用需重新开启发现。")
                     }
                     #endif
                     Section("我的设备") {

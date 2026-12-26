@@ -43,3 +43,35 @@ public struct AccountDirectory: Sendable {
         devices.filter { $0.id != localID && $0.canHost && $0.onlineUntil > now }
     }
 }
+
+#if os(macOS)
+/// Owned by the signed-in Mac, independent of SwiftUI window lifetimes.
+@MainActor
+public final class MacPublicationHeartbeat {
+    private var task: Task<Void, Never>?
+    private let interval: Duration
+
+    public init(interval: Duration = .seconds(15)) {
+        precondition(interval > .zero)
+        self.interval = interval
+    }
+
+    public func start(_ renew: @escaping @MainActor @Sendable () async -> Void) {
+        guard task == nil else { return }
+        task = Task { [interval] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard !Task.isCancelled else { return }
+                await renew()
+            }
+        }
+    }
+
+    public func stop() {
+        task?.cancel()
+        task = nil
+    }
+
+    deinit { task?.cancel() }
+}
+#endif

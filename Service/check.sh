@@ -13,4 +13,4 @@ for i in {1..100}; do
 done
 address=$(awk '/^Directory listening on 127\.0\.0\.1:/{print $4}' "$work/address")
 test -n "$address"
-"$work/check" "http://$address"
+"$work/check" "http://$address" "$@"

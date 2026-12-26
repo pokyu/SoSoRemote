@@ -74,7 +74,11 @@ public struct LibraryView: View {
             guard accountPhase == .active else { return }
             #endif
             while !Task.isCancelled {
+                #if os(macOS)
+                if !account.publishing { await account.refresh() }
+                #else
                 await account.refresh()
+                #endif
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }

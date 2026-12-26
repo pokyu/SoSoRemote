@@ -44,6 +44,33 @@ import Foundation
         let phone = try await join(.iPhone)
         let pad = try await join(.iPad)
         _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local")
+        if CommandLine.arguments.contains("--presence") {
+            let heartbeat = MacPublicationHeartbeat()
+            var renewals = 0
+            let original = try await client.resolve(mac.deviceID, session: phone)
+            heartbeat.start {
+                do {
+                    _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local")
+                    renewals += 1
+                } catch { fatalError("Renewal failed: \(error)") }
+            }
+            heartbeat.start { fatalError("Duplicate heartbeat started") }
+            // Cross the real service lease with no library view or manual refresh.
+            try await Task.sleep(for: .seconds(49))
+            heartbeat.stop()
+            let continued = try await client.resolve(mac.deviceID, session: pad)
+            precondition(continued == original && renewals >= 2)
+            let stoppedAt = renewals
+            _ = try await client.snapshot(mac, heartbeat: false)
+            try await Task.sleep(for: .seconds(16))
+            precondition(renewals == stoppedAt)
+            do {
+                _ = try await client.resolve(mac.deviceID, session: phone)
+                fatalError("Heartbeat revived a withdrawn Mac")
+            } catch DirectoryClient.Failure.status(404) {}
+            print("Mac publication survived 49 seconds without a window and stayed withdrawn for 16 seconds")
+            return
+        }
         let address = try await client.resolve(mac.deviceID, session: phone)
         precondition(address.hostname == "studio.local")
         _ = try await client.snapshot(mac, heartbeat: false)
