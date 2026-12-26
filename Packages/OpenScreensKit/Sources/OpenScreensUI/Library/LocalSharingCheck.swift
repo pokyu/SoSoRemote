@@ -7,6 +7,13 @@ import RFBProtocol
 enum LocalSharingCheck: String, Sendable {
     case apple, vnc, unexpected, unavailable
 
+    var allowsDiscovery: Bool {
+        switch self {
+        case .apple, .vnc: true
+        case .unexpected, .unavailable: false
+        }
+    }
+
     static func run(port: UInt16 = 5900) async -> Self {
         guard let endpoint = NWEndpoint.Port(rawValue: port), port != 0 else { return .unavailable }
         let connection = NWConnection(host: .ipv4(.loopback), port: endpoint, using: .tcp)

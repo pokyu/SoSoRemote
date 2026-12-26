@@ -54,9 +54,13 @@ final class DeviceAccount {
         }
     }
 
+    private(set) var sharingStatus: LocalSharingCheck?
+    // Check once per publication attempt. A periodic TCP probe could interrupt
+    // an active desktop or produce recurring connection notifications.
     private(set) var publishing = false {
         didSet {
             if publishing {
+                sharingStatus = nil
                 heartbeat.start { [weak self] in
                     guard let self, self.publishing else { return }
                     await self.refresh(force: true)
@@ -97,6 +101,16 @@ final class DeviceAccount {
         guard publishing, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
         return label + ".local"
     }
+    func checkSharing() async {
+        guard !busy, let id = directory?.sessionID else { return }
+        busy = true
+        let result = await LocalSharingCheck.run()
+        busy = false
+        guard !Task.isCancelled, directory?.sessionID == id else { return }
+        sharingStatus = result
+        if publishing && !result.allowsDiscovery { await setPublishing(false) }
+    }
+
     func setPublishing(_ enabled: Bool) async {
         guard !busy, login != nil else { return }
         publishing = enabled
@@ -179,6 +193,7 @@ final class DeviceAccount {
         #if os(macOS)
         publishing = false
         useTailscale = false
+        sharingStatus = nil
         #endif
         login = nil
         directory = nil
@@ -288,11 +303,21 @@ final class DeviceAccount {
     private func sync(_ saved: Login) async throws {
         let client = try Self.client(saved.server)
         var host = hostname
-        var unavailable = false
+        var issue: String?
         #if os(macOS)
         // Send the withdrawal before stopping the task that initiated it.
-        defer { if unavailable { publishing = false } }
-        if publishing && useTailscale {
+        guard let attempt = directory?.sessionID else { return }
+        defer { if issue != nil && directory?.sessionID == attempt { publishing = false } }
+        if publishing && sharingStatus == nil {
+            let result = await LocalSharingCheck.run()
+            try Task.checkCancellation()
+            guard directory?.sessionID == attempt else { return }
+            sharingStatus = result
+        }
+        if publishing && sharingStatus?.allowsDiscovery != true {
+            host = nil
+            issue = "已暂停发现。请确认本机屏幕共享可用后重新开启发现。"
+        } else if publishing && useTailscale {
             let devices = try? await TailscaleLocalSource(timeout: .seconds(4)).devices()
             try Task.checkCancellation()
             let dns = devices?.first(where: { $0.isSelf && $0.isOnline })?.dnsName.lowercased()
@@ -300,7 +325,7 @@ final class DeviceAccount {
                 host = dns
             } else {
                 host = nil
-                unavailable = true
+                issue = "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。"
             }
         }
         #endif
@@ -313,7 +338,7 @@ final class DeviceAccount {
         apply(snapshot, sessionID: id)
         statusUnconfirmed = false
         lastSync = Date()
-        message = unavailable ? "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。" : nil
+        message = issue
     }
 
     // A visible panel can read more often than we publish presence. Avoid
@@ -466,7 +491,7 @@ struct AccountPanel: View {
                     }
                     #if os(macOS)
                     Section {
-                        SharingReadinessView()
+                        SharingReadinessView(account: account)
                         Picker("连接网络", selection: Bindable(account).useTailscale) {
                             Text("局域网").tag(false)
                             Text("Tailscale 私有网络").tag(true)
@@ -650,9 +675,10 @@ struct AccountPanel: View {
 #if os(macOS)
 private struct SharingReadinessView: View {
     @Environment(\.scenePhase) private var phase
-    @State private var result: LocalSharingCheck?
+    let account: DeviceAccount
     @State private var checking = false
     @State private var checkID = 0
+    @State private var returningFromSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -662,11 +688,11 @@ private struct SharingReadinessView: View {
                 Spacer()
                 Button("打开共享设置") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension") {
-                        NSWorkspace.shared.open(url)
+                        returningFromSettings = NSWorkspace.shared.open(url)
                     }
                 }
             }
-            if !checking, let result {
+            if !checking, let result = account.sharingStatus {
                 switch result {
                 case .apple:
                     Label("本机屏幕共享已响应，请确认允许访问的用户。", systemImage: "checkmark.circle")
@@ -682,13 +708,14 @@ private struct SharingReadinessView: View {
         .task(id: checkID) {
             guard checkID > 0 else { return }
             checking = true
-            let status = await LocalSharingCheck.run()
-            guard !Task.isCancelled else { return }
-            result = status
+            await account.checkSharing()
             checking = false
         }
         .onChange(of: phase) { _, newValue in
-            if newValue == .active && checkID > 0 { checkID += 1 }
+            if newValue == .active && returningFromSettings {
+                returningFromSettings = false
+                checkID += 1
+            }
         }
     }
 }
