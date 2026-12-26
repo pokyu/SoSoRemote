@@ -1,0 +1,217 @@
+import OpenScreensCore
+import Security
+import SwiftUI
+
+@MainActor @Observable
+final class DeviceAccount {
+    static let shared = DeviceAccount()
+    struct Login: Codable {
+        let server: URL
+        let email: String
+        let session: DirectorySession
+    }
+    private(set) var login: Login?
+    private(set) var directory: AccountDirectory?
+    private(set) var busy = false
+    private(set) var storageAvailable = true
+    var message: String?
+    private var lastSync: Date?
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "SoSoRemote") + ".directory",
+         kSecAttrAccount as String: "current"]
+    }
+
+    init() {
+        var request = query
+        request[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let code = SecItemCopyMatching(request as CFDictionary, &result)
+        guard code != errSecItemNotFound else { return }
+        guard code == errSecSuccess, let data = result as? Data,
+              let saved = try? JSONDecoder().decode(Login.self, from: data) else {
+            storageAvailable = false
+            message = "无法读取钥匙串，请解锁设备后重新打开应用。"
+            return
+        }
+        login = saved
+        directory = AccountDirectory(accountID: saved.session.accountID)
+    }
+
+    private func clear() {
+        let status = SecItemDelete(query as CFDictionary)
+        login = nil
+        directory = nil
+        lastSync = nil
+        storageAvailable = status == errSecSuccess || status == errSecItemNotFound
+        message = storageAvailable ? nil : "钥匙串清理失败，请重新打开应用。"
+    }
+
+    private func report(_ error: Error) {
+        switch error {
+        case DirectoryClient.Failure.status(401):
+            if login != nil { clear(); if storageAvailable { message = "登录已失效，请重新登录。" } }
+            else { message = "邮箱或密码不正确。" }
+        case DirectoryClient.Failure.status(409): message = "邮箱已注册，请登录。"
+        case DirectoryClient.Failure.status(429): message = "操作频繁，请稍后重试。"
+        case DirectoryClient.Failure.status(400): message = "请检查邮箱、密码和设备名称。"
+        case DirectoryClient.Failure.invalidEndpoint: message = "请使用 HTTPS 服务地址。"
+        default: message = "无法同步设备，请检查账号服务和网络。"
+        }
+    }
+
+    func signIn(server: String, email: String, password: String, name: String, register: Bool) async {
+        guard !busy, login == nil, storageAvailable else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            guard let url = URL(string: server) else { throw DirectoryClient.Failure.invalidEndpoint }
+            let client = try DirectoryClient(endpoint: url)
+            #if os(macOS)
+            let platform = AccountDevice.Platform.mac
+            #else
+            let platform: AccountDevice.Platform = UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
+            #endif
+            let session = try await client.signIn(email: email, password: password, name: name,
+                                                  platform: platform, register: register)
+            let saved = Login(server: url, email: email, session: session)
+            var item = query
+            #if os(iOS)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            #endif
+            item[kSecValueData as String] = try JSONEncoder().encode(saved)
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
+                try? await client.remove(session.deviceID, session: session)
+                message = "无法保存登录凭证，请检查钥匙串权限。"
+                return
+            }
+            login = saved
+            directory = AccountDirectory(accountID: session.accountID)
+            message = nil
+            try await sync(saved)
+        } catch { report(error) }
+    }
+
+    private func sync(_ saved: Login) async throws {
+        let client = try DirectoryClient(endpoint: saved.server)
+        // Presence alone never signals that screen sharing is enabled.
+        let snapshot = try await client.snapshot(saved.session, heartbeat: false)
+        guard let id = directory?.sessionID else { return }
+        _ = directory?.apply(snapshot, sessionID: id)
+        lastSync = Date()
+        message = nil
+    }
+
+    func refresh(force: Bool = false) async {
+        guard let login, !busy, force || Date().timeIntervalSince(lastSync ?? .distantPast) >= 14 else { return }
+        busy = true
+        defer { busy = false }
+        do { try await sync(login) }
+        catch { if !Task.isCancelled { report(error) } }
+    }
+
+    func remove(_ id: UUID) async {
+        guard let login, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let client = try DirectoryClient(endpoint: login.server)
+            do { try await client.remove(id, session: login.session) }
+            catch DirectoryClient.Failure.status(404) {}
+            if id == login.session.deviceID { clear() }
+            else { try await sync(login) }
+        } catch { report(error) }
+    }
+}
+
+struct AccountPanel: View {
+    @Environment(\.dismiss) private var dismiss
+    let account: DeviceAccount
+    @State private var email = ""
+    @State private var password = ""
+    @State private var name = ""
+    @State private var server = "http://127.0.0.1:8787"
+    @State private var register = false
+    @State private var removal: AccountDevice?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let login = account.login {
+                    Section {
+                        Label(login.email, systemImage: "person.crop.circle")
+                        Text(login.server.absoluteString).foregroundStyle(.secondary)
+                    }
+                    Section("我的设备") {
+                        TimelineView(.periodic(from: .now, by: 5)) { time in
+                            VStack(spacing: 16) {
+                                ForEach(account.directory?.devices ?? []) { device in
+                                    HStack {
+                                        Image(systemName: device.platform == .mac ? "desktopcomputer" :
+                                              device.platform == .iPad ? "ipad" : "iphone")
+                                            .frame(width: 28)
+                                        VStack(alignment: .leading) {
+                                            Text(device.name).font(.headline)
+                                            Text(device.onlineUntil > time.date ? "在线" : "离线")
+                                                .foregroundStyle(.secondary).font(.caption)
+                                        }
+                                        Spacer()
+                                        if device.id == login.session.deviceID { Text("本机") }
+                                        else {
+                                            Button("移除", role: .destructive) { removal = device }
+                                                .buttonStyle(.borderless)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Button("刷新设备") { Task { await account.refresh(force: true) } }
+                    }
+                    Button("退出登录并移除本机", role: .destructive) {
+                        Task { await account.remove(login.session.deviceID) }
+                    }
+                } else {
+                    Section {
+                        TextField("邮箱", text: $email)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                            #endif
+                        SecureField("密码（至少 12 个字符）", text: $password)
+                        TextField("本机名称", text: $name)
+                        TextField("账号服务地址", text: $server)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .keyboardType(.URL).textInputAutocapitalization(.never)
+                            #endif
+                    } footer: {
+                        Text("使用同一账号管理设备。当前仅开放测试服务，请勿使用常用密码。")
+                    }
+                    Button(register ? "注册并加入本机" : "登录并加入本机") {
+                        let secret = password
+                        password = ""
+                        Task { await account.signIn(server: server, email: email, password: secret,
+                                                     name: name, register: register) }
+                    }
+                    .disabled(email.isEmpty || password.count < 12 || name.isEmpty || !account.storageAvailable)
+                    Button(register ? "已有账号，去登录" : "创建账号") { register.toggle() }
+                }
+                if let message = account.message { Text(message).foregroundStyle(.red) }
+            }
+            .formStyle(.grouped)
+            .disabled(account.busy)
+            .navigationTitle("账号与设备")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .confirmationDialog("从账号移除此设备？", isPresented: Binding(
+                get: { removal != nil }, set: { if !$0 { removal = nil } }
+            ), titleVisibility: .visible, presenting: removal) { device in
+                Button("移除 " + device.name, role: .destructive) { Task { await account.remove(device.id) } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 480)
+        #endif
+    }
+}

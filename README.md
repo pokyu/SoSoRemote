@@ -1,3 +1,9 @@
+# SoSoRemote 开发版
+
+本分支以 OpenScreens 为基础。Mac、iPhone 和 iPad 设备库中的“账号与设备”用于测试集中管理。[启动本地账号服务及运行联调](Service/README.md)。目前远控连接仍使用原有方式，以下上游介绍中的免账号说明和下载链接仅适用于原版。
+
+---
+
 <div align="center">
 
 <img src="docs/images/icon.png" width="128" height="128" alt="OpenScreens icon">

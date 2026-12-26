@@ -16,6 +16,9 @@ public struct LibraryView: View {
     @State private var editor: ComputerEditor.Request?
     @State private var taggingComputer: Computer?
     @State private var collapsedTagSections: Set<String> = []
+    @Environment(\.scenePhase) private var accountPhase
+    @State private var showsAccount = false
+    private let account = DeviceAccount.shared
     @State private var showsQuickConnect = false
     @State private var pendingExternalTarget: ConnectionTarget?
     @State private var pendingDeletion: Set<Computer.ID> = []
@@ -53,6 +56,14 @@ public struct LibraryView: View {
                 .toolbar { toolbar }
         }
         .searchable(text: $searchText, prompt: "Search Computers")
+        .sheet(isPresented: $showsAccount) { AccountPanel(account: account) }
+        .task(id: accountPhase) {
+            guard accountPhase == .active else { return }
+            while !Task.isCancelled {
+                await account.refresh()
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
         .sheet(item: $editor) { request in
             ComputerEditor(request: request)
         }
@@ -436,6 +447,8 @@ public struct LibraryView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Button("账号与设备", systemImage: "person.crop.circle") { showsAccount = true }
+                .accessibilityIdentifier("account.devices")
             Button("Quick Connect", systemImage: "bolt") {
                 showsQuickConnect = true
             }
