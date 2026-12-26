@@ -5,6 +5,7 @@ app=${1:?provide the full path to an iOS Release .app}
 mode=${2:-signed}
 plist="$app/Info.plist"
 read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
+[[ $(read_key CFBundleDisplayName) == SoSoRemote && $(read_key CFBundleName) == SoSoRemote ]]
 [[ $(read_key CFBundleSupportedPlatforms:0) == iPhoneOS ]] || { echo 'Expected an iPhoneOS build' >&2; exit 1; }
 [[ $(read_key UIDeviceFamily:0) == 1 && $(read_key UIDeviceFamily:1) == 2 ]]
 if [[ $# -ge 3 ]]; then

@@ -4933,12 +4933,12 @@
         }
       }
     },
-    "OpenScreens Is Locked" : {
+    "SoSoRemote Is Locked" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OpenScreens已锁定"
+            "value" : "SoSoRemote 已锁定"
           }
         }
       }

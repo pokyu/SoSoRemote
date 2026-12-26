@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>OpenScreens</string>
+	<string>SoSoRemote</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>SoSoRemote</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -53,15 +53,11 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Released under the GNU General Public License, version 3 or later.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>OpenScreens looks for computers on your network that you can connect to, and connects to the ones you choose.</string>
+	<string>SoSoRemote looks for computers on your network that you can connect to, and connects to the ones you choose.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>OpenScreens lets programs on a computer you are connected to hear this microphone while they record, as in a call. It does so only for the computers you turn this on for.</string>
+	<string>SoSoRemote lets programs on a computer you are connected to hear this microphone while they record, as in a call. It does so only for the computers you turn this on for.</string>
 	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUFeedURL</key>
-	<string>https://github.com/burakgon/OpenScreens/releases/latest/download/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>Zah/FpYMC+ZQbwUw3QUm2F2qbTUb6eO3BWezt2bNKI4=</string>
+	<false/>
 	<key>SURequireSignedFeed</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>

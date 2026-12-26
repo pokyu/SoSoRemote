@@ -24,7 +24,7 @@ public struct OpenScreensScenes: Scene {
     }
 
     public var body: some Scene {
-        Window("OpenScreens", id: WindowID.library) {
+        Window("SoSoRemote", id: WindowID.library) {
             LibraryView()
                 .disallowsWindowTabbing()
                 .updateNotices()
@@ -91,7 +91,7 @@ public struct OpenScreensScenes: Scene {
         }
 
         MenuBarExtra(
-            "OpenScreens",
+            "SoSoRemote",
             systemImage: "macbook.and.iphone",
             isInserted: Binding(
                 get: { model.settings.showsMenuBarItem },
@@ -132,7 +132,7 @@ private struct MenuBarContent: View {
             : Array(model.library.recents.filter { !$0.isFavorite }.prefix(6))
 
         if model.isLocked {
-            Text("OpenScreens Is Locked")
+            Text("SoSoRemote Is Locked")
         } else if favorites.isEmpty, recents.isEmpty {
             Text("No Favorites or Recent Computers")
         }
@@ -159,7 +159,7 @@ private struct MenuBarContent: View {
             Text("Settings…")
         }
         Divider()
-        Button("Quit OpenScreens") {
+        Button("退出 SoSoRemote") {
             NSApp.terminate(nil)
         }
     }

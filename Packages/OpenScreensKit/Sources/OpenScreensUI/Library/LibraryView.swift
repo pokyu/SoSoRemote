@@ -241,6 +241,7 @@ public struct LibraryView: View {
             }
         } else if model.library.computers.isEmpty {
             EmptyLibraryView(
+                onAccount: { showsAccount = true },
                 onAdd: { addComputer() },
                 onQuickConnect: { showsQuickConnect = true },
                 onDemo: { present(model.sessions.openDemo()) })
@@ -836,6 +837,7 @@ extension EnvironmentValues {
 // MARK: - Empty state
 
 private struct EmptyLibraryView: View {
+    let onAccount: () -> Void
     let onAdd: () -> Void
     let onQuickConnect: () -> Void
     let onDemo: () -> Void
@@ -856,22 +858,40 @@ private struct EmptyLibraryView: View {
     }
 
     private var message: some View {
-        VStack(spacing: 22) {
-            Image(systemName: "macbook.and.iphone")
-                .font(.system(size: 58, weight: .ultraLight))
-                .foregroundStyle(.tint)
-                .symbolRenderingMode(.hierarchical)
-            VStack(spacing: 8) {
-                Text("Welcome to OpenScreens")
-                    .font(.largeTitle.weight(.semibold))
-                    .multilineTextAlignment(.center)
+        VStack(spacing: 24) {
+            VStack(spacing: 14) {
+                Image(systemName: "macbook.and.iphone")
+                    .font(.system(size: 52, weight: .light))
+                    .foregroundStyle(.white)
+                    .frame(width: 106, height: 90)
+                    .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 24))
+                    .shadow(color: .indigo.opacity(0.2), radius: 12, y: 6)
+                    .accessibilityHidden(true)
+                Text("SoSoRemote")
+                    .font(.largeTitle.weight(.bold))
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
-                Text("Control your Mac, PC or Raspberry Pi from anywhere. Add a computer to get started.")
-                    .font(.title3)
+                Text("在不同设备登录同一账号，随时查看你的 Mac。")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
+            Button(action: onAccount) {
+                Label("登录或创建账号", systemImage: "person.crop.circle")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .glassProminentButtonStyle()
+            .controlSize(.large)
+            .frame(maxWidth: 340)
+            .accessibilityIdentifier("account.welcome")
+            VStack(alignment: .leading, spacing: 14) {
+                tip("checkmark.circle", "登录后自动添加本机，无需扫码。")
+                tip("desktopcomputer", "在被控 Mac 开启屏幕共享和同账号发现。")
+                tip("network", "两端连接同一局域网，或使用 Tailscale 私有网络。")
+            }
+            .padding(18)
+            .frame(maxWidth: 390, alignment: .leading)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     quickConnectButton
@@ -882,26 +902,11 @@ private struct EmptyLibraryView: View {
                     quickConnectButton
                 }
             }
-            .controlSize(.large)
-
-            VStack(spacing: 4) {
-                Button("Try the Demo Computer", systemImage: "play.desktopcomputer", action: onDemo)
-                    .buttonStyle(.borderless)
-                    .font(.body.weight(.medium))
-                Text("No computer at hand? This one is in the app.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                tip("macbook", "On the Mac you want to control, turn on Screen Sharing in System Settings › General › Sharing.")
-                tip("bolt.fill", "Apple silicon Macs connect in High Performance mode, with sound and a desktop sized to fit.")
-                tip("lock.fill", "Away from home? Connect over Tailscale or through an SSH tunnel.")
-            }
-            .padding(.top, 8)
-            .frame(maxWidth: 460)
+            Button("体验演示电脑", systemImage: "play.desktopcomputer", action: onDemo)
+                .buttonStyle(.borderless)
+                .font(.body.weight(.medium))
         }
+        .frame(maxWidth: 440)
     }
 
     private var quickConnectButton: some View {
@@ -919,7 +924,7 @@ private struct EmptyLibraryView: View {
                 .lineLimit(1)
                 .fixedSize()
         }
-        .glassProminentButtonStyle()
+        .glassButtonStyle()
     }
 
     private func tip(_ symbol: String, _ text: LocalizedStringKey) -> some View {

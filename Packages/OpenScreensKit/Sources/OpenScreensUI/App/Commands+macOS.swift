@@ -33,19 +33,19 @@ struct LibraryCommands: Commands {
         }
 
         CommandGroup(replacing: .help) {
-            Link("OpenScreens Help", destination: AppLinks.documentation)
+            Link("SoSoRemote 帮助", destination: AppLinks.documentation)
             Link("Report an Issue", destination: AppLinks.issues)
             Button("Try the Demo Computer") {
                 openWindow(id: WindowID.session, value: model.sessions.openDemo().id)
             }
             Divider()
-            Link("OpenScreens on GitHub", destination: AppLinks.repository)
+            Link("SoSoRemote on GitHub", destination: AppLinks.repository)
             Divider()
             // What the app asks of the people who use it, for whoever goes
             // looking: the library asks by itself, and at most twice.
             Button("Star OpenScreens on GitHub") {
                 model.support.followedStarLink()
-                NSWorkspace.shared.open(AppLinks.repository)
+                NSWorkspace.shared.open(AppLinks.upstream)
             }
             Menu("Follow \(AppLinks.developerName)") {
                 ForEach(FollowPlace.allCases) { place in

@@ -181,7 +181,7 @@ private struct LockScreen: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 44, weight: .light))
                     .foregroundStyle(.secondary)
-                Text("OpenScreens Is Locked")
+                Text("SoSoRemote Is Locked")
                     .font(.title2.weight(.semibold))
                 Button(BiometricGate.unlockTitle) {
                     Task { await model.unlockIfNeeded() }

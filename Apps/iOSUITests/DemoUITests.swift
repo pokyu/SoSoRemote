@@ -20,7 +20,7 @@ final class DemoUITests: XCTestCase {
         app?.terminate()
     }
 
-    private var offer: XCUIElement { app.buttons["Try the Demo Computer"].firstMatch }
+    private var offer: XCUIElement { app.buttons["体验演示电脑"].firstMatch }
 
     /// The demo's screen, once there is a picture on it.
     private func screen() async throws -> XCUIElement {

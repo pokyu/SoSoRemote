@@ -51,6 +51,10 @@ final class SparkleUpdater: NSObject, UpdateEngine {
         self.model = model
         super.init()
 
+        // This fork has no signed update channel. Do not use upstream feeds.
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil,
+              Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil else { return }
+
         // Trying an update out is the one reason to update such a run.
         guard !isIsolated || Self.feedOverride != nil else { return }
         #if DEBUG

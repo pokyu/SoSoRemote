@@ -152,7 +152,7 @@ struct GeneralSettingsPane: View {
                 }
                 Toggle("Show Nearby Computers", isOn: $settings.showsNearbyComputers)
                 #if os(macOS)
-                Toggle("Show OpenScreens in the Menu Bar", isOn: $settings.showsMenuBarItem)
+                Toggle("在菜单栏显示 SoSoRemote", isOn: $settings.showsMenuBarItem)
                 #endif
             }
 
@@ -674,12 +674,12 @@ struct AboutPane: View {
             Section {
                 VStack(spacing: 8) {
                     AppIconImage(size: 72)
-                    Text("OpenScreens")
+                    Text("SoSoRemote")
                         .font(.title2.weight(.semibold))
                     Text(version)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Text("Free and open-source remote desktop for Mac, iPhone and iPad.")
+                    Text("基于 OpenScreens 的远程桌面，支持 Mac、iPhone 和 iPad。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

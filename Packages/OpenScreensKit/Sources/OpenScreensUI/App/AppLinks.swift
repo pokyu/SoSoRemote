@@ -2,19 +2,20 @@ import Foundation
 
 /// Where the app points people for more.
 public enum AppLinks {
-    public static let repository = URL(string: "https://github.com/burakgon/OpenScreens")!
+    static let upstream = URL(string: "https://github.com/burakgon/OpenScreens")!
+    public static let repository = URL(string: "https://github.com/pokyu/SoSoRemote")!
     /// Where the files of the project are, for a link from one to another.
-    static let files = URL(string: "https://github.com/burakgon/OpenScreens/blob/main/")!
-    public static let issues = URL(string: "https://github.com/burakgon/OpenScreens/issues")!
-    public static let documentation = URL(string: "https://github.com/burakgon/OpenScreens#readme")!
+    static let files = URL(string: "https://github.com/pokyu/SoSoRemote/blob/main/")!
+    public static let issues = URL(string: "https://github.com/pokyu/SoSoRemote/issues")!
+    public static let documentation = URL(string: "https://github.com/pokyu/SoSoRemote#readme")!
     /// How to set up each kind of computer, and where to ask.
-    public static let support = URL(string: "https://github.com/burakgon/OpenScreens/blob/main/SUPPORT.md")!
+    public static let support = URL(string: "https://github.com/pokyu/SoSoRemote/blob/main/SUPPORT.md")!
     /// What the app does with what it is told, which is also in the App
     /// Store's and TestFlight's page of it.
-    public static let privacyPolicy = URL(string: "https://github.com/burakgon/OpenScreens/blob/main/PRIVACY.md")!
-    public static let releases = URL(string: "https://github.com/burakgon/OpenScreens/releases")!
+    public static let privacyPolicy = URL(string: "https://github.com/pokyu/SoSoRemote/blob/main/PRIVACY.md")!
+    public static let releases = URL(string: "https://github.com/pokyu/SoSoRemote/releases")!
     /// The newest release, for downloading by hand.
-    public static let latestRelease = URL(string: "https://github.com/burakgon/OpenScreens/releases/latest")!
+    public static let latestRelease = URL(string: "https://github.com/pokyu/SoSoRemote/releases/latest")!
     /// Where Tailscale access tokens and OAuth clients are created.
     public static let tailscaleKeys = URL(string: "https://login.tailscale.com/admin/settings/keys")!
 

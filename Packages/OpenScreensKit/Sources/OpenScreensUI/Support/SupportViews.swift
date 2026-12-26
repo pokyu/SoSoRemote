@@ -191,7 +191,7 @@ struct StarButton: View {
     var body: some View {
         Button {
             model.support.followedStarLink(fromQuestion: fromQuestion)
-            openURL(AppLinks.repository)
+            openURL(AppLinks.upstream)
         } label: {
             Label("Star on GitHub", systemImage: "star.fill")
                 .lineLimit(1)
@@ -393,7 +393,7 @@ struct StarSection: View {
 
     var body: some View {
         Section {
-            Link(destination: AppLinks.repository) {
+            Link(destination: AppLinks.upstream) {
                 OutsideLinkLabel {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Star OpenScreens on GitHub")

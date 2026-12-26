@@ -111,7 +111,7 @@ final class LibraryUITests: XCTestCase {
         defer { face.forget() }
         app.launchArguments = ["-requiresAuthentication", "YES"]
         app.launch()
-        let lock = app.staticTexts["OpenScreens Is Locked"].firstMatch
+        let lock = app.staticTexts["SoSoRemote Is Locked"].firstMatch
         XCTAssertTrue(lock.waitForExistence(timeout: 20), "the app did not lock")
         XCTAssertTrue(face.unlock(until: { !lock.exists }), "the lock did not open")
 
@@ -213,6 +213,23 @@ extension LibraryUITests {
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testWelcomeOpensAccount() throws {
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment.removeValue(forKey: "OPENSCREENS_SAMPLE_DATA")
+        app.launch()
+        let login = app.buttons["account.welcome"].firstMatch
+        XCTAssertTrue(login.waitForExistence(timeout: 15))
+        XCTAssertTrue(login.isHittable)
+        XCTAssertTrue(app.buttons["快速连接"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["添加电脑"].firstMatch.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        login.tap()
+        XCTAssertTrue(app.textFields["邮箱"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["创建账号"].firstMatch.exists)
     }
 
     private func openAccountPanel() {

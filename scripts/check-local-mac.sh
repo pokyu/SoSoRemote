@@ -6,6 +6,13 @@ trap 'if [ -d "$work/volume" ]; then hdiutil detach "$work/volume" || exit 1; fi
 hdiutil attach -readonly -nobrowse -mountpoint "$work/volume" "$1"
 app="$work/volume/SoSoRemote.app"
 codesign --verify --deep --strict "$app"
+plist="$app/Contents/Info.plist"
+test "$(plutil -extract CFBundleDisplayName raw "$plist")" = SoSoRemote
+test "$(plutil -extract CFBundleName raw "$plist")" = SoSoRemote
+test "$(plutil -extract SUEnableAutomaticChecks raw "$plist")" = false
+if plutil -extract SUFeedURL raw "$plist" >/dev/null 2>&1; then
+    echo "Unexpected update feed in local build" >&2; exit 1
+fi
 test "$(readlink "$work/volume/Applications")" = /Applications
 swiftc -swift-version 6 -target arm64-apple-macos15 Packages/OpenScreensKit/Sources/OpenScreensCore/Models/{AccountDirectory,DirectoryClient}.swift Packages/OpenScreensKit/Sources/OpenScreensUI/Library/LocalDirectory.swift Service/CheckHelper.swift -o "$work/check"
 "$work/check" "$app" "$work/test data"

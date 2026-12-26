@@ -221,4 +221,4 @@ if [[ "$action" == [sS] ]]; then
         fi
     fi
 fi
-echo '请在设备上打开 OpenScreens。'
+echo '请在设备上打开 SoSoRemote。'
