@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'if [ -n "${pid:-}" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 swiftc -warnings-as-errors -swift-version 6 Packages/OpenScreensKit/Sources/OpenScreensCore/Models/{AccountDirectory,DirectoryClient}.swift Service/Check.swift -o "$work/check"
+suite="dev.pokyu.discovery.$(uuidgen)"
+account=$(uuidgen)
+device=$(uuidgen)
+for phase in save restore cleared; do
+    "$work/check" --discovery "$suite" "$account" "$device" "$phase"
+done
 SWIFT_DIRECTORY_CHECK="$work/check" node --test Service/directory.test.mjs Service/https.test.mjs Service/revalidation.test.mjs
 PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!

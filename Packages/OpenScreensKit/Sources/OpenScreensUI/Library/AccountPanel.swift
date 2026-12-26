@@ -29,9 +29,33 @@ final class DeviceAccount {
                 }
             } else {
                 heartbeat.stop()
+                setRestoreDiscovery(false)
             }
         }
     }
+    private(set) var restoreDiscovery = false
+    func setRestoreDiscovery(_ enabled: Bool) {
+        if enabled, publishing, let login {
+            let mode: MacDiscoveryPreference = useTailscale ? .tailscale : .lan
+            mode.save(server: login.server, session: login.session)
+            restoreDiscovery = true
+        } else {
+            MacDiscoveryPreference.clear()
+            restoreDiscovery = false
+        }
+    }
+
+    private func resumeDiscovery(_ saved: Login) {
+        guard let mode = MacDiscoveryPreference.load(server: saved.server, session: saved.session) else { return }
+        useTailscale = mode == .tailscale
+        restoreDiscovery = true
+        publishing = true
+        Task { [weak self] in
+            guard let self, self.publishing, self.login?.session.deviceID == saved.session.deviceID else { return }
+            await self.refresh(force: true)
+        }
+    }
+
     var useTailscale = false
     private var hostname: String? {
         guard publishing, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
@@ -93,6 +117,9 @@ final class DeviceAccount {
         }
         login = saved
         directory = AccountDirectory(accountID: saved.session.accountID)
+        #if os(macOS)
+        resumeDiscovery(saved)
+        #endif
     }
 
     private func clear() {
@@ -294,11 +321,16 @@ struct AccountPanel: View {
                             get: { account.publishing },
                             set: { enabled in Task { await account.setPublishing(enabled) } }
                         ))
+                        Toggle("下次打开应用时恢复发现", isOn: Binding(
+                            get: { account.restoreDiscovery },
+                            set: { account.setRestoreDiscovery($0) }
+                        ))
+                        .disabled(!account.publishing)
                     } footer: {
                         Text(account.useTailscale
                             ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
                             : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址。")
-                        Text("关闭设备库窗口后仍可发现这台 Mac。退出应用后停止续期，重启应用需重新开启发现。")
+                        Text("关闭窗口后仍可发现这台 Mac。退出应用后停止续期。恢复发现仅对当前登录和所选网络方式生效，关闭发现会取消恢复。")
                     }
                     #endif
                     Section("我的设备") {

@@ -2,6 +2,39 @@ import Foundation
 
 @main struct Check {
     static func main() async throws {
+        if CommandLine.arguments[1] == "--discovery" {
+            let suite = CommandLine.arguments[2]
+            let defaults = UserDefaults(suiteName: suite)!
+            let service = URL(string: "https://example.org")!
+            let session = DirectorySession(accountID: UUID(uuidString: CommandLine.arguments[3])!,
+                                           deviceID: UUID(uuidString: CommandLine.arguments[4])!, token: "TEST_SECRET")
+            typealias Preference = MacDiscoveryPreference
+            func load() -> Preference? { Preference.load(server: service, session: session, defaults: defaults) }
+            switch CommandLine.arguments[5] {
+            case "save":
+                precondition(load() == nil)
+                Preference.lan.save(server: service, session: session, defaults: defaults)
+                precondition(load() == .lan)
+                Preference.tailscale.save(server: service, session: session, defaults: defaults)
+                precondition(defaults.synchronize())
+            case "restore":
+                precondition(load() == .tailscale)
+                precondition(!String(describing: defaults.persistentDomain(forName: suite)).contains(session.token))
+                let other = URL(string: "https://other.example.org")!
+                precondition(Preference.load(server: other, session: session, defaults: defaults) == nil)
+                for changed in [DirectorySession(accountID: UUID(), deviceID: session.deviceID, token: session.token),
+                                DirectorySession(accountID: session.accountID, deviceID: UUID(), token: session.token)] {
+                    precondition(Preference.load(server: service, session: changed, defaults: defaults) == nil)
+                }
+                Preference.clear(defaults: defaults)
+                precondition(defaults.synchronize())
+            default:
+                precondition(load() == nil)
+                defaults.removePersistentDomain(forName: suite)
+                print("Discovery preference restored, scoped and cleared across launches")
+            }
+            return
+        }
         let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
         if CommandLine.arguments.contains("--expect-untrusted") {
             do {

@@ -45,6 +45,32 @@ public struct AccountDirectory: Sendable {
 }
 
 #if os(macOS)
+/// Local opt-in, valid only for the same service and device registration.
+/// The account token and host address never enter preferences.
+public enum MacDiscoveryPreference: String {
+    case lan, tailscale
+    private static let key = "SoSoRemote.discoveryOnLaunch"
+
+    public static func load(server: URL, session: DirectorySession,
+                            defaults: UserDefaults = .standard) -> Self? {
+        guard let values = defaults.stringArray(forKey: key), values.count == 4,
+              values[0] == server.absoluteString,
+              values[1] == session.accountID.uuidString,
+              values[2] == session.deviceID.uuidString else { return nil }
+        return Self(rawValue: values[3])
+    }
+
+    public func save(server: URL, session: DirectorySession,
+                     defaults: UserDefaults = .standard) {
+        defaults.set([server.absoluteString, session.accountID.uuidString,
+                      session.deviceID.uuidString, rawValue], forKey: Self.key)
+    }
+
+    public static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+}
+
 /// Owned by the signed-in Mac, independent of SwiftUI window lifetimes.
 @MainActor
 public final class MacPublicationHeartbeat {
