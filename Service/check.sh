@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'if [ -n "${pid:-}" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 swiftc -warnings-as-errors -swift-version 6 Packages/OpenScreensKit/Sources/OpenScreensCore/Models/{AccountDirectory,DirectoryClient}.swift Service/Check.swift -o "$work/check"
+"$work/check" --installation
 suite="dev.pokyu.discovery.$(uuidgen)"
 account=$(uuidgen)
 device=$(uuidgen)

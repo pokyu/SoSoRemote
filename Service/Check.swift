@@ -53,6 +53,31 @@ import Foundation
             }
             return
         }
+        if CommandLine.arguments[1] == "--installation" {
+            let suite = "SoSoRemote.installation." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let old = UUID()
+            defaults.set(old.uuidString, forKey: "directory.installation.https://DEVICE.Example.org:443/Team/")
+            func identify(_ text: String) throws -> UUID {
+                try DirectoryClient.installationID(for: URL(string: text)!, defaults: defaults)
+            }
+            for address in ["https://device.example.org/Team", "https://Device.Example.org/Team/",
+                            "https://device.example.org:443/Team"] {
+                let result = try identify(address)
+                precondition(result == old)
+            }
+            for address in ["https://device.example.org/team", "https://device.example.org:8443/Team",
+                            "https://other.example.org/Team", "https://device.example.org/Team%2F"] {
+                let result = try identify(address)
+                precondition(result != old)
+            }
+            let root = try identify("https://DEVICE.example.org:443/")
+            let same = try identify("https://device.example.org")
+            precondition(root == same && root != old)
+            print("Installation identifier migration, aliases and service isolation passed")
+            return
+        }
         let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
         if CommandLine.arguments.contains("--expect-untrusted") {
             do {

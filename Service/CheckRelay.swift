@@ -90,8 +90,35 @@ enum RelayFixture {
         let wrongKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
         let missing = try await trust.verification(client, device: phone.deviceID, session: mac)
         precondition(missing == nil)
-        let outsider = try await client.signIn(email: "other@example.org", password: UUID().uuidString, name: "Pad",
-                                               platform: .iPad, register: true, invitation: readLine()!)
+        let otherPassword = UUID().uuidString
+        let outsider = try await client.signIn(email: "other@example.org", password: otherPassword, name: "Observer",
+                                               platform: .mac, register: true, invitation: readLine()!)
+        let suite = "SoSoRemote.mobile." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let firstURL = URL(string: CommandLine.arguments[1])!
+        let secondURL = URL(string: CommandLine.arguments[1] + "/")!
+        let otherClient = try DirectoryClient(endpoint: secondURL)
+        for platform in [AccountDevice.Platform.iPhone, .iPad] {
+            let old = try await client.signIn(email: "other@example.org", password: otherPassword,
+                name: platform.rawValue, platform: platform,
+                installation: DirectoryClient.installationID(for: firstURL, defaults: defaults))
+            let name = "我的" + platform.rawValue
+            _ = try await client.rename(old.deviceID, name: name, session: outsider)
+            let current = try await otherClient.signIn(email: "other@example.org", password: otherPassword,
+                name: "New", platform: platform,
+                installation: DirectoryClient.installationID(for: secondURL, defaults: defaults))
+            precondition(current.deviceID != old.deviceID)
+            do {
+                _ = try await client.snapshot(old)
+                fatalError("Prior login still active")
+            } catch DirectoryClient.Failure.status(401) {}
+            let rows = try await client.snapshot(outsider).devices.filter { $0.platform == platform }
+            precondition(rows.count == 1 && rows[0].id == current.deviceID && rows[0].name == name)
+        }
+        let registered = try await client.snapshot(outsider)
+        precondition(registered.devices.count == 3)
+        print("iPhone and iPad re-login retained names and replaced only the matching installation")
         do {
             _ = try await trust.verification(client, device: mac.deviceID, session: outsider)
             fatalError("Cross-account identity leak")
@@ -210,6 +237,14 @@ enum RelayFixture {
             _ = try await trust.verification(client, device: phone.deviceID, session: mac)
             fatalError("Removed device identity available")
         } catch DirectoryClient.Failure.status(404) {}
+        let count = storage.accounts().count
+        try await trust.retire(service: service, session: phone)
+        precondition(storage.accounts().count == count - 2)
+        let preserved = try await trust.publicKey(service: service, session: mac)
+        precondition(preserved == macKey)
+        try await trust.forget(device: phone.deviceID, service: service, session: mac)
+        precondition(storage.accounts().count == count - 3)
+        print("Scoped local identity and removed peer cleanup passed")
         print("Native relay opt-in, direct fallback, denial, approval and revocation passed")
     }
 }

@@ -28,6 +28,47 @@ public struct DirectoryClient: Sendable {
         return url
     }
 
+    /// The request URL stays untouched. Only equivalent service spellings
+    /// share the random registration identifier. Paths remain case sensitive.
+    @MainActor
+    public static func installationID(for service: URL, defaults: UserDefaults = .standard) throws -> UUID {
+        let normalized = try normalizedInstallationService(service)
+        let prefix = "directory.installation."
+        let key = prefix + normalized
+        if let existing = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) { return existing }
+
+        // Older releases used the literal address. Prefer the exact previous
+        // spelling when multiple legacy entries refer to one service.
+        let literal = prefix + service.absoluteString
+        let legacy = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }
+        for candidate in [literal] + legacy.sorted() {
+            guard let value = defaults.string(forKey: candidate).flatMap(UUID.init(uuidString:)),
+                  let previous = URL(string: String(candidate.dropFirst(prefix.count))),
+                  let previousKey = try? normalizedInstallationService(previous),
+                  previousKey == normalized else { continue }
+            defaults.set(value.uuidString, forKey: key)
+            return value
+        }
+        let fresh = UUID()
+        defaults.set(fresh.uuidString, forKey: key)
+        return fresh
+    }
+
+    private static func normalizedInstallationService(_ service: URL) throws -> String {
+        _ = try DirectoryClient(endpoint: service)
+        guard var parts = URLComponents(url: service, resolvingAgainstBaseURL: false),
+              let host = parts.host else { throw Failure.invalidEndpoint }
+        parts.host = host.lowercased()
+        if (parts.scheme == "https" && parts.port == 443) || (parts.scheme == "http" && parts.port == 80) {
+            parts.port = nil
+        }
+        if parts.percentEncodedPath.hasSuffix("/") && !parts.percentEncodedPath.hasSuffix("//") {
+            parts.percentEncodedPath.removeLast()
+        }
+        guard let normalized = parts.string else { throw Failure.invalidEndpoint }
+        return normalized
+    }
+
     private let beforeRequest: (@Sendable () async throws -> Void)?
 
     public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {

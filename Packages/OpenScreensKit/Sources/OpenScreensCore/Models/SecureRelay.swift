@@ -237,6 +237,14 @@ actor RelayTrust {
         try storage.set(nil, account: "\(scope(service, session))/\(device)")
     }
 
+    func retire(service: URL, session: DirectorySession) throws {
+        let name = scope(service, session)
+        try storage.set(nil, account: name)
+        for item in try storage.accounts() where item.hasPrefix(name + "/") {
+            try storage.set(nil, account: item)
+        }
+    }
+
     func open(_ client: DirectoryClient, grant: DirectoryClient.AcceptedConnection,
               session: DirectorySession) async throws -> SecureRelay {
         let name = scope(try await client.relayEndpoint(), session)
@@ -306,6 +314,10 @@ extension DirectoryClient {
 
     public func trustDevice(_ check: DeviceVerification, session: DirectorySession) async throws {
         try await RelayTrust.shared.approve(check, client: self, session: session)
+    }
+
+    public func retireRelayIdentity(session: DirectorySession) async throws {
+        try await RelayTrust.shared.retire(service: relayEndpoint(), session: session)
     }
 
     public func forgetDeviceTrust(_ device: UUID, session: DirectorySession) async throws {

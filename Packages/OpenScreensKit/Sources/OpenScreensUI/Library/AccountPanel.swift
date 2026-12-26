@@ -20,7 +20,18 @@ final class DeviceAccount {
 
     @discardableResult
     private func apply(_ snapshot: AccountSnapshot, sessionID: UUID) -> Bool {
+        let previous = directory?.devices ?? []
         guard directory?.apply(snapshot, sessionID: sessionID) == true, let directory else { return false }
+        if let login, login.server.scheme == "https", !previous.isEmpty {
+            let removed = Set(previous.map(\.id)).subtracting(snapshot.devices.map(\.id))
+            if !removed.isEmpty, let client = try? DirectoryClient(endpoint: login.server) {
+                Task {
+                    for id in removed {
+                        try? await client.forgetDeviceTrust(id, session: login.session)
+                    }
+                }
+            }
+        }
         for device in snapshot.devices where device.pictureKey != nil {
             AccountPicturePreset.migrate(account: snapshot.accountID, device: device)
         }
@@ -265,6 +276,14 @@ final class DeviceAccount {
         accountSessions.revokeAll()
         failedSignOut = nil
         let status = SecItemDelete(query as CFDictionary)
+        if let login, login.server.scheme == "https", let client = try? DirectoryClient(endpoint: login.server) {
+            Task { [weak self] in
+                do { try await client.retireRelayIdentity(session: login.session) }
+                catch {
+                    if self?.login == nil { self?.message = "本机已退出，部分旧设备密钥未能清除。" }
+                }
+            }
+        }
         #if os(macOS)
         publishing = false
         useTailscale = false
@@ -350,11 +369,7 @@ final class DeviceAccount {
             #else
             let platform: AccountDevice.Platform = UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
             #endif
-            // Scope the random installation identifier to this service, never to hardware.
-            let key = "directory.installation." + url.absoluteString
-            let defaults = UserDefaults.standard
-            let installation = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
-            defaults.set(installation.uuidString, forKey: key)
+            let installation = try DirectoryClient.installationID(for: url)
             let model = platform == .mac ? "Mac" : platform.rawValue
             let name = model + " · " + installation.uuidString.prefix(4)
             let session = try await client.signIn(email: email, password: password, name: name,
