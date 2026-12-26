@@ -3,12 +3,19 @@ import Foundation
 /// Server-owned membership and presence. No passwords or connection grants.
 public struct AccountDevice: Codable, Equatable, Identifiable, Sendable {
     public enum Platform: String, Codable, Sendable { case mac, iPhone, iPad }
+    public enum RelayStatus: String, Sendable { case ready, busy, off, unsupported }
+    public private(set) var relayHint: String? = nil
+    public var relayStatus: RelayStatus? {
+        guard platform == .mac, let relayHint else { return nil }
+        return RelayStatus(rawValue: relayHint)
+    }
     public enum Network: String, Sendable { case lan, tailscale }
     // Decode the hint as a string so future network types cannot break login.
     public private(set) var networkHint: String? = nil
     private enum CodingKeys: String, CodingKey {
         case id, name, platform, canHost, onlineUntil, lastSeenAt, pictureKey
         case networkHint = "network"
+        case relayHint = "relayStatus"
     }
     public var network: Network? {
         guard canHost, platform == .mac, let networkHint else { return nil }

@@ -132,11 +132,39 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       throw err
     }
     relay?.check(owner)
+    wakeReaders(owner)
+  }
+  function wakeReaders(owner) {
     const group = watchers.get(owner)
     if (group) {
       watchers.delete(owner)
       for (const reader of group.values()) reader.finish(null)
     }
+  }
+  // Presence is not permission. Only an opted-in inbox can accept a relay.
+  // Bridge the gap between consecutive long polls without flickering the list.
+  const ready = new Map()
+  function relayChanged(owner, host) {
+    clearTimeout(ready.get(host)?.timer)
+    ready.delete(host)
+    query('UPDATE accounts SET revision=revision+1 WHERE id=?').run(owner)
+    wakeReaders(owner)
+  }
+  function trackInbox(owner, host, inbox) {
+    if (!relay) return
+    const previous = ready.get(host)
+    if (!inbox.relay || relay.busy(host, inbox.generation)) {
+      if (previous) relayChanged(owner, host)
+      return
+    }
+    if (previous?.generation !== inbox.generation) relayChanged(owner, host)
+    clearTimeout(previous?.timer)
+    ready.set(host, inbox)
+  }
+  function relayStatus(id, generation) {
+    if (!relay) return 'unsupported'
+    if (generation && relay.busy(id, generation)) return 'busy'
+    return generation && ready.get(id)?.generation === generation ? 'ready' : 'off'
   }
   // Presence expires in seconds, membership only when the login expires.
   // Cascades also retire the LAN address and its publication generation.
@@ -285,8 +313,15 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       requireValue(live && me.presence > now && me.hosting, 404)
       inboxes.get(me.id)?.finish(null)
       const waiting = waitFor(inboxes, me.id, res, 9000, live.generation)
-      inboxes.get(me.id).relay = !!relay && req.headers.prefer === 'relay'
+      const inbox = inboxes.get(me.id)
+      inbox.relay = !!relay && req.headers.prefer === 'relay'
+      trackInbox(owner, me.id, inbox)
       const offer = await waiting
+      if (ready.get(me.id) === inbox) {
+        inbox.timer = setTimeout(() => {
+          if (ready.get(me.id) === inbox) relayChanged(owner, me.id)
+        }, 1500).unref()
+      }
       return offer ?? {ticket:null}
     } else if (route === 'POST /v1/tickets/redeem') {
       requireValue(typeof body.ticket === 'string' && /^[A-Za-z0-9_-]{43}$/.test(body.ticket))
@@ -348,7 +383,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         const inbox = inboxes.get(host.id)
         if (confirm) requireValue(responds && inbox?.generation === host.generation, 409)
         requireValue(typeof body.generation === 'string' && body.generation.toLowerCase() === host.generation, 404)
-        if (body.relay === true) requireValue(confirm && relay && inbox?.relay, 409)
+        if (body.relay === true) requireValue(confirm && relay && inbox?.relay && !relay.busy(host.id, host.generation), 409)
         const ticket = randomBytes(32).toString('base64url')
         query('DELETE FROM connection_tickets WHERE expires<=?').run(now)
         query(`INSERT OR REPLACE INTO connection_tickets(fingerprint,controller,host,generation,expires)
@@ -396,12 +431,14 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       res.statusCode = 204
       return
     }
-    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation,h.hostname
+    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation,h.hostname,p.generation
       FROM devices d LEFT JOIN installations i ON i.device=d.id AND i.owner=d.owner
       LEFT JOIN lan_hosts h ON h.device=d.id
+      LEFT JOIN publications p ON p.device=d.id
       WHERE d.owner=? ORDER BY d.rowid`)
-      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation, hostname }) =>
+      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation, hostname, generation }) =>
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
+           relayStatus: platform === 'mac' ? relayStatus(id, generation) : undefined,
            // The device list describes the selected network, not the address.
            network: hosting && hostname ? (hostname.endsWith('.ts.net') ? 'tailscale' : 'lan') : undefined,
            // Local picture settings only. Never accept this as a connection or device ID.
@@ -431,9 +468,18 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       pair.generation, time, time, time), (header,time) => {
         const token = /^Bearer ([\w-]{43})$/.exec(header ?? '')?.[1]
         return token && identify.get(digest(token), time)
+      }, (owner, host) => {
+        relayChanged(owner, host)
+        // The Mac may have resumed polling before the previous socket closed.
+        const current = inboxes.get(host)
+        if (current?.relay && !relay.busy(host, current.generation)) ready.set(host, current)
       })
   }
-  server.on('close', () => db.close())
+  server.on('close', () => {
+    for (const inbox of ready.values()) clearTimeout(inbox.timer)
+    ready.clear()
+    db.close()
+  })
   return server
 }
 

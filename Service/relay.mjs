@@ -3,10 +3,17 @@ import {randomUUID} from 'node:crypto'
 // One paired stream per explicit grant. No destination address or dial-out.
 export function relay(clock = Date.now) {
   const grants = new Map()
-  let valid, authenticate
+  let valid, authenticate, changed
+  function busy(host, generation) {
+    for (const pair of grants.values()) {
+      if (pair.hostID === host && pair.generation === generation) return true
+    }
+    return false
+  }
   function drop(pair) {
     if (!grants.delete(pair.id)) return
     clearTimeout(pair.deadline)
+    changed?.(pair.owner, pair.hostID)
     for (const socket of pair.sockets.values()) socket.destroy()
   }
   function check(owner) {
@@ -15,18 +22,22 @@ export function relay(clock = Date.now) {
     }
   }
   function issue(owner, accepted) {
+    if (busy(accepted.hostID, accepted.generation)) throw 409
     if (grants.size >= 128 || Array.from(grants.values()).filter(p => p.owner === owner).length >= 4) throw 429
     const pair = {...accepted, id:randomUUID(), owner, sockets:new Map(), expires:clock()+12000}
     if (!valid(pair, clock())) throw 404
     grants.set(pair.id, pair)
+    changed(owner, pair.hostID)
     pair.deadline = setTimeout(() => drop(pair), 12000).unref()
     return pair.id
   }
-  function attach(server, isValid, identify) {
+  function attach(server, isValid, identify, notify) {
+    changed = notify
     valid = isValid
     authenticate = identify
     const timer = setInterval(() => check(), 1000).unref()
     server.once('close', () => {
+      changed = undefined
       clearInterval(timer)
       for (const pair of grants.values()) drop(pair)
     })
@@ -60,5 +71,5 @@ export function relay(clock = Date.now) {
       b.pipe(a)
     })
   }
-  return {attach, issue, check}
+  return {attach, issue, check, busy}
 }

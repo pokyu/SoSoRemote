@@ -64,7 +64,15 @@ final class DeviceAccount {
             catch {
                 if !Task.isCancelled { self?.message = "加密中继未能建立，请检查双方的设备信任和本机屏幕共享。" }
             }
-            if !Task.isCancelled { self?.relayController = nil; self?.relayTask = nil }
+            guard !Task.isCancelled, let self else { return }
+            self.relayController = nil
+            self.relayTask = nil
+            // Replace the direct-only poll immediately after a relay closes.
+            if self.relayEnabled, self.inbox != nil, self.login?.session.deviceID == session.deviceID {
+                self.inbox?.cancel()
+                self.inbox = nil
+                self.updateInbox(enabled: self.publishing, client: client, session: session)
+            }
         }
     }
 
@@ -619,6 +627,17 @@ private struct AccountPasswordSheet: View {
     }
 }
 
+extension AccountDevice.RelayStatus {
+    var label: String {
+        switch self {
+        case .ready: "中继可用"
+        case .busy: "中继占用中"
+        case .off: "中继未开启"
+        case .unsupported: "服务未启用中继"
+        }
+    }
+}
+
 extension AccountDevice.Network {
     var label: String { self == .lan ? "局域网" : "Tailscale" }
     var advice: String {
@@ -784,10 +803,12 @@ struct AccountPanel: View {
                             set: { enabled in Task { await account.setPublishing(enabled) } }
                         ))
                         if login.server.scheme == "https" {
+                            let unavailable = account.directory?.devices.first { $0.id == login.session.deviceID }?.relayStatus == .unsupported
                             Toggle("允许已信任设备通过加密中继连接", isOn: Binding(
                                 get: { account.relayEnabled }, set: { account.setRelay($0) }
                             ))
-                            .disabled(!account.publishing || account.sharingStatus != .apple)
+                            .disabled(!account.publishing || account.sharingStatus != .apple || unavailable)
+                            if unavailable { Text("当前账号服务未启用中继。").font(.caption).foregroundStyle(.secondary) }
                             Text("仅限系统屏幕共享，仍需 Mac 登录验证。关闭开关立即断开中继，重启应用后默认关闭。")
                                 .font(.caption).foregroundStyle(.secondary)
                             if let peer = account.relayController {
@@ -838,6 +859,11 @@ struct AccountPanel: View {
                                                 Label(network.label, systemImage: network == .lan ? "network" : "lock.shield")
                                                     .font(.caption2).foregroundStyle(.secondary)
                                             }
+                                            if online, device.canHost, !account.statusUnconfirmed, login.server.scheme == "https",
+                                               let status = device.relayStatus {
+                                                Label(status.label, systemImage: status == .ready ? "lock.shield.fill" : "lock.shield")
+                                                    .font(.caption2).foregroundStyle(status == .ready ? Color.accentColor : Color.secondary)
+                                            }
                                             if !account.statusUnconfirmed, !online, let seen = device.lastSeenAt {
                                                 Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))
                                                     .foregroundStyle(.secondary).font(.caption2)
@@ -863,8 +889,9 @@ struct AccountPanel: View {
                                                 editingDevice = device
                                             }
                                             if device.id != login.session.deviceID {
-                                                if login.server.scheme == "https" {
-                                                    if device.platform == .mac, device.canHost, online, !account.statusUnconfirmed {
+                                                if login.server.scheme == "https", device.relayStatus != .unsupported {
+                                                    if device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
+                                                       device.relayStatus == .ready || device.relayHint == nil {
                                                         Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
                                                             lookup.start(device, account: account, relay: true) { target in
                                                                 if let target { connect(target) }

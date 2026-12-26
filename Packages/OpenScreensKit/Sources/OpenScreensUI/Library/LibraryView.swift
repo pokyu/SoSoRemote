@@ -941,7 +941,9 @@ private extension AccountDevice {
         let route = network?.label ?? "账号在线"
         return "\(route) · \(displayCode)"
     }
-    var connectionLabel: String { "连接 \(name) \(connectionSubtitle)" }
+    var connectionLabel: String {
+        "连接 \(name) \(connectionSubtitle)" + (relayStatus.map { "，" + $0.label } ?? "")
+    }
 }
 
 /// A shortcut to published hosts. Only the device ID enters the lookup.
@@ -988,6 +990,10 @@ private struct AccountMacStrip: View {
                                             Text(device.connectionSubtitle)
                                                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                                         }
+                                        if let status = device.relayStatus, status == .ready || status == .busy {
+                                            Label(status.label, systemImage: "lock.shield")
+                                                .font(.caption2).foregroundStyle(.secondary)
+                                        }
                                     }
                                     Spacer(minLength: 0)
                                     Image(systemName: "arrow.right.circle.fill")
@@ -1004,6 +1010,11 @@ private struct AccountMacStrip: View {
                             .accessibilityIdentifier("account.connect." + device.id.uuidString)
                             .contextMenu {
                                 if let login = account.login {
+                                    if login.server.scheme == "https", device.relayStatus == .ready {
+                                        Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
+                                            lookup.start(device, account: account, relay: true, open: open)
+                                        }
+                                    }
                                     AccountPictureMenu(accountID: login.session.accountID, device: device)
                                 }
                             }

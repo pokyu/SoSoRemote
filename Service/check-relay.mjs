@@ -36,9 +36,12 @@ const phone = await send('login',null,{...form,platform:'iPhone'})
 const pad = await send('login',null,{...form,platform:'iPad'})
 await send('heartbeat',mac,{canHost:true,hostname:'studio.local',responds:true})
 const target = await send('resolve',phone,{deviceID:mac.deviceID})
+const state = async () => (await send('devices',pad)).devices.find(d => d.id === mac.deviceID).relayStatus
+assert.equal(await state(), 'off')
 const grant = async (allow = true) => {
   const inbox = send('tickets/inbox',mac,null,{Prefer:'relay'})
   await sleep(150)
+  assert.equal(await state(), 'ready')
   const confirm = send('tickets/confirm',phone,{deviceID:mac.deviceID,generation:target.generation,relay:true},{},allow ? 200 : 403)
   const offer = await inbox
   assert.ok(offer.relay && offer.controllerID===phone.deviceID)
@@ -76,7 +79,20 @@ async function transfer(from,to,bytes) {
 }
 const deadline = setTimeout(() => { throw new Error('relay check timed out') },15000)
 await grant(false)
+const first = await grant()
+const [left,right] = await Promise.all([join(mac,first),join(phone,first)])
+const renewed = send('tickets/inbox',mac,null,{Prefer:'relay'})
+await sleep(150)
+assert.equal(await state(), 'busy')
+await send('tickets/confirm',pad,{deviceID:mac.deviceID,generation:target.generation,relay:true},{},409)
+const ended = once(left,'close')
+left.resume()
+right.destroy()
+await ended
+assert.equal(await state(), 'ready')
 const id = await grant()
+assert.equal((await renewed).ticket, null)
+assert.equal(await state(), 'busy')
 await join(pad,id,403)
 const [host,viewer] = await Promise.all([join(mac,id),join(phone,id)])
 assert.equal(host.keepaliveNegotiated, '1')
@@ -86,6 +102,7 @@ await Promise.all([transfer(host,viewer,randomBytes(1024*1024)), transfer(viewer
 const closed = Promise.all([once(host,'close'),once(viewer,'close')])
 await send('heartbeat',mac,{canHost:false})
 await closed
+assert.equal(await state(), 'off')
 await join(mac,id,403)
 await send('heartbeat',mac,{canHost:true,hostname:'studio.local',responds:true})
 Object.assign(target,await send('resolve',phone,{deviceID:mac.deviceID}))

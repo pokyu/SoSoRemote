@@ -49,6 +49,9 @@ enum RelayFixture {
         let phone = try await client.signIn(email: "test@example.org", password: password, name: "Phone", platform: .iPhone)
         _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local", responds: true)
         let host = try await client.resolve(mac.deviceID, session: phone)
+        let initial = try await client.snapshot(phone)
+        precondition(initial.devices.first { $0.id == mac.deviceID }?.relayStatus == .off)
+        precondition(initial.devices.first { $0.id == phone.deviceID }?.relayStatus == nil)
         let direct = Task { try await client.answerNextTicket(session: mac) }
         do {
             _ = try await client.requestRelay(host, session: phone)
@@ -58,12 +61,16 @@ enum RelayFixture {
         let receipt = try await direct.value
         precondition(receipt?.controllerID == phone.deviceID && receipt?.relayID == nil)
 
+        let baseline = try await client.snapshot(phone)
+        let waiting = Task { try await client.changes(phone, since: baseline.revision, wait: true) }
         let denied = Task {
             try await client.answerNextTicket(session: mac) { id in
                 precondition(id == phone.deviceID)
                 return false
             }
         }
+        let listening = try await waiting.value
+        precondition(listening?.devices.first { $0.id == mac.deviceID }?.relayStatus == .ready)
         do {
             _ = try await client.requestRelay(host, session: phone)
             fatalError("Denial ignored")
@@ -145,6 +152,9 @@ enum RelayFixture {
         async let mobile = trust.open(client, grant: grant, session: phone)
         let (a,b) = try await (desktop, mobile)
         defer { a.close(); b.close() }
+        let inUse = try await client.snapshot(phone)
+        precondition(inUse.devices.first { $0.id == mac.deviceID }?.relayStatus == .busy)
+        print("Relay status off, ready notification and busy passed")
         do {
             _ = try await client.openRelay(grant, session: phone)
             fatalError("Replayed grant accepted")
@@ -189,6 +199,8 @@ enum RelayFixture {
             do { _ = try await stream.read(); fatalError("Stream still active") }
             catch { precondition(start.duration(to: .now) < .seconds(3)) }
         }
+        let afterRemoval = try await client.snapshot(mac)
+        precondition(afterRemoval.devices.first { $0.id == mac.deviceID }?.relayStatus == .off)
         print("Native duplex bytes and live disconnect passed")
         do {
             _ = try await client.snapshot(phone)
