@@ -35,6 +35,39 @@ final class DeviceAccount {
     private let heartbeat = MacPublicationHeartbeat()
     @ObservationIgnored private var inbox: Task<Void, Never>?
 
+    private(set) var relayEnabled = false
+    private(set) var relayController: UUID?
+    @ObservationIgnored private var relayTask: Task<Void, Never>?
+
+    func setRelay(_ enabled: Bool) {
+        guard let login, let client = try? Self.client(login.server) else { return }
+        guard !enabled || (publishing && sharingStatus == .apple && login.server.scheme == "https") else { return }
+        relayEnabled = enabled
+        stopRelay()
+        let restart = inbox != nil
+        inbox?.cancel()
+        inbox = nil
+        if restart { updateInbox(enabled: publishing, client: client, session: login.session) }
+    }
+
+    private func stopRelay() {
+        relayTask?.cancel()
+        relayTask = nil
+        relayController = nil
+    }
+
+    private func beginRelay(_ grant: DirectoryClient.AcceptedConnection, client: DirectoryClient, session: DirectorySession) {
+        guard relayEnabled, publishing, relayController == nil, login?.session.deviceID == grant.hostID else { return }
+        relayController = grant.controllerID
+        relayTask = Task { [weak self] in
+            do { try await client.shareLocalScreen(grant, session: session) }
+            catch {
+                if !Task.isCancelled { self?.message = "加密中继未能建立，请检查双方的设备信任和本机屏幕共享。" }
+            }
+            if !Task.isCancelled { self?.relayController = nil; self?.relayTask = nil }
+        }
+    }
+
     private func updateInbox(enabled: Bool, client: DirectoryClient, session: DirectorySession) {
         guard enabled else {
             inbox?.cancel()
@@ -45,7 +78,17 @@ final class DeviceAccount {
         inbox = Task { [weak self] in
             while !Task.isCancelled, self?.publishing == true, self?.login?.session.deviceID == session.deviceID {
                 do {
-                    _ = try await client.answerNextTicket(session: session)
+                    if self?.relayEnabled == true, self?.relayController == nil {
+                        let grant = try await client.answerNextTicket(session: session) { controller in
+                            let verified = try? await client.verifyDevice(controller, session: session)
+                            return verified?.trusted == true && !Task.isCancelled
+                        }
+                        if let grant, grant.relayID != nil, !Task.isCancelled {
+                            self?.beginRelay(grant, client: client, session: session)
+                        }
+                    } else {
+                        _ = try await client.answerNextTicket(session: session)
+                    }
                 } catch DirectoryClient.Failure.status(401) {
                     if !Task.isCancelled, self?.login?.session.deviceID == session.deviceID {
                         self?.report(DirectoryClient.Failure.status(401))
@@ -72,6 +115,8 @@ final class DeviceAccount {
             } else {
                 inbox?.cancel()
                 inbox = nil
+                relayEnabled = false
+                stopRelay()
                 heartbeat.stop()
                 setRestoreDiscovery(false)
             }
@@ -133,9 +178,10 @@ final class DeviceAccount {
         let publication: DirectoryClient.Publication
         let deviceID: UUID
         let name: String
+        var relay = false
     }
 
-    func resolve(_ device: AccountDevice) async -> Destination? {
+    func resolve(_ device: AccountDevice, relay: Bool = false) async -> Destination? {
         guard !busy, let login else { return nil }
         busy = true
         defer { busy = false }
@@ -143,8 +189,15 @@ final class DeviceAccount {
             let client = try Self.client(login.server)
             let host = try await client.resolve(device.id, session: login.session)
             guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
+            if relay {
+                guard host.responds == true, try await client.verifyDevice(device.id, session: login.session)?.trusted == true else {
+                    message = "请先在双方设备菜单中核对身份，并在 Mac 开启加密中继。"
+                    return nil
+                }
+                guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
+            }
             message = nil
-            return Destination(publication: host, deviceID: login.session.deviceID, name: device.name)
+            return Destination(publication: host, deviceID: login.session.deviceID, name: device.name, relay: relay)
         } catch {
             guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
             switch error {
@@ -582,6 +635,7 @@ extension AccountDevice.Network {
 final class AccountLookup {
     private(set) var device: AccountDevice?
     private(set) var failure: String?
+    private(set) var relay = false
     @ObservationIgnored private var task: Task<Void, Never>?
 
     func cancel() {
@@ -591,14 +645,15 @@ final class AccountLookup {
         failure = nil
     }
 
-    func start(_ target: AccountDevice, account: DeviceAccount,
+    func start(_ target: AccountDevice, account: DeviceAccount, relay: Bool = false,
                open: @escaping (DeviceAccount.Destination?) -> Void) {
         guard !account.busy, let session = account.directory?.sessionID else { return }
         cancel()
         device = target
+        self.relay = relay
         task = Task { @MainActor in
             guard !Task.isCancelled, account.directory?.sessionID == session else { return }
-            let result = await account.resolve(target)
+            let result = await account.resolve(target, relay: relay)
             guard !Task.isCancelled else { return }
             task = nil
             guard account.directory?.sessionID == session else {
@@ -633,7 +688,7 @@ struct AccountLookupBanner: View {
                 }
                 Spacer(minLength: 0)
                 if lookup.failure != nil {
-                    Button("重试") { lookup.start(device, account: account, open: open) }
+                    Button("重试") { lookup.start(device, account: account, relay: lookup.relay, open: open) }
                         .disabled(account.busy)
                         .accessibilityIdentifier("account.retryLookup")
                 }
@@ -728,6 +783,18 @@ struct AccountPanel: View {
                             get: { account.publishing },
                             set: { enabled in Task { await account.setPublishing(enabled) } }
                         ))
+                        if login.server.scheme == "https" {
+                            Toggle("允许已信任设备通过加密中继连接", isOn: Binding(
+                                get: { account.relayEnabled }, set: { account.setRelay($0) }
+                            ))
+                            .disabled(!account.publishing || account.sharingStatus != .apple)
+                            Text("仅限系统屏幕共享，仍需 Mac 登录验证。关闭开关立即断开中继，重启应用后默认关闭。")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if let peer = account.relayController {
+                                Label("中继连接中 · " + (account.directory?.devices.first { $0.id == peer }?.name ?? "已信任设备"),
+                                      systemImage: "lock.shield.fill")
+                            }
+                        }
                         Toggle("下次打开应用时恢复发现", isOn: Binding(
                             get: { account.restoreDiscovery },
                             set: { account.setRestoreDiscovery($0) }
@@ -751,13 +818,13 @@ struct AccountPanel: View {
                         TimelineView(.periodic(from: .now, by: 5)) { time in
                             VStack(spacing: 16) {
                                 ForEach(account.directory?.devices ?? []) { device in
+                                    let online = account.directory?.isOnline(device, at: time.date) == true
                                     HStack {
                                         Image(systemName: device.platform == .mac ? "desktopcomputer" :
                                               device.platform == .iPad ? "ipad" : "iphone")
                                             .frame(width: 28)
                                         VStack(alignment: .leading) {
                                             Text(device.name).font(.headline)
-                                            let online = account.directory?.isOnline(device, at: time.date) == true
                                             Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.displayCode)
                                                 .foregroundStyle(.secondary).font(.caption)
                                                 .monospacedDigit()
@@ -797,6 +864,13 @@ struct AccountPanel: View {
                                             }
                                             if device.id != login.session.deviceID {
                                                 if login.server.scheme == "https" {
+                                                    if device.platform == .mac, device.canHost, online, !account.statusUnconfirmed {
+                                                        Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
+                                                            lookup.start(device, account: account, relay: true) { target in
+                                                                if let target { connect(target) }
+                                                            }
+                                                        }
+                                                    }
                                                     Button("核对设备身份", systemImage: "checkmark.shield") { verifying = device }
                                                 }
                                                 Button("移除", systemImage: "trash", role: .destructive) { removal = device }

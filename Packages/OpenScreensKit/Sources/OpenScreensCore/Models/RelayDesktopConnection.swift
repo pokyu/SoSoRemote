@@ -116,3 +116,62 @@ actor RelayDesktopConnection: RFBConnection {
         available = nil
     }
 }
+
+extension DirectoryClient {
+    public func relayDesktop(_ host: Publication, session: DirectorySession) async throws -> any RFBConnection {
+        try await relayDesktop(host, session: session, trust: .shared)
+    }
+
+    func relayDesktop(_ host: Publication, session: DirectorySession, trust: RelayTrust) async throws -> any RFBConnection {
+        guard try await trust.verification(self, device: host.id, session: session)?.trusted == true else {
+            throw SecureRelay.Failure.identity
+        }
+        let grant = try await requestRelay(host, session: session)
+        let stream = try await trust.open(self, grant: grant, session: session)
+        return RelayDesktopConnection(stream)
+    }
+
+    #if os(macOS)
+    public func shareLocalScreen(_ grant: AcceptedConnection, session: DirectorySession) async throws {
+        guard grant.hostID == session.deviceID else { throw SecureRelay.Failure.identity }
+        let stream = try await RelayTrust.shared.open(self, grant: grant, session: session)
+        try await Self.bridge(stream, local: TCPConnection(host: "127.0.0.1", port: 5900))
+    }
+
+    static func bridge(_ stream: SecureRelay, local: TCPConnection) async throws {
+        let remote = RelayDesktopConnection(stream)
+        try await withTaskCancellationHandler {
+            do {
+                try Task.checkCancellation()
+                try await remote.connect()
+                try await local.connect()
+                try Task.checkCancellation()
+                await withTaskGroup(of: Void.self) { group in
+                    for (source, sink) in [(remote as any RFBConnection, local as any RFBConnection),
+                                           (local as any RFBConnection, remote as any RFBConnection)] {
+                        group.addTask {
+                            do {
+                                while !Task.isCancelled {
+                                    let data = try await source.read(upTo: 65536)
+                                    try await sink.send(data)
+                                }
+                            } catch { return }
+                        }
+                    }
+                    await group.next()
+                    group.cancelAll()
+                    await remote.close()
+                    await local.close()
+                }
+            } catch {
+                await remote.close()
+                await local.close()
+                throw error
+            }
+        } onCancel: {
+            stream.close()
+            Task { await local.close() }
+        }
+    }
+    #endif
+}

@@ -593,12 +593,30 @@ public final class SessionManager {
         session.accountNetwork = publication.hostname.hasSuffix(".ts.net") ? .tailscale : .lan
         let expectedHost = target.host, expectedPort = target.port
         let controller = destination.deviceID
+        if destination.relay {
+            session.accountNetwork = nil
+            let credentials = login.session
+            session.accountRelay = { host, port in
+                guard host == expectedHost, Int(port) == expectedPort else { throw CancellationError() }
+                do { return try await client.relayDesktop(publication, session: credentials) }
+                catch {
+                    try Task.checkCancellation()
+                    throw VNCError.connectionFailed("加密中继未连接。请确认两端已互相信任，且 Mac 已开启中继并空闲。")
+                }
+            }
+        }
         session.engine.authorizeConnection = { host, port in
             guard host == expectedHost, Int(port) == expectedPort,
                   let current = DeviceAccount.shared.login, current.session.deviceID == controller
             else { throw VNCError.connectionFailed("账号或目标设备已变更，请返回设备库重新连接。") }
             do {
-                try await client.authorizeDial(publication, session: current.session)
+                if destination.relay {
+                    guard try await client.resolve(publication.id, session: current.session) == publication else {
+                        throw CancellationError()
+                    }
+                } else {
+                    try await client.authorizeDial(publication, session: current.session)
+                }
             } catch {
                 try Task.checkCancellation()
                 throw VNCError.connectionFailed("无法确认远程 Mac，请检查设备在线状态后重新连接。")

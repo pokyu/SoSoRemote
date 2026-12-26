@@ -82,3 +82,50 @@ func checkTruncation(_ read: Task<Data, Error>, _ connection: RelayDesktopConnec
     catch VNCProtocolError.connectionClosed {}
     print("Large buffered read, truncated EOF and idempotent close passed")
 }
+
+import CoreGraphics
+
+func checkLoopback(client: DirectoryClient, trust: RelayTrust, mac: DirectorySession,
+                   phone: DirectorySession, host: DirectoryClient.Publication) async throws {
+    let context = CGContext(data: nil, width: 320, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+    let password = String(UUID().uuidString.prefix(8))
+    let fixture = RFBTestServer(image: context.makeImage()!, configuration: .init(password: password))
+    let port = try await fixture.start()
+    defer { fixture.stop() }
+    let sharing = Task {
+        guard let grant = try await client.answerNextTicket(session: mac, acceptRelay: { $0 == phone.deviceID })
+        else { fatalError("No grant") }
+        let secure = try await trust.open(client, grant: grant, session: mac)
+        try await DirectoryClient.bridge(secure, local: TCPConnection(host: "127.0.0.1", port: port))
+    }
+    defer { sharing.cancel() }
+    let transport = try await client.relayDesktop(host, session: phone, trust: trust)
+    let engine = TransportSession(host: "synthetic.invalid", port: 5900, password: password,
+                                  preferredEncodings: [.raw], connection: transport, securityPolicy: .vncAuthentication)
+    try await engine.connect()
+    var frame = false
+    for await event in engine.events {
+        if case let .framebufferUpdate(rects) = event {
+            precondition(rects.first?.1.prefix(3) == Data([0,0,255]))
+            frame = true
+            break
+        }
+    }
+    precondition(frame)
+    try await engine.sendPointerEvent(buttonMask: 1, x: 15, y: 27)
+    try await engine.sendKeyEvent(downFlag: true, key: 65)
+    let matched = await fixture.waitForEvents { events in
+        events.contains(.authenticated) && events.contains(.pointer(x: 15, y: 27, buttons: 1))
+            && events.contains(.key(keysym: 65, isDown: true))
+    }
+    precondition(matched)
+    sharing.cancel()
+    try await sharing.value
+    let closed = await fixture.waitForEvents { $0.contains(.disconnected) }
+    precondition(closed)
+    await engine.disconnect()
+    print("Authenticated loopback desktop, encrypted input and host stop passed")
+}

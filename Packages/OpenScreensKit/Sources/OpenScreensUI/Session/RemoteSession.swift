@@ -180,6 +180,7 @@ public final class RemoteSession: Identifiable {
     private var hostKeyPrompt: HostKeyPrompt?
     private var sessionChoicePrompt: SessionChoicePrompt?
     var accountNetwork: AccountDevice.Network?
+    var accountRelay: VNCTransportProvider?
     private var failureMessage: String?
     /// Set while a magic packet is on its way and the computer is given time
     /// to wake.
@@ -988,6 +989,10 @@ public final class RemoteSession: Identifiable {
     /// engine has for the user routed to this session.
     private func sessionConfiguration() -> VNCConfiguration {
         var configuration = Self.configuration(for: computer, devices: devices, demo: demo)
+        if let accountRelay {
+            configuration.transportProvider = accountRelay
+            configuration.securityPolicy = .appleSRP
+        }
         configuration.certificateValidationHandler = { [weak self] request in
             guard let self, let certificate = request.certificateChainDER.first else { return .reject }
             return await self.decide(
