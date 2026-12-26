@@ -57,7 +57,11 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
   await assert.rejects(call('devices', null, null, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' })
   assert.deepEqual(await call('status'), {status:200, value:{service:'SoSoRemote-Directory', api:1}})
   const form = { email:'tls@example.org', password:'local-test-password', platform:'mac', name:'Studio' }
-  const mac = (await call('register', form)).value
+  assert.equal((await call('register', form)).status, 403)
+  const invitation = execFileSync(process.execPath, [fileURLToPath(new URL('./directory.mjs', import.meta.url)), 'invite'],
+    {cwd:work, env:{}, encoding:'utf8'}).trim()
+  const mac = (await call('register', {...form, invitation})).value
+  assert.equal((await call('register', {...form, email:'new@example.org', invitation})).status, 403)
   const pad = (await call('login', {...form, platform:'iPad', name:'Tablet'})).value
   assert.equal((await call('heartbeat', {canHost:true, hostname:'studio.local'}, mac.token)).status, 200)
   assert.equal((await call('devices', null, pad.token)).value.devices.length, 2)

@@ -223,6 +223,7 @@ final class DeviceAccount {
         case DirectoryClient.Failure.status(401):
             if login != nil { clear(); if storageAvailable { message = "登录已失效，请重新登录。" } }
             else { message = "邮箱或密码不正确。" }
+        case DirectoryClient.Failure.status(403): message = "注册未开放或邀请码无效，请联系管理员。"
         case DirectoryClient.Failure.status(409): message = "邮箱已注册，请登录。"
         case DirectoryClient.Failure.status(429): message = "操作频繁，请稍后重试。"
         case DirectoryClient.Failure.status(400): message = "请检查邮箱和密码。"
@@ -258,7 +259,7 @@ final class DeviceAccount {
     }
     #endif
 
-    func signIn(server: String, email: String, password: String, register: Bool) async {
+    func signIn(server: String, email: String, password: String, register: Bool, invitation: String? = nil) async {
         guard !busy, login == nil, storageAvailable else { return }
         busy = true
         defer { busy = false }
@@ -281,7 +282,8 @@ final class DeviceAccount {
             let model = platform == .mac ? "Mac" : platform.rawValue
             let name = model + " · " + installation.uuidString.prefix(4)
             let session = try await client.signIn(email: email, password: password, name: name,
-                                                  platform: platform, register: register, installation: installation)
+                                                  platform: platform, register: register, installation: installation,
+                                                  invitation: invitation)
             let saved = Login(server: url, email: email, session: session)
             var item = query
             #if os(iOS)
@@ -450,6 +452,7 @@ struct AccountPanel: View {
         #endif
     }()
     @State private var register = false
+    @State private var invitation = ""
     #if os(iOS)
     @AppStorage("SoSoRemote.accountDirectTouch") private var directTouch = true
     #endif
@@ -621,6 +624,13 @@ struct AccountPanel: View {
                             #if os(iOS)
                             .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
+                        if register && server.lowercased().hasPrefix("https://") {
+                            SecureField("注册邀请码（按服务要求填写）", text: $invitation)
+                                .autocorrectionDisabled()
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                #endif
+                        }
                         DirectoryProbe(server: server).id(server)
                     } footer: {
                         #if os(iOS) && !targetEnvironment(simulator)
@@ -632,13 +642,16 @@ struct AccountPanel: View {
                     Text("登录后自动将本机加入账号，可在设备列表中改名。")
                         .font(.footnote).foregroundStyle(.secondary)
                     Button(register ? "注册账号" : "登录") {
+                        let code = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
+                        invitation = ""
                         let secret = password
                         password = ""
                         Task { await account.signIn(server: server, email: email, password: secret,
-                                                     register: register) }
+                                                     register: register, invitation: code.isEmpty ? nil : code) }
                     }
                     .disabled(server.isEmpty || email.isEmpty || password.count < 12 || !account.storageAvailable)
-                    Button(register ? "已有账号，去登录" : "创建账号") { register.toggle() }
+                    Button(register ? "已有账号，去登录" : "创建账号") { invitation = ""; register.toggle() }
+                    .onChange(of: server) { invitation = "" }
                 }
                 if let message = account.message { Text(message).foregroundStyle(.red) }
             }

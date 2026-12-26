@@ -31,10 +31,23 @@ export function listenerOptions(env) {
   return { host, tls: { cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' } }
 }
 
-export function directory(file, clock = Date.now, tls) {
+// Only a server operator with direct database access can issue invitations.
+export function issueInvite(file, now = Date.now()) {
+  const db = new DatabaseSync(file, {timeout: 3000})
+  try {
+    const code = randomBytes(18).toString('base64url')
+    db.prepare('DELETE FROM invitations WHERE expires<=?').run(now)
+    db.prepare('INSERT INTO invitations VALUES(?,?)').run(digest(code), now + 86400000)
+    return code
+  } finally { db.close() }
+}
+
+export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open') {
+  if (!['invite', 'open', 'closed'].includes(registration)) throw new Error('Invalid DIRECTORY_REGISTRATION')
   const db = new DatabaseSync(file)
   db.exec(`
     PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS invitations(fingerprint TEXT PRIMARY KEY, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts(
       id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt BLOB, verifier BLOB, revision INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS devices(
@@ -147,6 +160,10 @@ export function directory(file, clock = Date.now, tls) {
       requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
       admit(email, req.socket.remoteAddress, now, res)
       const register = route.endsWith('/register')
+      if (register) requireValue(registration !== 'closed', 403)
+      const invited = register && registration === 'invite'
+      if (invited) requireValue(typeof body.invitation === 'string' && /^[A-Za-z0-9_-]{24}$/.test(body.invitation)
+        && query('SELECT 1 FROM invitations WHERE fingerprint=? AND expires>?').get(digest(body.invitation), now), 403)
       const user = query('SELECT * FROM accounts WHERE email=?').get(email)
       const salt = user?.salt ?? randomBytes(16)
       const key = await derive(password, salt, 32, { N: 32768, maxmem: 67108864 })
@@ -155,6 +172,10 @@ export function directory(file, clock = Date.now, tls) {
       const deviceID = randomUUID()
       const token = randomBytes(32).toString('base64url')
       change(accountID, () => {
+        // Concurrent attempts may both pass the early check. Consume exactly once
+        // in the same transaction as account and initial device creation.
+        if (invited) requireValue(query('DELETE FROM invitations WHERE fingerprint=? AND expires>?')
+          .run(digest(body.invitation), clock()).changes, 403)
         if (register) requireValue(query('INSERT OR IGNORE INTO accounts(id,email,salt,verifier) VALUES(?,?,?,?)')
           .run(accountID, email, salt, key).changes, 409)
         if (!register) purge.run(accountID, now)
@@ -289,8 +310,13 @@ export function directory(file, clock = Date.now, tls) {
 
 if (process.argv[1] && import.meta.main) {
   process.umask(0o077)
+  const file = process.env.DIRECTORY_DB || 'directory.sqlite'
+  if (process.argv[2] === 'invite') {
+    console.log(issueInvite(file))
+    process.exit(0)
+  }
   const { host, tls } = listenerOptions(process.env)
-  const server = directory(process.env.DIRECTORY_DB || 'directory.sqlite', Date.now, tls)
+  const server = directory(file, Date.now, tls, process.env.DIRECTORY_REGISTRATION)
   server.on('error', error => {
     console.error(error.code)
     process.exit(error.code === 'EADDRINUSE' ? 98 : 1)

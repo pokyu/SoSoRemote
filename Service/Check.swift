@@ -102,10 +102,11 @@ import Foundation
             return
         }
         try await client.checkService()
+        let invitation = CommandLine.arguments.contains("--invite") ? readLine() : nil
         let password = UUID().uuidString
         func join(_ platform: AccountDevice.Platform) async throws -> DirectorySession {
             try await client.signIn(email: "test@example.org", password: password, name: platform.rawValue,
-                                    platform: platform, register: platform == .mac)
+                                    platform: platform, register: platform == .mac, invitation: invitation)
         }
         let mac = try await join(.mac)
         let phone = try await join(.iPhone)

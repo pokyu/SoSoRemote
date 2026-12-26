@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d /tmp/soso-compose.XXXXXXXX)
+export DIRECTORY_REGISTRATION=invite
 export SERVICE_IP=127.0.0.1 SERVICE_NAME=${1:-localhost} SERVICE_DATA="$work/data" SERVICE_TLS="$work/tls"
 [[ "${#SERVICE_NAME}" -le 253 && "$SERVICE_NAME" =~ ^[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*$ && "$SERVICE_NAME" != wrong.invalid ]] || exit 2
 export SERVICE_UID=$(id -u) SERVICE_GID=$(id -g)
@@ -49,7 +50,7 @@ async function call(path, body, token) {
   return JSON.parse(data)
 }
 if (mode === 'register') {
-  const mac = await call('register',form)
+  const mac = await call('register',{...form, invitation:readFileSync(file+'.invite','utf8').trim()})
   writeFileSync(file,JSON.stringify(mac))
   await call('heartbeat',{canHost:true,hostname:'studio.local'},mac.token)
 } else {
@@ -68,6 +69,7 @@ if compose exec -T -e SERVICE_NAME=wrong.invalid directory node /app/health.mjs 
     echo "Unexpected acceptance of wrong certificate hostname"; exit 1
 fi
 grep -q ERR_TLS_CERT_ALTNAME_INVALID "$work/wrong"
+compose exec -T directory node /app/directory.mjs invite >"$work/session.invite"
 probe register
 compose down --timeout 3
 start

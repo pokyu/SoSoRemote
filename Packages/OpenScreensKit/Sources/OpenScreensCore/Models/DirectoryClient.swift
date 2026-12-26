@@ -76,9 +76,10 @@ public struct DirectoryClient: Sendable {
     }
 
     public func signIn(email: String, password: String, name: String, platform: AccountDevice.Platform,
-                       register: Bool = false, installation: UUID? = nil) async throws -> DirectorySession {
+                       register: Bool = false, installation: UUID? = nil, invitation: String? = nil) async throws -> DirectorySession {
         var fields = ["email": email, "password": password, "name": name, "platform": platform.rawValue]
         fields["installation"] = installation?.uuidString
+        if register { fields["invitation"] = invitation }
         let body = try JSONEncoder().encode(fields)
         return try await request(register ? "register" : "login", method: "POST", body: body)
     }

@@ -11,7 +11,7 @@ for phase in save restore cleared; do
     "$work/check" --discovery "$suite" "$account" "$device" "$phase"
 done
 SWIFT_DIRECTORY_CHECK="$work/check" node --test Service/directory.test.mjs Service/https.test.mjs Service/revalidation.test.mjs
-PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
+DIRECTORY_REGISTRATION=invite PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!
 for i in {1..100}; do
   [ -s "$work/address" ] && break
@@ -19,4 +19,4 @@ for i in {1..100}; do
 done
 address=$(awk '/^Directory listening on 127\.0\.0\.1:/{print $4}' "$work/address")
 test -n "$address"
-"$work/check" "http://$address" "$@"
+DIRECTORY_DB="$work/db" node Service/directory.mjs invite | "$work/check" "http://$address" --invite "$@"

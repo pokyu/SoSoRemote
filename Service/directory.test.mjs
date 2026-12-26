@@ -322,3 +322,46 @@ test('login automatically replaces only the matching account installation', asyn
   const again = await call('POST', 'login', form)
   assert.equal((await call('GET', 'devices', undefined, again)).devices.length, 2)
 })
+
+test('invite registration is atomic, expires and does not restrict subsequent logins', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { issueInvite } = await import('./directory.mjs')
+  let now = Date.now()
+  const folder = mkdtempSync(join(tmpdir(), 'soso-invites-'))
+  const file = join(folder, 'test.db')
+  t.after(() => rmSync(folder, {recursive:true, force:true}))
+  assert.throws(() => directory(file, Date.now, undefined, 'typo'))
+  let server
+  async function start(mode) {
+    server = directory(file, () => now, undefined, mode).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+  }
+  await start('invite')
+  t.after(() => server.close())
+  const form = {name:'Mac', platform:'mac', password:'temporary-password'}
+  async function post(email, invitation, path='register') {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path,
+      {method:'POST', body:JSON.stringify({...form, email, invitation})})
+    await res.json()
+    return res.status
+  }
+  const first = 'one@example.org', second = 'two@example.org'
+  assert.equal(await post(first), 403)
+  const expired = issueInvite(file, now)
+  now += 86400000
+  assert.equal(await post(first, expired), 403)
+  const code = issueInvite(file, now)
+  const statuses = await Promise.all([post(first, code), post(second, code)])
+  assert.deepEqual([...statuses].sort(), [200,403])
+  const [winner, other] = statuses[0] === 200 ? [first, second] : [second, first]
+  const spare = issueInvite(file, now)
+  assert.equal(await post(winner, spare), 409)
+  assert.equal(await post(other, spare), 200)
+  server.close()
+  await once(server, 'close')
+  await start('closed')
+  assert.equal(await post('three@example.org', issueInvite(file, now)), 403)
+  assert.equal(await post(winner, undefined, 'login'), 200)
+})
