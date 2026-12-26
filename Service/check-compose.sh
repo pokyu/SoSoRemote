@@ -2,7 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d /tmp/soso-compose.XXXXXXXX)
-export SERVICE_IP=127.0.0.1 SERVICE_NAME=localhost SERVICE_DATA="$work/data" SERVICE_TLS="$work/tls"
+export SERVICE_IP=127.0.0.1 SERVICE_NAME=${1:-localhost} SERVICE_DATA="$work/data" SERVICE_TLS="$work/tls"
+[[ "${#SERVICE_NAME}" -le 253 && "$SERVICE_NAME" =~ ^[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*$ && "$SERVICE_NAME" != wrong.invalid ]] || exit 2
 export SERVICE_UID=$(id -u) SERVICE_GID=$(id -g)
 [[ "$SERVICE_UID" != 0 ]] || { echo 'Run as a non-root user'; exit 1; }
 export SERVICE_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
@@ -15,8 +16,8 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 mkdir "$SERVICE_DATA" "$SERVICE_TLS"
-printf '[req]\ndistinguished_name=dn\n[dn]\n[ext]\nsubjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' >"$work/test.cnf"
-openssl req -new -x509 -newkey rsa:2048 -nodes -config "$work/test.cnf" -extensions ext -subj /CN=localhost -days 1 \
+printf '[req]\ndistinguished_name=dn\n[dn]\n[ext]\nsubjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$SERVICE_NAME" >"$work/test.cnf"
+openssl req -new -x509 -newkey rsa:2048 -nodes -config "$work/test.cnf" -extensions ext -subj "/CN=$SERVICE_NAME" -days 1 \
     -keyout "$SERVICE_TLS/privkey.pem" -out "$SERVICE_TLS/fullchain.pem" 2>"$work/openssl.log"
 cp "$SERVICE_TLS/fullchain.pem" "$SERVICE_TLS/ca.pem"
 start() {
@@ -30,13 +31,22 @@ node --input-type=module - "$work/session" "$1" <<'JS'
 import {readFileSync,writeFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 const [, , file, mode] = process.argv
-const base = 'https://localhost:' + process.env.SERVICE_PORT + '/v1/'
+import {request} from 'node:https'
+const name = process.env.SERVICE_NAME
 const form = {email:'compose@example.org', password:'local-only-test', name:'Studio', platform:'mac'}
 async function call(path, body, token) {
-  const res = await fetch(base + path, {method:body?'POST':'GET',
-    body:body ? JSON.stringify(body) : undefined, headers:token?{authorization:'Bearer '+token}:{}})
-  assert.equal(res.status, 200)
-  return res.json()
+  // Check SNI and certificate identity without resolving or contacting the real domain.
+  const res = await new Promise((resolve, reject) => {
+    const req = request({hostname:'127.0.0.1', servername:name, port:process.env.SERVICE_PORT,
+      path:'/v1/'+path, method:body?'POST':'GET', signal:AbortSignal.timeout(5000),
+      headers:{host:name, ...(token?{authorization:'Bearer '+token}:{})}}, resolve)
+    req.on('error', reject)
+    req.end(body ? JSON.stringify(body) : undefined)
+  })
+  assert.equal(res.statusCode, 200)
+  let data = ''
+  for await (const chunk of res) data += chunk
+  return JSON.parse(data)
 }
 if (mode === 'register') {
   const mac = await call('register',form)
