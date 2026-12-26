@@ -41,3 +41,7 @@ Vendor/*/Package.resolved
 
 # Local account directory
 directory.sqlite*
+
+# Directory TLS credentials
+Service/*.pem
+Service/*.key

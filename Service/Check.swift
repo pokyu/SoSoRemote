@@ -3,6 +3,18 @@ import Foundation
 @main struct Check {
     static func main() async throws {
         let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
+        if CommandLine.arguments.contains("--expect-untrusted") {
+            do {
+                _ = try await client.signIn(email: "tls@example.org", password: UUID().uuidString,
+                                            name: "Test", platform: .iPhone)
+                fatalError("Untrusted server accepted")
+            } catch let error as URLError {
+                guard [.serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+                       .secureConnectionFailed].contains(error.code) else { throw error }
+            }
+            print("Swift rejected test-only certificate")
+            return
+        }
         let password = UUID().uuidString
         func join(_ platform: AccountDevice.Platform) async throws -> DirectorySession {
             try await client.signIn(email: "test@example.org", password: password, name: platform.rawValue,

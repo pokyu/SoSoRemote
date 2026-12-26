@@ -29,3 +29,7 @@ xcodebuild -project OpenScreens.xcodeproj -scheme OpenScreens -configuration Deb
 scripts/local-mac-dmg.sh /tmp/SoSoRemoteBuild/Build/Products/Debug/OpenScreens.app /tmp/SoSoRemote.dmg
 scripts/check-local-mac.sh /tmp/SoSoRemote.dmg
 ```
+
+## 跨设备联调
+
+请参考 [HTTPS 账号服务部署](HTTPS.md)。

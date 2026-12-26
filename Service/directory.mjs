@@ -1,4 +1,7 @@
 import { createServer } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
+import { readFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -7,7 +10,17 @@ const derive = promisify(scrypt)
 const digest = token => createHash('sha256').update(token).digest('hex')
 const requireValue = (ok, status = 400) => { if (!ok) throw status }
 
-export function directory(file, clock = Date.now) {
+export function listenerOptions(env) {
+  const host = env.DIRECTORY_BIND ?? '127.0.0.1'
+  if (!isIP(host)) throw new Error('DIRECTORY_BIND must be a numeric IP address')
+  const cert = env.DIRECTORY_TLS_CERT
+  const key = env.DIRECTORY_TLS_KEY
+  if (host === '127.0.0.1' && cert === undefined && key === undefined) return { host }
+  if (!cert || !key) throw new Error('HTTPS requires both DIRECTORY_TLS_CERT and DIRECTORY_TLS_KEY')
+  return { host, tls: { cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' } }
+}
+
+export function directory(file, clock = Date.now, tls) {
   const db = new DatabaseSync(file)
   db.exec(`
     PRAGMA foreign_keys=ON;
@@ -114,7 +127,7 @@ export function directory(file, clock = Date.now) {
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: new Date(presence).toISOString().split(".")[0] + "Z" }))
     return { accountID: owner, revision, devices }
   }
-  const server = createServer(async (req, res) => {
+  const respond = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Content-Type', 'application/json')
     try { res.end(JSON.stringify(await handle(req))) }
@@ -122,14 +135,16 @@ export function directory(file, clock = Date.now) {
       res.statusCode = Number.isInteger(err) ? err : 500
       res.end(JSON.stringify({ status: res.statusCode }))
     }
-  })
+  }
+  const server = tls ? createSecureServer(tls, respond) : createServer(respond)
   server.on('close', () => db.close())
   return server
 }
 
 if (process.argv[1] && import.meta.main) {
   process.umask(0o077)
-  const server = directory(process.env.DIRECTORY_DB || 'directory.sqlite')
+  const { host, tls } = listenerOptions(process.env)
+  const server = directory(process.env.DIRECTORY_DB || 'directory.sqlite', Date.now, tls)
   server.on('error', error => {
     console.error(error.code)
     process.exit(error.code === 'EADDRINUSE' ? 98 : 1)
@@ -144,6 +159,7 @@ if (process.argv[1] && import.meta.main) {
     const timer = setInterval(() => { if (process.ppid !== parent) stop() }, 500)
     process.once('SIGTERM', stop)
   }
-  server.listen(Number(process.env.PORT ?? 8787), '127.0.0.1', () =>
-    console.log('Directory listening on 127.0.0.1:' + server.address().port))
+  const address = isIP(host) === 6 ? '[' + host + ']' : host
+  server.listen(Number(process.env.PORT ?? 8787), host, () =>
+    console.log('Directory listening on ' + (tls ? 'https://' : '') + address + ':' + server.address().port))
 }
