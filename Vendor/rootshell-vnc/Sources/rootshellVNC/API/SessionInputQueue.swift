@@ -123,33 +123,35 @@ private extension AppleScrollEvent {
             && newer.momentumPhase == .changed
             && scrollPhase == .none
             && newer.scrollPhase == .none
-        guard changedScroll || changedMomentum else { return nil }
+        // Reversals matter at a scroll boundary. Never cancel them out or
+        // discard displacement when the combined sample exceeds a wire field.
+        guard changedScroll || changedMomentum, flags == newer.flags,
+              let deltaX = Self.combined(self.deltaX, newer.deltaX),
+              let deltaY = Self.combined(self.deltaY, newer.deltaY),
+              let deltaZ = Self.combined(self.deltaZ, newer.deltaZ),
+              let fixedDeltaX = Self.combined(self.fixedDeltaX, newer.fixedDeltaX),
+              let fixedDeltaY = Self.combined(self.fixedDeltaY, newer.fixedDeltaY),
+              let fixedDeltaZ = Self.combined(self.fixedDeltaZ, newer.fixedDeltaZ),
+              let pointDeltaX = Self.combined(self.pointDeltaX, newer.pointDeltaX),
+              let pointDeltaY = Self.combined(self.pointDeltaY, newer.pointDeltaY),
+              let pointDeltaZ = Self.combined(self.pointDeltaZ, newer.pointDeltaZ),
+              let scrollCount = Self.combined(self.scrollCount, newer.scrollCount) else { return nil }
 
         return AppleScrollEvent(
-            deltaX: Self.saturatingAdd(deltaX, newer.deltaX),
-            deltaY: Self.saturatingAdd(deltaY, newer.deltaY),
-            deltaZ: Self.saturatingAdd(deltaZ, newer.deltaZ),
-            fixedDeltaX: Self.saturatingAdd(fixedDeltaX, newer.fixedDeltaX),
-            fixedDeltaY: Self.saturatingAdd(fixedDeltaY, newer.fixedDeltaY),
-            fixedDeltaZ: Self.saturatingAdd(fixedDeltaZ, newer.fixedDeltaZ),
-            pointDeltaX: Self.saturatingAdd(pointDeltaX, newer.pointDeltaX),
-            pointDeltaY: Self.saturatingAdd(pointDeltaY, newer.pointDeltaY),
-            pointDeltaZ: Self.saturatingAdd(pointDeltaZ, newer.pointDeltaZ),
+            deltaX: deltaX, deltaY: deltaY, deltaZ: deltaZ,
+            fixedDeltaX: fixedDeltaX, fixedDeltaY: fixedDeltaY, fixedDeltaZ: fixedDeltaZ,
+            pointDeltaX: pointDeltaX, pointDeltaY: pointDeltaY, pointDeltaZ: pointDeltaZ,
             scrollPhase: newer.scrollPhase,
             momentumPhase: newer.momentumPhase,
-            scrollCount: scrollCount.addingReportingOverflow(newer.scrollCount).overflow
-                ? .max
-                : scrollCount + newer.scrollCount,
-            flags: flags.union(newer.flags),
+            scrollCount: scrollCount,
+            flags: flags,
             x: newer.x,
             y: newer.y)
     }
 
-    static func saturatingAdd(_ lhs: Int16, _ rhs: Int16) -> Int16 {
-        Int16(clamping: Int32(lhs) + Int32(rhs))
-    }
-
-    static func saturatingAdd(_ lhs: Int32, _ rhs: Int32) -> Int32 {
-        Int32(clamping: Int64(lhs) + Int64(rhs))
+    static func combined<T: FixedWidthInteger>(_ lhs: T, _ rhs: T) -> T? {
+        if (lhs < 0 && rhs > 0) || (lhs > 0 && rhs < 0) { return nil }
+        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+        return overflow ? nil : sum
     }
 }

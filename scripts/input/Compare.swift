@@ -4,6 +4,28 @@ import RFBProtocol
 @main struct Compare {
     static func main() {
         var queue = SessionInputQueue()
+        func scroll(_ y: Int32, coarse: Int16 = 0, fixed: Int32 = 0, count: UInt32 = 1,
+                    flags: AppleScrollEvent.Flags = [.continuous]) -> SessionInputEvent {
+            .scroll(AppleScrollEvent(deltaX: coarse, fixedDeltaZ: fixed, pointDeltaY: y,
+                                     scrollPhase: .changed, scrollCount: count, flags: flags, x: 1, y: 2))
+        }
+        let click = SessionInputEvent.pointer(buttonMask: 1, x: 1, y: 2)
+        for (first, second) in [
+            (scroll(12), scroll(-12)),
+            (scroll(1), scroll(1, flags: [.continuous, .directionInvertedFromDevice])),
+            (scroll(.max), scroll(1)),
+            (scroll(0, coarse: .min), scroll(0, coarse: -1)),
+            (scroll(0, fixed: .max), scroll(0, fixed: 1)),
+            (scroll(1, count: .max), scroll(1))
+        ] {
+            let sequence = [first, second, click]
+            for sample in sequence { queue.enqueue(sample) }
+            precondition(queue.pending == sequence, "Scroll boundary lost")
+            queue.removeAll()
+        }
+        for _ in 0..<10000 { queue.enqueue(scroll(2)) }
+        precondition(queue.dequeue() == scroll(20000, count: 10000) && queue.isEmpty)
+        print("Scroll reversals, flags, overflow and 10,000 steady samples passed")
         var original = OriginalQueue()
         for i in 0..<50_000 {
             let x = UInt16(i)
