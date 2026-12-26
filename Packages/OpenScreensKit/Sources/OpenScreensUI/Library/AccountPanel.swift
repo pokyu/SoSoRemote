@@ -213,6 +213,23 @@ final class DeviceAccount {
         }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // Only the isolated simulator build consumes this one-shot local fixture.
+    func startAccountDemo() async -> Bool {
+        guard Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.accountdemo" else { return false }
+        let file = URL.documentsDirectory.appendingPathComponent("demo-login.json")
+        guard let data = try? Data(contentsOf: file),
+              let fields = try? JSONDecoder().decode([String:String].self, from: data),
+              let port = fields["port"].flatMap(UInt16.init), port > 0,
+              let secret = fields["secret"], UUID(uuidString: secret) != nil else { return false }
+        do { try FileManager.default.removeItem(at: file) } catch { return false }
+        if login != nil { clear() }
+        await signIn(server: "http://127.0.0.1:" + String(port), email: "demo@example.invalid",
+                     password: secret, register: UIDevice.current.userInterfaceIdiom == .phone)
+        return true
+    }
+    #endif
+
     func signIn(server: String, email: String, password: String, register: Bool) async {
         guard !busy, login == nil, storageAvailable else { return }
         busy = true

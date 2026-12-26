@@ -78,6 +78,11 @@ public struct LibraryView: View {
                 showsAccount = false
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if !model.isLocked, await account.startAccountDemo() { showsAccount = true }
+        }
+        #endif
         .task(id: accountPhase) {
             #if os(iOS)
             guard accountPhase == .active else { return }

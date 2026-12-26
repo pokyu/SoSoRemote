@@ -89,3 +89,18 @@ Mac、iPhone 和 iPad 注册或登录成功时自动加入设备列表。名称�
 ### 设备列表条件读取
 
 账号面板每 4 秒请求一次设备列表。已有当前会话快照时，客户端在 GET /v1/devices 上附带 X-Directory-Revision。服务端先验证令牌和清理过期设备，版本一致时返回 204，客户端保留原快照。首次读取、版本变化或旧服务忽略该请求头时返回完整列表。在线状态仍以 onlineUntil 和本地时间计算。心跳和连接授权检查不使用此优化。
+
+### 双端原生账号演示
+
+在 Apple 芯片 Mac 上准备 iPhone 17 Pro 和 iPad Pro 11-inch (M5) 两台模拟器。用 Xcode 模拟器默认签名构建，未签名应用无法访问钥匙串。项目根目录执行以下命令。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/SoSoPairBuild \
+  ARCHS=arm64 OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote.accountdemo build
+scripts/package-account-demo.sh /tmp/SoSoPairBuild/Build/Products/Debug-iphonesimulator/OpenScreens.app /tmp/SoSoPair
+/tmp/SoSoPair/启动双端账号演示.command
+```
+
+打包依赖独立安装的 arm64 Node 24 和其上级目录中的 LICENSE。启动时会安装独立演示应用并打开两个模拟器。每次运行使用随机本机端口、新的内存数据库和随机测试口令。客户端只在专用 Debug 模拟器包中读取一次性配置，自动完成注册和登录。不要在演示应用内使用个人账号。退出其他设备或移除设备后，可重新运行启动器创建新演示。按 Control+C 结束服务，最长运行两小时。结束后数据库丢弃，模拟器钥匙串中可能保留已不可用的测试会话，下一次启动器运行将其替换。演示不打开 Mac 屏幕共享。

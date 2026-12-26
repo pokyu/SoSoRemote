@@ -1,0 +1,63 @@
+// Local simulator fixture. No shell interpolation, remote listeners or disk database.
+import { directory } from './directory.mjs'
+import { execFile } from 'node:child_process'
+import { randomUUID, createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { writeFile, unlink } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+const run = promisify(execFile)
+const app = resolve(process.argv[2] || 'OpenScreens.app')
+const bundle = 'dev.pokyu.sosoremote.accountdemo'
+const sim = async (...args) => (await run('xcrun', ['simctl', ...args])).stdout.trim()
+const info = await run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', join(app, 'Info.plist')])
+if (info.stdout.trim() !== bundle) throw Error('需要专用的双端账号演示版')
+const devices = Object.values(JSON.parse(await sim('list','devices','available','-j')).devices).flat()
+const secret = randomUUID()
+const server = directory(':memory:').listen(0, '127.0.0.1')
+await once(server, 'listening')
+const port = String(server.address().port)
+const beats = new Set()
+server.on('request', (req, res) => {
+  if (req.url === '/v1/heartbeat') res.once('finish', () => {
+    if (res.statusCode === 200) beats.add(createHash('sha256').update(req.headers.authorization).digest('hex'))
+  })
+})
+async function launch(model) {
+  const target = devices.find(d => d.name === model && d.state === 'Booted')
+    ?? devices.find(d => d.name === model)
+  if (!target) throw Error('请先在 Xcode 创建 ' + model + ' 模拟器')
+  const id = target.udid
+  console.log('正在准备', model)
+  await sim('bootstatus', id, '-b')
+  await sim('install', id, app)
+  const home = await sim('get_app_container', id, bundle, 'data')
+  const file = join(home, 'Documents', 'demo-login.json')
+  await writeFile(file, JSON.stringify({port, secret}), {mode:0o600})
+  const first = beats.size
+  try {
+    await sim('launch', '--terminate-running-process', id, bundle)
+    for (let n = 0; n < 120 && beats.size === first; n++) await sleep(100)
+    if (beats.size === first) throw Error(model + ' 登录超时，请重新打开演示。')
+  } finally {
+    await unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error })
+  }
+}
+function stop() {
+  server.close()
+  server.closeAllConnections()
+}
+for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.once(signal, stop)
+try {
+  await launch('iPhone 17 Pro')
+  await launch('iPad Pro 11-inch (M5)')
+  await run('open', ['-a','Simulator'])
+  console.log('双端账号演示已启动。可改名、移除设备或退出其他设备。重新运行可重置演示。')
+  console.log('按 Control+C 停止。两小时后自动结束，临时账号随服务清除。')
+  setTimeout(stop, 7200000).unref()
+} catch (error) {
+  stop()
+  throw error
+}
