@@ -361,7 +361,7 @@ extension LibraryUITests {
         add(capture)
     }
 
-    func testAccountPreset() throws {
+    func testAccountPreset() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.presetcheck.") == true)
         continueAfterFailure = false
         app.launch()
@@ -388,6 +388,26 @@ extension LibraryUITests {
         reset.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 4))
         XCTAssertFalse(address.exists)
+        let local = app.buttons["account.useLocal"].firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 4))
+        local.tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        XCTAssertEqual(address.value as? String, "http://127.0.0.1:8787")
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        if phone {
+            _ = try await directoryRequest("register", ["email": "preset@example.org", "password": "TemporaryTest123",
+                                                        "platform": "mac", "name": "PresetStudio"])
+        }
+        let email = app.textFields["邮箱"].firstMatch
+        email.tap()
+        email.typeText("preset@example.org")
+        password.tap()
+        password.typeText("TemporaryTest123")
+        let submit = app.buttons["登录"].firstMatch
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        XCTAssertTrue(deviceLabel(phone ? "iPhone" : "iPad").waitForExistence(timeout: 8))
+        if !phone { XCTAssertTrue(deviceLabel("iPhone").waitForExistence(timeout: 6)) }
     }
 
     func testAccountDirectory() async throws {

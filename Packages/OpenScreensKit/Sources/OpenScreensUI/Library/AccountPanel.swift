@@ -995,6 +995,14 @@ struct AccountPanel: View {
                                 .accessibilityIdentifier("account.useLocal")
                                 .buttonStyle(.bordered)
                         }
+                        #elseif targetEnvironment(simulator)
+                        if Self.defaultServer.hasPrefix("https://") && server != "http://127.0.0.1:8787" {
+                            Button("使用 Mac 本机服务") {
+                                server = "http://127.0.0.1:8787"
+                                editingServer = false
+                            }
+                            .accessibilityIdentifier("account.useLocal")
+                        }
                         #endif
                         if register && server.lowercased().hasPrefix("https://") {
                             SecureField("注册邀请码（按服务要求填写）", text: $invitation)
