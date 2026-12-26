@@ -15,6 +15,26 @@ import Foundation
             print("Swift rejected test-only certificate")
             return
         }
+        if CommandLine.arguments.contains("--revalidate") {
+            let session = DirectorySession(accountID: UUID(), deviceID: UUID(), token: "fixture")
+            let id = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+            let publication = try await client.resolve(id, session: session)
+            for expected in [true, false, false, false, false, false, false] {
+                let ok = await client.revalidate(publication, session: session)
+                precondition(ok == expected)
+            }
+            let task = Task { await client.revalidate(publication, session: session) }
+            try await Task.sleep(for: .milliseconds(100))
+            task.cancel()
+            let cancelled = await task.value
+            precondition(!cancelled)
+            let start = ContinuousClock.now
+            let stalled = await client.revalidate(publication, session: session)
+            let elapsed = start.duration(to: .now)
+            precondition(!stalled && elapsed >= .seconds(8) && elapsed < .seconds(10))
+            print("Stalled revalidation stopped after", elapsed)
+            return
+        }
         let password = UUID().uuidString
         func join(_ platform: AccountDevice.Platform) async throws -> DirectorySession {
             try await client.signIn(email: "test@example.org", password: password, name: platform.rawValue,

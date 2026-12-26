@@ -92,6 +92,42 @@ public struct DirectoryClient: Sendable {
         return address
     }
 
+    // Only an already established session may retry its read-only check.
+    // The deadline covers all attempts, including any backoff.
+    public func revalidate(_ publication: Publication, session: DirectorySession) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                try? await Task.sleep(for: .seconds(8))
+                return false
+            }
+            group.addTask {
+                for pause in [Duration.zero, .milliseconds(250), .milliseconds(750)] {
+                    do {
+                        try await Task.sleep(for: pause)
+                        try Task.checkCancellation()
+                        return try await resolve(publication.id, session: session) == publication
+                    } catch {
+                        guard !Task.isCancelled, Self.isTemporary(error) else { return false }
+                    }
+                }
+                return false
+            }
+            let accepted = await group.next() ?? false
+            group.cancelAll()
+            return accepted && !Task.isCancelled
+        }
+    }
+
+    private static func isTemporary(_ error: Error) -> Bool {
+        switch error {
+        case Failure.status(let code): return [502, 503, 504].contains(code)
+        case let network as URLError:
+            return [.networkConnectionLost, .notConnectedToInternet, .timedOut,
+                    .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code)
+        default: return false
+        }
+    }
+
     public func rename(_ device: UUID, name: String, session: DirectorySession) async throws -> AccountSnapshot {
         let body = try JSONEncoder().encode(["name": name])
         let snapshot: AccountSnapshot = try await request("devices/" + device.uuidString, method: "PATCH",

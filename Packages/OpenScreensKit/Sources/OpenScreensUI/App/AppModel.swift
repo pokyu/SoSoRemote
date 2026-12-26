@@ -577,7 +577,8 @@ public final class SessionManager {
                 do {
                     try await Task.sleep(for: .seconds(5))
                     guard DeviceAccount.shared.login?.session.deviceID == destination.deviceID,
-                          try await client.resolve(publication.id, session: login.session) == publication
+                          await client.revalidate(publication, session: login.session),
+                          DeviceAccount.shared.login?.session.deviceID == destination.deviceID
                     else { break }
                 } catch { break }
             }
