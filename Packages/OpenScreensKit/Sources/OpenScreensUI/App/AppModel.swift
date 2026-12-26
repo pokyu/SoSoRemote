@@ -578,8 +578,10 @@ public final class SessionManager {
         let publication = destination.publication
         var target = ConnectionTarget(host: publication.hostname, name: destination.name)
         #if DEBUG && targetEnvironment(simulator)
-        if Bundle.main.bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true,
-           publication.hostname == "account-fixture.local",
+        let bundle = Bundle.main.bundleIdentifier ?? ""
+        let fixture = bundle.hasPrefix("dev.pokyu.accountcheck.") && publication.hostname == "account-fixture.local"
+        let demo = bundle == "dev.pokyu.sosoremote.desk" && publication.hostname == "shared-demo.local"
+        if fixture || demo,
            let raw = ProcessInfo.processInfo.environment["OPENSCREENS_ACCOUNT_FIXTURE"],
            let port = UInt16(raw), port > 0 {
             target = ConnectionTarget(host: "127.0.0.1", port: Int(port), name: destination.name, kind: .linux)

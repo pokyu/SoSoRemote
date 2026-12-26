@@ -120,3 +120,16 @@ scripts/package-account-demo.sh /tmp/SoSoPairBuild/Build/Products/Debug-iphonesi
 ```
 
 等启动器确认收到三台客户端各自的在线上报，再查看手机和平板的设备列表。这里的 Mac 是本机运行的应用。发现开关关闭时仍然能管理设备，在线不等于允许控制。若要尝试连接，需自行确认系统共享权限与可访问用户，参见同一局域网连接 Mac 的步骤。建议在结束当前演示后再重新启动，以免出现多个演示窗口。
+
+### 共享清单演示
+
+使用上方双端构建步骤，将 iOS 模拟器应用标识改为 `dev.pokyu.sosoremote.desk`。使用独立输出目录运行以下命令。
+
+```sh
+scripts/package-account-demo.sh /tmp/SoSoPairBuild/Build/Products/Debug-iphonesimulator/OpenScreens.app /tmp/SoSoDesk --shared
+/tmp/SoSoDesk/启动共享桌面账号演示.command
+```
+
+两个客户端都点「共享清单 · 模拟桌面」旁的「连接」。点击一行后用键盘输入，退格删除末尾字符，回车切换到下一行。勾选左边的方框，另一台设备会收到同一张画面。两端共享当前选中行，建议轮流输入。
+
+独立进程只绘制三行测试清单，使用本机回环上的 RFB 测试服务器，不读取 Mac 屏幕、不注入系统输入。演示应用走账号解析、票据和连接检查。测试画面端口不单独认证，同机进程可能访问，不可填写敏感内容或对外转发端口。此演示不用于测试真实 Mac 认证、跨网性能或 HEVC 帧率。停止启动器后清单丢弃。

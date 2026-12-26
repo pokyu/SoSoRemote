@@ -138,6 +138,15 @@ public final class RFBTestServer: @unchecked Sendable {
         lock.withLock { recordedEvents }
     }
 
+    /// Atomically drain input while the next network callbacks are arriving.
+    public func drainEvents() -> [Event] {
+        lock.withLock {
+            let batch = recordedEvents
+            recordedEvents = []
+            return batch
+        }
+    }
+
     public func clearEvents() {
         lock.withLock { recordedEvents.removeAll() }
     }

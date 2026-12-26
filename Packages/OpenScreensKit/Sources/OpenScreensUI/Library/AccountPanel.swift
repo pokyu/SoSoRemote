@@ -223,7 +223,7 @@ final class DeviceAccount {
         let register = false
         #else
         guard let identifier = Bundle.main.bundleIdentifier,
-              ["dev.pokyu.sosoremote.accountdemo", "dev.pokyu.sosoremote.trio"].contains(identifier)
+              ["dev.pokyu.sosoremote.accountdemo", "dev.pokyu.sosoremote.trio", "dev.pokyu.sosoremote.desk"].contains(identifier)
         else { return false }
         let file = URL.documentsDirectory.appendingPathComponent("demo-login.json")
         let register = UIDevice.current.userInterfaceIdiom == .phone

@@ -11,8 +11,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const run = promisify(execFile)
 const app = resolve(process.argv[2] || 'OpenScreens.app')
-const mac = process.argv[3] && resolve(process.argv[3])
-const bundle = mac ? 'dev.pokyu.sosoremote.trio' : 'dev.pokyu.sosoremote.accountdemo'
+const shared = process.argv[3] === '--shared'
+const mac = !shared && process.argv[3] && resolve(process.argv[3])
+const bundle = shared ? 'dev.pokyu.sosoremote.desk' : mac ? 'dev.pokyu.sosoremote.trio' : 'dev.pokyu.sosoremote.accountdemo'
 if (mac) {
   const info = await run('/usr/libexec/PlistBuddy', ['-c','Print :CFBundleIdentifier', join(mac,'Contents/Info.plist')])
   if (info.stdout.trim() !== 'dev.pokyu.sosoremote.triomac') throw Error('需要专用 Mac 演示版')
@@ -52,6 +53,40 @@ async function launch(model) {
   }
 }
 let desktop
+async function launchSharedDesk() {
+  desktop = spawn(resolve('SharedDesk'), [], {stdio:['ignore','pipe','inherit']})
+  const [line] = await once(desktop.stdout,'data',{signal:AbortSignal.timeout(8000)})
+  const rfb = Number(line.toString().trim())
+  if (!Number.isInteger(rfb) || rfb < 1 || rfb > 65535) throw Error('桌面启动失败')
+  process.env.SIMCTL_CHILD_OPENSCREENS_ACCOUNT_FIXTURE = String(rfb)
+  process.env.SIMCTL_CHILD_OPENSCREENS_TOUCH = 'direct'
+}
+async function publishDesk() {
+  let token
+  async function call(path, body) {
+    const response = await fetch('http://127.0.0.1:' + port + '/v1/' + path, {
+      method:body ? 'POST' : 'GET', headers:token ? {authorization:'Bearer ' + token} : {},
+      body:body ? JSON.stringify(body) : undefined, signal:AbortSignal.timeout(12000)
+    })
+    if (!response.ok) throw Error('共享清单已停止，账号服务返回 ' + response.status)
+    return response.json()
+  }
+  token = (await call('login', {email:'demo@example.invalid', password:secret, platform:'mac',
+    name:'共享清单 · 模拟桌面'})).token
+  const heartbeat = () => call('heartbeat',{canHost:true, hostname:'shared-demo.local', responds:true})
+  await heartbeat()
+  async function respond() {
+    while (server.listening && desktop.exitCode === null) {
+      const offer = await call('tickets/inbox')
+      if (offer.ticket) await call('tickets/redeem', offer)
+      await heartbeat()
+    }
+  }
+  respond().catch(error => {
+    if (server.listening) console.error(error.message)
+    if (desktop.exitCode === null) desktop.kill()
+  })
+}
 async function launchMac() {
   console.log('正在准备 Mac')
   const root = await mkdtemp(join(tmpdir(), 'SoSoRemote-demo-'))
@@ -78,11 +113,14 @@ function stop() {
 }
 for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.once(signal, stop)
 try {
+  if (shared) await launchSharedDesk()
   await launch('iPhone 17 Pro')
+  if (shared) await publishDesk()
   await launch('iPad Pro 11-inch (M5)')
   await run('open', ['-a','Simulator'])
   if (mac) await launchMac()
   console.log((mac ? '三端' : '双端') + '账号演示已启动。可改名、移除设备或退出其他设备。重新运行可重置演示。')
+  if (shared) console.log('在两端点共享清单旁的连接。演示仅限本机，切勿输入私人数据。')
   console.log('按 Control+C 停止。两小时后自动结束，临时账号随服务清除。')
   setTimeout(stop, 7200000).unref()
 } catch (error) {
