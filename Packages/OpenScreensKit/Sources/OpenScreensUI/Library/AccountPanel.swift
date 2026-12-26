@@ -213,11 +213,21 @@ final class DeviceAccount {
         }
     }
 
-    #if DEBUG && targetEnvironment(simulator)
-    // Only the isolated simulator build consumes this one-shot local fixture.
+    #if DEBUG && (targetEnvironment(simulator) || os(macOS))
+    // Only an isolated demo build consumes this one-shot local fixture.
     func startAccountDemo() async -> Bool {
-        guard Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.accountdemo" else { return false }
+        #if os(macOS)
+        guard Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.triomac",
+              let root = StorageLocation.overrideDirectory else { return false }
+        let file = root.appendingPathComponent("demo-login.json")
+        let register = false
+        #else
+        guard let identifier = Bundle.main.bundleIdentifier,
+              ["dev.pokyu.sosoremote.accountdemo", "dev.pokyu.sosoremote.trio"].contains(identifier)
+        else { return false }
         let file = URL.documentsDirectory.appendingPathComponent("demo-login.json")
+        let register = UIDevice.current.userInterfaceIdiom == .phone
+        #endif
         guard let data = try? Data(contentsOf: file),
               let fields = try? JSONDecoder().decode([String:String].self, from: data),
               let port = fields["port"].flatMap(UInt16.init), port > 0,
@@ -225,7 +235,7 @@ final class DeviceAccount {
         do { try FileManager.default.removeItem(at: file) } catch { return false }
         if login != nil { clear() }
         await signIn(server: "http://127.0.0.1:" + String(port), email: "demo@example.invalid",
-                     password: secret, register: UIDevice.current.userInterfaceIdiom == .phone)
+                     password: secret, register: register)
         return true
     }
     #endif

@@ -104,3 +104,19 @@ scripts/package-account-demo.sh /tmp/SoSoPairBuild/Build/Products/Debug-iphonesi
 ```
 
 打包依赖独立安装的 arm64 Node 24 和其上级目录中的 LICENSE。启动时会安装独立演示应用并打开两个模拟器。每次运行使用随机本机端口、新的内存数据库和随机测试口令。客户端只在专用 Debug 模拟器包中读取一次性配置，自动完成注册和登录。不要在演示应用内使用个人账号。退出其他设备或移除设备后，可重新运行启动器创建新演示。按 Control+C 结束服务，最长运行两小时。结束后数据库丢弃，模拟器钥匙串中可能保留已不可用的测试会话，下一次启动器运行将其替换。演示不打开 Mac 屏幕共享。
+
+### 加入原生 Mac 客户端
+
+三端演示沿用双端演示的运行条件。将上方 iOS 构建命令的应用标识改为 `dev.pokyu.sosoremote.trio`，再执行以下命令。Mac 使用独立应用标识和临时设备库。启动器结束时会关闭它启动的 Mac 演示进程。应用不会自动开启发现或更改系统屏幕共享权限。
+
+```sh
+xcodebuild -project OpenScreens.xcodeproj -scheme OpenScreens -configuration Debug \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath /tmp/SoSoMacBuild \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM= \
+  OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote.triomac build
+scripts/package-account-demo.sh /tmp/SoSoPairBuild/Build/Products/Debug-iphonesimulator/OpenScreens.app \
+  /tmp/SoSoTrio /tmp/SoSoMacBuild/Build/Products/Debug/OpenScreens.app
+/tmp/SoSoTrio/启动三端账号演示.command
+```
+
+等启动器确认收到三台客户端各自的在线上报，再查看手机和平板的设备列表。这里的 Mac 是本机运行的应用。发现开关关闭时仍然能管理设备，在线不等于允许控制。若要尝试连接，需自行确认系统共享权限与可访问用户，参见同一局域网连接 Mac 的步骤。建议在结束当前演示后再重新启动，以免出现多个演示窗口。

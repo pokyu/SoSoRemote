@@ -78,7 +78,7 @@ public struct LibraryView: View {
                 showsAccount = false
             }
         }
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG && (targetEnvironment(simulator) || os(macOS))
         .task {
             if !model.isLocked, await account.startAccountDemo() { showsAccount = true }
         }

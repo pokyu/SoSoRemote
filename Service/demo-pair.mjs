@@ -1,16 +1,22 @@
 // Local simulator fixture. No shell interpolation, remote listeners or disk database.
 import { directory } from './directory.mjs'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { writeFile, unlink } from 'node:fs/promises'
+import { writeFile, unlink, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const run = promisify(execFile)
 const app = resolve(process.argv[2] || 'OpenScreens.app')
-const bundle = 'dev.pokyu.sosoremote.accountdemo'
+const mac = process.argv[3] && resolve(process.argv[3])
+const bundle = mac ? 'dev.pokyu.sosoremote.trio' : 'dev.pokyu.sosoremote.accountdemo'
+if (mac) {
+  const info = await run('/usr/libexec/PlistBuddy', ['-c','Print :CFBundleIdentifier', join(mac,'Contents/Info.plist')])
+  if (info.stdout.trim() !== 'dev.pokyu.sosoremote.triomac') throw Error('需要专用 Mac 演示版')
+}
 const sim = async (...args) => (await run('xcrun', ['simctl', ...args])).stdout.trim()
 const info = await run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', join(app, 'Info.plist')])
 if (info.stdout.trim() !== bundle) throw Error('需要专用的双端账号演示版')
@@ -45,7 +51,28 @@ async function launch(model) {
     await unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error })
   }
 }
+let desktop
+async function launchMac() {
+  console.log('正在准备 Mac')
+  const root = await mkdtemp(join(tmpdir(), 'SoSoRemote-demo-'))
+  const first = beats.size
+  try {
+    await writeFile(join(root,'demo-login.json'), JSON.stringify({port,secret}), {mode:0o600})
+    desktop = spawn(join(mac,'Contents/MacOS/OpenScreens'), [], {
+      env: {HOME:process.env.HOME, PATH:'/usr/bin:/bin', TMPDIR:tmpdir(), OPENSCREENS_DATA_DIR:root},
+      stdio:'ignore'
+    })
+    await once(desktop,'spawn')
+    desktop.once('exit', () => rm(root,{recursive:true,force:true}))
+    for (let n = 0; n < 200 && beats.size === first && desktop.exitCode === null; n++) await sleep(100)
+    if (beats.size === first) throw Error('Mac 登录超时，请确认演示应用可以打开。')
+  } catch (error) {
+    if (!desktop?.pid) await rm(root,{recursive:true,force:true})
+    throw error
+  }
+}
 function stop() {
+  if (desktop?.pid && desktop.exitCode === null) desktop.kill()
   server.close()
   server.closeAllConnections()
 }
@@ -54,7 +81,8 @@ try {
   await launch('iPhone 17 Pro')
   await launch('iPad Pro 11-inch (M5)')
   await run('open', ['-a','Simulator'])
-  console.log('双端账号演示已启动。可改名、移除设备或退出其他设备。重新运行可重置演示。')
+  if (mac) await launchMac()
+  console.log((mac ? '三端' : '双端') + '账号演示已启动。可改名、移除设备或退出其他设备。重新运行可重置演示。')
   console.log('按 Control+C 停止。两小时后自动结束，临时账号随服务清除。')
   setTimeout(stop, 7200000).unref()
 } catch (error) {
