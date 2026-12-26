@@ -275,3 +275,36 @@ test('one-time admission is bound to the controller, recipient and live publicat
   assert.equal(result.devices.length, 1)
   await redeem(revoked, mac, 404)
 })
+
+test('login automatically replaces only the matching account installation', async t => {
+  const server = directory(':memory:').listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  async function call(method, path, body, session, expected = 200) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path, {
+      method, body: JSON.stringify(body), headers: session ? { Authorization: 'Bearer ' + session.token } : {}
+    })
+    assert.equal(res.status, expected)
+    return res.json()
+  }
+  const form = { email: 'install@example.org', password: 'test-only-password', platform: 'mac',
+    name: 'Mac', installation: '11111111-1111-4111-8111-111111111111' }
+  const a = await call('POST', 'register', form)
+  const b = await call('POST', 'login', {...form, installation: '22222222-2222-4222-8222-222222222222'})
+  const other = await call('POST', 'register', {...form, email: 'second@example.org'})
+  await call('PATCH', 'devices/' + a.deviceID, {name:'Studio'}, b)
+  await call('POST', 'heartbeat', {canHost:true, hostname:'studio.local'}, a)
+  await call('POST', 'login', {...form, password:'incorrect-password'}, null, 401)
+  await call('GET', 'devices', undefined, a)
+  const fresh = await call('POST', 'login', form)
+  await call('GET', 'devices', undefined, a, 401)
+  const rows = (await call('GET', 'devices', undefined, b)).devices
+  assert.equal(rows.length, 2)
+  const current = rows.find(row => row.id === fresh.deviceID)
+  assert.equal(current.name, 'Studio')
+  assert.equal(current.canHost, false)
+  assert.equal((await call('GET', 'devices', undefined, other)).devices.length, 1)
+  await call('DELETE', 'devices/' + fresh.deviceID, undefined, fresh)
+  const again = await call('POST', 'login', form)
+  assert.equal((await call('GET', 'devices', undefined, again)).devices.length, 2)
+})

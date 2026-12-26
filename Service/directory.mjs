@@ -40,6 +40,10 @@ export function directory(file, clock = Date.now, tls) {
     CREATE TABLE IF NOT EXISTS devices(
       id TEXT PRIMARY KEY, owner TEXT REFERENCES accounts(id), name TEXT, platform TEXT,
       hosting INTEGER, token TEXT UNIQUE, expires INTEGER, presence INTEGER);
+    CREATE TABLE IF NOT EXISTS installations(
+      owner TEXT NOT NULL, installation TEXT NOT NULL,
+      device TEXT UNIQUE NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      PRIMARY KEY(owner, installation));
     CREATE TABLE IF NOT EXISTS lan_hosts(
       device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, hostname TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS publications(
@@ -133,7 +137,9 @@ export function directory(file, clock = Date.now, tls) {
     }
     const now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
-      const { password, platform, name } = body
+      const { password, platform, name, installation } = body
+      if (installation !== undefined) requireValue(typeof installation === 'string' &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(installation))
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
       requireValue(typeof password === 'string' && password.length >= 12 && password.length <= 256)
@@ -152,8 +158,13 @@ export function directory(file, clock = Date.now, tls) {
         if (register) requireValue(query('INSERT OR IGNORE INTO accounts(id,email,salt,verifier) VALUES(?,?,?,?)')
           .run(accountID, email, salt, key).changes, 409)
         if (!register) purge.run(accountID, now)
+        const identity = installation && digest(platform + '/' + installation.toLowerCase())
+        const previous = identity && query(`SELECT d.id,d.name FROM installations i
+          JOIN devices d ON d.id=i.device WHERE i.owner=? AND i.installation=?`).get(accountID, identity)
+        if (previous) query('DELETE FROM devices WHERE id=? AND owner=?').run(previous.id, accountID)
         query('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)').run(deviceID, accountID,
-          name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + leaseMs)
+          previous?.name ?? name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + leaseMs)
+        if (identity) query('INSERT INTO installations VALUES(?,?,?)').run(accountID, identity, deviceID)
       })
       return { accountID, deviceID, token }
     }
