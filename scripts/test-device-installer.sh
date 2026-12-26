@@ -152,6 +152,14 @@ echo "$url" > 账号服务.txt
 DEVELOPMENT_TEAM=B123456789 check_run '' r '' 1 '' "$url" single y
 sed -i '' 's/"udid":"AA"/"udid":"DD"/' usr/bin/xcrun
 check_run '' r '' 1 '' "$url" single y
+# Only CC is still paired. DD occupies the former phone's row.
+check_run '' 'r 2' '' 0 'probe,build CC,check CC,install CC' "$url" single y
+check_run '' 'r 1' '' 1 '' "$url" single y
+check_run '' 'r 2 1' '' 1 '' "$url" single y
+check_run '' 'r 3' '' 1 '' "$url" single y
+check_run '' 'r 2' '' 1 '' "$url" single s
+check_run '' 'r 2' '' 0 '' "$url" single n
+printf '%s\n' "$DEVELOPMENT_TEAM" "$url" AA CC | cmp - "$record"
 sed -i '' 's/"udid":"CC"/"udid":"AA"/;s/"udid":"DD"/"udid":"CC"/' usr/bin/xcrun
 check_run '' r '' 0 "$both" "$url" single y
 rm 账号服务.txt
@@ -172,6 +180,10 @@ check_run '' '1 2' s 0 'build CC,check CC,install CC,check CC,install AA' '' sha
 test -s "$cache/CC.ipa" && test -s "$cache/AA.ipa"
 unzip -p "$cache/AA.ipa" Payload/OpenScreens.app/fixture | cmp - "$app/fixture"
 check_run '' r '' 0 'check cache,reinstall CC,check cache,reinstall AA' '' shared y
+check_run '' 'r 1 1' '' 0 'check cache,reinstall CC' '' shared y
+check_run '' 'r 2' '' 0 'check cache,reinstall AA' '' shared y
+test -s "$cache/CC.ipa" && test -s "$cache/AA.ipa"
+printf '%s\n' "$DEVELOPMENT_TEAM" '' CC AA | cmp - "$record"
 check_run '' 2 s 0 'build AA,check AA,install AA'
 test ! -e "$cache/CC.ipa"
 check_run '' r '' 0 'check cache,reinstall AA' '' single y
@@ -189,4 +201,4 @@ test -f "$record"
 check_run '' d '' 0 ''
 test ! -e "$record"
 test ! -e "$cache"
-echo '51 installer cases passed'
+echo 'Installer cases passed'

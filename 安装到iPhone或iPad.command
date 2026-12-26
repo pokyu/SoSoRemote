@@ -40,8 +40,9 @@ fi
 if [[ ! -s "$work/targets" ]]; then echo '未找到配对的 iPhone 或 iPad。请在 Xcode 的 Devices and Simulators 确认设备可用。'; exit 1; fi
 cat -n "$work/targets"
 repeat=0
+subset=0
 if [[ -f "$saved" ]]; then
-    echo '输入 r 复用上次保存的设备、团队和服务地址，输入 d 删除记录。'
+    echo '输入 r 更新上次全部设备，输入 r 加当前序号（如 r 2）只更新指定的已保存设备，输入 d 删除记录。'
 fi
 read -r -a numbers -p '输入设备序号，多台用空格分隔（例如 1 2）：'
 [[ ${#numbers[@]} -gt 0 ]] || exit 1
@@ -50,15 +51,24 @@ if [[ ${#numbers[@]} == 1 && ${numbers[0]} == d ]]; then
     echo '已清除本机安装记录。'
     exit 0
 fi
-if [[ ${#numbers[@]} == 1 && ${numbers[0]} == r ]]; then
+if [[ ${numbers[0]} == r ]]; then
     [[ -f "$saved" ]] || { echo '没有保存过安装记录。'; exit 1; }
     repeat=1
-    numbers=()
+    if (( ${#numbers[@]} > 1 )); then
+        subset=1
+        numbers=("${numbers[@]:1}")
+    else
+        numbers=()
+    fi
     {
         IFS= read -r team
         IFS= read -r directory
         while IFS= read -r id; do
             [[ "$id" =~ ^[A-Fa-f0-9-]+$ ]] || exit 1
+            if (( subset )); then
+                echo "$id" >> "$work/remembered"
+                continue
+            fi
             index=$(awk -v id="$id" '("id" $1)==("id" id) {print NR; exit}' "$work/targets")
             [[ -n "$index" ]] || { echo "上次选择的设备 $id 未配对或不可用，请重新选择。"; exit 1; }
             numbers+=("$index")
@@ -76,6 +86,10 @@ for number in "${numbers[@]}"; do
     line=$(awk -v n="$number" 'NR==n' "$work/targets")
     udid=${line%% *}
     [[ "$udid" =~ ^[A-Fa-f0-9-]+$ ]] || { echo "未找到序号 $number"; exit 1; }
+    if (( subset )) && ! grep -Fxq -- "$udid" "$work/remembered" 2>/dev/null; then
+        echo "序号 $number 对应的设备未保存在上次记录中，请手动选择设备。"
+        exit 1
+    fi
     if grep -Fxq -- "$udid" "$work/selected" 2>/dev/null; then continue; fi
     echo "$udid" >> "$work/selected"
     targets+=("$udid")
@@ -106,9 +120,16 @@ if [[ -n "$directory" ]]; then
 fi
 bundle="dev.pokyu.sosoremote.t$team"
 echo "将使用 $team 自动签名，按需向 Apple 注册设备并安装 ${bundle}。此版本不启用 iCloud 同步。"
-echo '输入 s 安装并在全部成功后将设备标识、团队、服务地址和签名 IPA 保存在此 Mac，供下次更新。'
-read -r -p '继续安装？[y 仅安装 / s 安装并记住 / N 取消] ' action
-[[ "$action" == [yYsS] ]] || exit 0
+if (( subset )); then
+    echo '本次只更新所选设备，保留原来的设备清单和签名包。'
+    read -r -p '继续安装？[y 安装 / N 取消] ' action
+    [[ "$action" != [sS] ]] || { echo '如需替换保存的设备清单，请手动选择设备。'; exit 1; }
+    [[ "$action" == [yY] ]] || exit 0
+else
+    echo '输入 s 安装并在全部成功后将设备标识、团队、服务地址和签名 IPA 保存在此 Mac，供下次更新。'
+    read -r -p '继续安装？[y 仅安装 / s 安装并记住 / N 取消] ' action
+    [[ "$action" == [yYsS] ]] || exit 0
+fi
 if [[ -n "$directory" ]]; then
     status=$(curl -q --silent --show-error --proto '=https' --connect-timeout 4 --max-time 8 \
         --max-filesize 65536 --output "$work/status.json" --write-out '%{http_code}' \
