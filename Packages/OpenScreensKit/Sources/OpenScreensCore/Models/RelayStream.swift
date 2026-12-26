@@ -1,0 +1,114 @@
+import Foundation
+import Network
+
+extension DirectoryClient {
+    public func openRelay(_ grant: AcceptedConnection, session: DirectorySession) async throws -> RelayStream {
+        let url = try await relayEndpoint()
+        guard let id = grant.relayID, grant.controllerID != grant.hostID,
+              [grant.controllerID, grant.hostID].contains(session.deviceID),
+              session.token.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil,
+              let host = url.host, host.wholeMatch(of: /[A-Za-z0-9.-]+/) != nil,
+              let number = UInt16(exactly: url.port ?? 443), number > 0,
+              let port = NWEndpoint.Port(rawValue: number)
+        else { throw URLError(.badURL) }
+
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let tls = NWProtocolTLS.Options()
+        #if SOSO_RELAY_TEST
+        RelayFixture.configure(tls)
+        #endif
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: NWParameters(tls: tls, tcp: tcp))
+        let stream = RelayStream(connection)
+        let authority = number == 443 ? host : "\(host):\(number)"
+        let request = ["GET /v1/relay HTTP/1.1", "Host: \(authority)", "Connection: Upgrade",
+                       "Upgrade: sosoremote-v1", "Authorization: Bearer \(session.token)",
+                       "X-Relay-ID: \(id.uuidString.lowercased())", "", ""].joined(separator: "\r\n")
+        connection.start(queue: .global(qos: .userInitiated))
+        let timer = Task {
+            try await Task.sleep(for: .seconds(14))
+            try Task.checkCancellation()
+            connection.cancel()
+        }
+        defer { timer.cancel() }
+        do {
+            try await stream.write(Data(request.utf8))
+            try await stream.upgrade()
+            try Task.checkCancellation()
+            return stream
+        } catch {
+            connection.cancel()
+            throw error
+        }
+    }
+}
+
+/// Ordered bytes with one concurrent reader and writer. Cancellation closes both directions.
+public actor RelayStream {
+    private let connection: NWConnection
+    private var pending = Data()
+    private var reading = false
+    private var writing = false
+
+    fileprivate init(_ connection: NWConnection) { self.connection = connection }
+    deinit { connection.cancel() }
+    public nonisolated func close() { connection.cancel() }
+
+    fileprivate func upgrade() async throws {
+        var data = Data()
+        while true {
+            data.append(try await read())
+            guard let boundary = data.range(of: Data("\r\n\r\n".utf8)) else {
+                guard data.count < 8192 else { throw URLError(.badServerResponse) }
+                continue
+            }
+            guard boundary.upperBound <= 8192,
+                  let header = String(data: data[..<boundary.lowerBound], encoding: .ascii)
+            else { throw URLError(.badServerResponse) }
+            let lines = header.lowercased().components(separatedBy: "\r\n")
+            let fields = lines.dropFirst().map { $0.split(separator: ":", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }}
+            guard lines.first?.split(separator: " ").prefix(2) == ["http/1.1", "101"],
+                  fields.contains(["connection", "upgrade"]), fields.contains(["upgrade", "sosoremote-v1"])
+            else { throw URLError(.badServerResponse) }
+            pending = Data(data[boundary.upperBound...])
+            return
+        }
+    }
+
+    public func read() async throws -> Data {
+        guard !reading else { throw URLError(.cannotLoadFromNetwork) }
+        reading = true
+        defer { reading = false }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            if !pending.isEmpty {
+                defer { pending = Data() }
+                return pending
+            }
+            return try await withCheckedThrowingContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, error in
+                    if let data, !data.isEmpty { continuation.resume(returning: data) }
+                    else if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume(throwing: URLError(.networkConnectionLost)) }
+                }
+            }
+        } onCancel: { close() }
+    }
+
+    public func write(_ data: Data) async throws {
+        guard !writing else { throw URLError(.cannotLoadFromNetwork) }
+        writing = true
+        defer { writing = false }
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                connection.send(content: data, completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume() }
+                })
+            }
+        } onCancel: { close() }
+    }
+}

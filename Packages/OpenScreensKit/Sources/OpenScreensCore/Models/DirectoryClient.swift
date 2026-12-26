@@ -53,6 +53,13 @@ public struct DirectoryClient: Sendable {
 
     #endif
 
+    func relayEndpoint() async throws -> URL {
+        try await beforeRequest?()
+        try Task.checkCancellation()
+        guard endpoint.scheme == "https", endpoint.path == "/v1" else { throw Failure.invalidEndpoint }
+        return endpoint
+    }
+
     private func request<T: Decodable>(_ path: String, method: String, session: DirectorySession? = nil,
                                        body: Data? = nil, revision: UInt64? = nil, wait: Bool = false, allowRelay: Bool = false) async throws -> T {
         try await beforeRequest?()

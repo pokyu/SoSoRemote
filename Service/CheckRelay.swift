@@ -1,8 +1,24 @@
 import Foundation
 import Security
+import Network
 
 enum RelayFixture {
     static let session = URLSession(configuration: .ephemeral, delegate: Trust(), delegateQueue: nil)
+
+    static func trusted(_ trust: SecTrust) -> Bool {
+        guard let bytes = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])),
+              let anchor = SecCertificateCreateWithData(nil, bytes as CFData) else { return false }
+        return SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess &&
+               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess &&
+               SecTrustEvaluateWithError(trust, nil)
+    }
+
+    static func configure(_ tls: NWProtocolTLS.Options) {
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, reference, complete in
+            let trust = sec_trust_copy_ref(reference).takeRetainedValue()
+            complete(trusted(trust))
+        }, .global())
+    }
 
     private final class Trust: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -15,11 +31,7 @@ enum RelayFixture {
                         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
             guard challenge.protectionSpace.host == "127.0.0.1",
                   let trust = challenge.protectionSpace.serverTrust,
-                  let bytes = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])),
-                  let anchor = SecCertificateCreateWithData(nil, bytes as CFData),
-                  SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
-                  SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-                  SecTrustEvaluateWithError(trust, nil)
+                  trusted(trust)
             else { completionHandler(.cancelAuthenticationChallenge, nil); return }
             completionHandler(.useCredential, URLCredential(trust: trust))
         }
@@ -28,6 +40,7 @@ enum RelayFixture {
 
 @main struct CheckRelay {
     static func main() async throws {
+        alarm(35)
         let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
         let password = UUID().uuidString
         let mac = try await client.signIn(email: "test@example.org", password: password, name: "Mac",
@@ -63,7 +76,32 @@ enum RelayFixture {
         let grant = try await client.requestRelay(host, session: phone)
         let answer = try await approved.value
         precondition(grant.relayID != nil && grant.relayID == answer?.relayID)
+        async let desktop = client.openRelay(answer!, session: mac)
+        async let mobile = client.openRelay(grant, session: phone)
+        let (a,b) = try await (desktop, mobile)
+        defer { a.close(); b.close() }
+        do {
+            _ = try await client.openRelay(grant, session: phone)
+            fatalError("Replayed grant accepted")
+        } catch URLError.badServerResponse {}
+        let frame = Data((0..<262144).map { UInt8(truncatingIfNeeded: $0) })
+        let input = Data("中文输入".utf8)
+        async let sendFrame: Void = a.write(frame)
+        try await b.write(input)
+        var received = Data()
+        while received.count < frame.count { received.append(try await b.read()) }
+        try await sendFrame
+        precondition(received == frame)
+        received.removeAll()
+        while received.count < input.count { received.append(try await a.read()) }
+        precondition(received == input)
         try await client.remove(phone.deviceID, session: mac)
+        let start = ContinuousClock.now
+        for stream in [a,b] {
+            do { _ = try await stream.read(); fatalError("Stream still active") }
+            catch { precondition(start.duration(to: .now) < .seconds(3)) }
+        }
+        print("Native duplex bytes and live disconnect passed")
         do {
             _ = try await client.snapshot(phone)
             fatalError("Removed phone retained access")
