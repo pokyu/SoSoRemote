@@ -1,0 +1,39 @@
+services:
+  directory:
+    image: node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+    user: "${SERVICE_UID:-1000}:${SERVICE_GID:-1000}"
+    command: ["node", "/app/directory.mjs"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${SERVICE_IP:-127.0.0.1}:${SERVICE_PORT:-8787}:8787"
+    environment:
+      DIRECTORY_BIND: 0.0.0.0
+      DIRECTORY_DB: /data/directory.sqlite
+      DIRECTORY_TLS_CERT: /tls/fullchain.pem
+      DIRECTORY_TLS_KEY: /tls/privkey.pem
+      SERVICE_NAME: "${SERVICE_NAME:?set the certificate DNS name}"
+    volumes:
+      - ./directory.mjs:/app/directory.mjs:ro
+      - ./health.mjs:/app/health.mjs:ro
+      - type: bind
+        source: "${SERVICE_DATA:?set a writable directory}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${SERVICE_TLS:?set a directory containing the certificate and key}"
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "/app/health.mjs"]
+      interval: 30s
+      start_interval: 2s
+      start_period: 15s
+      timeout: 5s
+      retries: 3

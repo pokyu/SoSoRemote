@@ -2,7 +2,30 @@
 
 这是独立的测试服务，可在内网的一台常开主机运行。Mac 应用自带的“启动本地服务”仍只供单机测试。只运行一个共享实例，各设备填同一服务地址。不要将此开发服务直接暴露到公网。
 
-## 启动
+## 使用 Docker Compose 在内网部署
+
+在部署包的 Service 目录操作。需要支持健康检查启动间隔的 Docker Compose 和 Docker 引擎。本次使用 Docker Desktop 的 Compose 5.1.3 和 Engine 29.10.2 测试。容器自带固定版本的 Node 运行环境，首次启动需要拉取镜像。
+
+1. 准备独立数据目录和证书目录。证书目录仅放 fullchain.pem、privkey.pem，使用私有证书颁发机构时另放 ca.pem 供容器检查使用。文件应为普通文件，避免软链接指向挂载目录之外。移动设备和 Mac 也必须信任相应证书。请勿把私钥发送给客户端。
+2. 使用非 root 用户，确保其能读证书和私钥并能写数据目录。在 Service 目录新建 .env，按实际情况填写以下示例值。Linux 可用 `id -u` 和 `id -g` 查看当前用户编号。
+
+```dotenv
+SERVICE_NAME=remote.example.com
+SERVICE_IP=127.0.0.1
+SERVICE_PORT=8787
+SERVICE_UID=1000
+SERVICE_GID=1000
+SERVICE_DATA=/var/lib/sosoremote
+SERVICE_TLS=/etc/sosoremote/tls
+```
+
+3. SERVICE_NAME 只填证书对应的 DNS 名。默认只发布到宿主机回环地址。多设备联调时将 SERVICE_IP 换成宿主机指定内网 IP，配置内网 DNS 和访问控制，仅允许测试设备访问。不要把端口映射到公网。
+4. 执行 `docker compose -p sosoremote up -d --wait`，再用 `docker compose -p sosoremote ps` 检查状态。健康检查会校验证书域名、服务版本和数据库读取。客户端填写同一 HTTPS 地址，例如 `https://remote.example.com:8787`。这只提供账号和设备发现，桌面数据仍需客户端能直达 Mac。
+5. 排查启动问题可用 `docker compose -p sosoremote logs --tail 50 directory`。更换证书后用 `docker compose -p sosoremote restart directory`。备份前先执行 `docker compose -p sosoremote down`，再备份整个数据目录并限制访问。恢复时使用同一数据目录，不能让两个实例同时写入。
+
+可选自测使用 `bash check-compose.sh`。需要本地 Docker、Node 24、OpenSSL 和非 root 用户。脚本只在本机临时端口运行，使用临时签发的证书，测试域名不匹配、注册、重建后保留登录和三端目录发现，结束时移除测试容器和临时数据。不会创建正式服务。
+
+## 直接使用 Node 启动
 
 准备 Node.js 24.12、设备信任的 HTTPS 证书链和匹配的私钥。证书名称应匹配设备填写的主机名，内网 DNS 应将它解析到服务所在主机。请把私钥和数据库放在源码目录之外，仅允许服务用户访问。部署包不含任何证书或账号。
 
