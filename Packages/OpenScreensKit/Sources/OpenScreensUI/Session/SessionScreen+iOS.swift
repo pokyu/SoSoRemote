@@ -347,7 +347,6 @@ struct SessionControls: View {
     @State private var wasUsed = false
     @State private var dragOffset = CGSize.zero
     @State private var screenshotURL: URL?
-    @State private var showsTypeText = false
     @State private var showsFilePicker = false
     @State private var showsFiles = false
 
@@ -400,9 +399,6 @@ struct SessionControls: View {
         }
         .sheet(item: $screenshotURL) { url in
             ScreenshotShareSheet(url: url)
-        }
-        .sheet(isPresented: $showsTypeText) {
-            TypeTextSheet(session: session)
         }
         .sheet(isPresented: $showsFiles, onDismiss: { session.requestKeyboardFocus() }) {
             FileBrowserView(computer: session.computer)
@@ -638,10 +634,6 @@ struct SessionControls: View {
                 }
             }
             RemoteActionMenuItems(session: session, onCurtain: onCurtain)
-            Button("Type Text…", systemImage: "text.cursor") {
-                showsTypeText = true
-            }
-            .disabled(!session.canSendInput)
             if !session.isDemo {
                 Button("Browse Files…", systemImage: "folder") {
                     showsFiles = true

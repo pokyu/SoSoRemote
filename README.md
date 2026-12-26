@@ -429,8 +429,9 @@ to the same Macs. What OpenScreens adds:
   you touch the remote screen. A keyboard slides the picture up instead of
   shrinking it.
 - Shortcuts in one tap — Mission Control, Spotlight, Control-Alt-Delete — and
-  your own. Type Text sends a whole paragraph as keystrokes, and Type
-  Password types the saved password where the cursor is.
+  your own. Click or tap the remote field and type directly. On iPhone or
+  iPad, use the keyboard button to show the on-screen keyboard. Each edit
+  goes to the remote cursor without a separate text editor or Send button.
 - On a Mac, ⌘Tab, ⌘Space and Mission Control can go to the remote computer
   as well, while the pointer is over its screen.
 - **On an iPad's keyboard**, shortcuts such as ⌘F, ⌘G and ⌥⌘F go to the

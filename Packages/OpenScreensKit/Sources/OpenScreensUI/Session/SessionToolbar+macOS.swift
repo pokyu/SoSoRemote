@@ -129,7 +129,6 @@ private struct SessionMoreToolbarItem: ToolbarContent {
 
     @State private var showsCurtainPrompt = false
     @State private var showsInspector = false
-    @State private var showsTypeText = false
     @State private var showsFilePicker = false
 
     var body: some ToolbarContent {
@@ -142,10 +141,6 @@ private struct SessionMoreToolbarItem: ToolbarContent {
                         showsCurtainPrompt = true
                     }
                 }
-                Button("Type Text…", systemImage: "text.cursor") {
-                    showsTypeText = true
-                }
-                .disabled(!session.canSendInput)
                 if !session.isDemo {
                     Button("Browse Files…", systemImage: "folder") {
                         openWindow(id: WindowID.files, value: session.computer)
@@ -177,9 +172,6 @@ private struct SessionMoreToolbarItem: ToolbarContent {
             .curtainPrompt(for: session, isPresented: $showsCurtainPrompt)
             .sheet(isPresented: $showsInspector) {
                 SessionSettingsSheet(session: session)
-            }
-            .sheet(isPresented: $showsTypeText) {
-                TypeTextSheet(session: session)
             }
             .fileImporter(
                 isPresented: $showsFilePicker, allowedContentTypes: [.item, .folder],

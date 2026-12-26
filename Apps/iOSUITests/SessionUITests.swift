@@ -394,6 +394,19 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(down.isEmpty, "keys left down: \(down)")
     }
 
+    func testHardwareTypingThenTextInputDeletion() async throws {
+        _ = try await launch(touch: "touch")
+        await attachKeyboard()
+        server.clearEvents()
+        app.typeKey("x", modifierFlags: [])
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
+        let released = await server.waitForEvents(timeout: .seconds(4)) {
+            $0.contains(.key(keysym: 0xff08, isDown: false))
+        }
+        XCTAssertTrue(released, "Mixed input events: \(keyEvents())")
+        XCTAssertEqual(keyEvents(), ["+78", "-78", "+ff08", "-ff08"])
+    }
+
     // MARK: - Shortcuts
 
     /// The simulator is given its keyboard with the first key that is typed,

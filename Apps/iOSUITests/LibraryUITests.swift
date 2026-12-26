@@ -323,6 +323,29 @@ extension LibraryUITests {
             events.contains { if case .pointer(_, _, let buttons) = $0 { return buttons == 1 }; return false }
         }
         XCTAssertTrue(tapped)
+        // Type directly on the focused remote canvas. Check each edit before
+        // the next action, without Return or an intermediate text field.
+        XCTAssertFalse(app.textFields.firstMatch.exists)
+        app.typeText("lin")
+        let typed = await server.waitForEvents(timeout: .seconds(5)) {
+            $0.contains(.key(keysym: 0x6e, isDown: false))
+        }
+        XCTAssertTrue(typed)
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
+        let erased = await server.waitForEvents(timeout: .seconds(5)) {
+            $0.contains(.key(keysym: 0xff08, isDown: false))
+        }
+        XCTAssertTrue(erased, "Events after delete: \(server.events)")
+        app.typeText("u")
+        let corrected = await server.waitForEvents(timeout: .seconds(5)) {
+            $0.contains(.key(keysym: 0x75, isDown: false))
+        }
+        XCTAssertTrue(corrected)
+        let strokes = server.events.compactMap { event -> String? in
+            guard case .key(let code, let down) = event, !(0xffe1...0xffee).contains(code) else { return nil }
+            return (down ? "+" : "-") + String(code, radix: 16)
+        }
+        XCTAssertEqual(strokes, ["+6c", "-6c", "+69", "-69", "+6e", "-6e", "+ff08", "-ff08", "+75", "-75"])
         XCTAssertFalse(server.events.contains(.disconnected))
         _ = try await directoryRequest("devices/" + id, nil, token: token)
         let closed = await server.waitForEvents(timeout: .seconds(9)) { $0.contains(.disconnected) }
