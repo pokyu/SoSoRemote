@@ -95,10 +95,13 @@ func checkLoopback(client: DirectoryClient, trust: RelayTrust, mac: DirectorySes
     let fixture = RFBTestServer(image: context.makeImage()!, configuration: .init(password: password))
     let port = try await fixture.start()
     defer { fixture.stop() }
+    let (streams, continuation) = AsyncStream<SecureRelay>.makeStream()
     let sharing = Task {
         guard let grant = try await client.answerNextTicket(session: mac, acceptRelay: { $0 == phone.deviceID })
         else { fatalError("No grant") }
         let secure = try await trust.open(client, grant: grant, session: mac)
+        continuation.yield(secure)
+        continuation.finish()
         try await DirectoryClient.bridge(secure, local: TCPConnection(host: "127.0.0.1", port: port))
     }
     defer { sharing.cancel() }
@@ -115,6 +118,17 @@ func checkLoopback(client: DirectoryClient, trust: RelayTrust, mac: DirectorySes
         }
     }
     precondition(frame)
+    if ProcessInfo.processInfo.environment["RELAY_IDLE_CHECK"] == "1" {
+        guard let stream = await streams.first(where: { _ in true }) else { fatalError("Missing host stream") }
+        for _ in 0..<5 {
+            try await Task.sleep(for: .seconds(14))
+            _ = try await client.snapshot(mac, heartbeat: true, hostname: host.hostname, responds: true)
+        }
+        let count = await stream.idleRecords
+        precondition(count >= 3)
+        precondition(!fixture.events.contains(.disconnected))
+        print("70 seconds idle with \(count) authenticated keepalives")
+    }
     try await engine.sendPointerEvent(buttonMask: 1, x: 15, y: 27)
     try await engine.sendKeyEvent(downFlag: true, key: 65)
     let matched = await fixture.waitForEvents { events in

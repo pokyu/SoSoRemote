@@ -41,7 +41,7 @@ enum RelayFixture {
 
 @main struct CheckRelay {
     static func main() async throws {
-        alarm(35)
+        alarm(ProcessInfo.processInfo.environment["RELAY_IDLE_CHECK"] == "1" ? 120 : 35)
         let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
         let password = UUID().uuidString
         let mac = try await client.signIn(email: "test@example.org", password: password, name: "Mac",

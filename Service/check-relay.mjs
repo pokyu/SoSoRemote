@@ -17,6 +17,7 @@ function send(path, user, body, extra={}, expected=200) {
       socket.on('error', () => socket.destroy())
       if (head.length) socket.unshift(head)
       if (expected !== 101) { socket.destroy(); reject(new Error('unexpected upgrade')); return }
+      socket.keepaliveNegotiated = res.headers['x-relay-keepalive']
       resolve(socket)
     })
     req.on('response',async res => {
@@ -51,8 +52,8 @@ const grant = async (allow = true) => {
   assert.deepEqual(accepted,await confirm)
   return accepted.relayID
 }
-const join = (user,id,status=101) => send('relay',user,null,{
-  Connection:'Upgrade', Upgrade:'sosoremote-v1', 'X-Relay-ID':id
+const join = (user,id,status=101,modern=true) => send('relay',user,null,{
+  ...(modern ? {'X-Relay-Keepalive':'1'} : {}), Connection:'Upgrade', Upgrade:'sosoremote-v1', 'X-Relay-ID':id
 },status)
 async function transfer(from,to,bytes) {
   const chunks = []
@@ -78,6 +79,8 @@ await grant(false)
 const id = await grant()
 await join(pad,id,403)
 const [host,viewer] = await Promise.all([join(mac,id),join(phone,id)])
+assert.equal(host.keepaliveNegotiated, '1')
+assert.equal(viewer.keepaliveNegotiated, '1')
 await join(phone,id,403)
 await Promise.all([transfer(host,viewer,randomBytes(1024*1024)), transfer(viewer,host,Buffer.from('设计评审'))])
 const closed = Promise.all([once(host,'close'),once(viewer,'close')])
@@ -87,7 +90,9 @@ await join(mac,id,403)
 await send('heartbeat',mac,{canHost:true,hostname:'studio.local',responds:true})
 Object.assign(target,await send('resolve',phone,{deviceID:mac.deviceID}))
 const another = await grant()
-const [a,b] = await Promise.all([join(mac,another),join(phone,another)])
+const [a,b] = await Promise.all([join(mac,another),join(phone,another,101,false)])
+assert.equal(a.keepaliveNegotiated, undefined)
+assert.equal(b.keepaliveNegotiated, undefined)
 a.resume()
 b.resume()
 const revoked = Promise.all([once(a,'close'),once(b,'close')])

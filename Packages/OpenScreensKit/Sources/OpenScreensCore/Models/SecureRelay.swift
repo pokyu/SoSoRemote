@@ -32,6 +32,12 @@ actor SecureRelay {
     private var pending: Data
     private var reading = false
     private var failed = false
+    private var keepalive: Task<Void, Never>?
+    private var lastWrite = ContinuousClock.now
+    private var lastRead = ContinuousClock.now
+    #if SOSO_RELAY_TEST
+    private(set) var idleRecords = 0
+    #endif
     private static let maxPayload = 64 * 1024
     private static let ready = Data("SoSoRemote ready v1".utf8)
 
@@ -78,11 +84,39 @@ actor SecureRelay {
                                  pending: Data(buffer))
         try await secure.write(ready)
         guard try await secure.read() == ready else { throw Failure.invalidRecord }
+        if await raw.supportsKeepalive { await secure.startKeepalive() }
         return secure
     }
 
+    // Both TLS legs need traffic, including when only one peer is sending
+    // real data. Never pass an authenticated empty record to the RFB parser.
+    private func startKeepalive() {
+        keepalive = Task { [weak self] in
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(15))
+                    guard let self, try await self.tick() else { return }
+                }
+            } catch { return }
+        }
+    }
+
+    private func tick() async throws -> Bool {
+        guard !failed else { return false }
+        let now = ContinuousClock.now
+        guard now - lastRead < .seconds(60) else {
+            failed = true
+            close()
+            return false
+        }
+        if now - lastWrite >= .seconds(15) {
+            try await transmit(Data())
+        }
+        return true
+    }
+
     nonisolated func close() { raw.close() }
-    deinit { raw.close() }
+    deinit { keepalive?.cancel(); raw.close() }
 
     private func nonce(_ index: UInt64) throws -> ChaChaPoly.Nonce {
         guard index < UInt64.max else { throw Failure.invalidRecord }
@@ -92,11 +126,16 @@ actor SecureRelay {
     }
 
     func write(_ data: Data) async throws {
+        guard !data.isEmpty else { return }
+        try await transmit(data)
+    }
+
+    private func transmit(_ data: Data) async throws {
         guard !failed else { throw Failure.closed }
         do {
             var packet = Data()
             var rest = data[...]
-            while !rest.isEmpty {
+            repeat {
                 let part = rest.prefix(Self.maxPayload)
                 let header = withUnsafeBytes(of: UInt32(part.count).bigEndian) { Data($0) }
                 let sealed = try ChaChaPoly.seal(part, using: outbound, nonce: nonce(sent), authenticating: header)
@@ -105,8 +144,9 @@ actor SecureRelay {
                 packet.append(sealed.ciphertext)
                 packet.append(sealed.tag)
                 rest = rest.dropFirst(part.count)
-            }
-            if !packet.isEmpty { try await raw.write(packet) }
+            } while !rest.isEmpty
+            lastWrite = .now
+            try await raw.write(packet)
         } catch {
             failed = true
             close()
@@ -119,19 +159,26 @@ actor SecureRelay {
         reading = true
         defer { reading = false }
         do {
-            while pending.count < 4 { pending.append(try await raw.read()) }
-            let header = pending.prefix(4)
-            let length = header.reduce(0) { ($0 << 8) | Int($1) }
-            guard (1...Self.maxPayload).contains(length) else { throw Failure.invalidRecord }
-            let size = 4 + length + 16
-            while pending.count < size { pending.append(try await raw.read()) }
-            let record = pending.prefix(size)
-            let sealed = try ChaChaPoly.SealedBox(nonce: nonce(received),
-                ciphertext: record.dropFirst(4).prefix(length), tag: record.suffix(16))
-            let clear = try ChaChaPoly.open(sealed, using: inbound, authenticating: header)
-            received += 1
-            pending.removeFirst(size)
-            return clear
+            while true {
+                try Task.checkCancellation()
+                while pending.count < 4 { pending.append(try await raw.read()) }
+                let header = pending.prefix(4)
+                let length = header.reduce(0) { ($0 << 8) | Int($1) }
+                guard (0...Self.maxPayload).contains(length) else { throw Failure.invalidRecord }
+                let size = 4 + length + 16
+                while pending.count < size { pending.append(try await raw.read()) }
+                let record = pending.prefix(size)
+                let sealed = try ChaChaPoly.SealedBox(nonce: nonce(received),
+                    ciphertext: record.dropFirst(4).prefix(length), tag: record.suffix(16))
+                let clear = try ChaChaPoly.open(sealed, using: inbound, authenticating: header)
+                received += 1
+                pending.removeFirst(size)
+                lastRead = .now
+                if !clear.isEmpty { return clear }
+                #if SOSO_RELAY_TEST
+                idleRecords += 1
+                #endif
+            }
         } catch {
             failed = true
             close()

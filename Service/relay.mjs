@@ -46,12 +46,15 @@ export function relay(clock = Date.now) {
       socket.setTimeout(60000, () => drop(pair))
       socket.once('close', () => drop(pair))
       socket.once('end', () => drop(pair))
+      // Advertise empty authenticated records only if both clients support them.
+      pair.keepalive = pair.keepalive !== false && req.headers['x-relay-keepalive'] === '1'
       pair.sockets.set(peer.id, socket)
       if (pair.sockets.size !== 2) return
       clearTimeout(pair.deadline)
       const [a,b] = pair.sockets.values()
+      const capability = pair.keepalive ? 'X-Relay-Keepalive: 1\r\n' : ''
       for (const stream of [a,b]) {
-        stream.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sosoremote-v1\r\n\r\n')
+        stream.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sosoremote-v1\r\n' + capability + '\r\n')
       }
       a.pipe(b)
       b.pipe(a)

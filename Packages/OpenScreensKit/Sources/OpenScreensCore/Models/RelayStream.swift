@@ -22,7 +22,7 @@ extension DirectoryClient {
         let stream = RelayStream(connection)
         let authority = number == 443 ? host : "\(host):\(number)"
         let request = ["GET /v1/relay HTTP/1.1", "Host: \(authority)", "Connection: Upgrade",
-                       "Upgrade: sosoremote-v1", "Authorization: Bearer \(session.token)",
+                       "Upgrade: sosoremote-v1", "X-Relay-Keepalive: 1", "Authorization: Bearer \(session.token)",
                        "X-Relay-ID: \(id.uuidString.lowercased())", "", ""].joined(separator: "\r\n")
         connection.start(queue: .global(qos: .userInitiated))
         let timer = Task {
@@ -46,6 +46,7 @@ extension DirectoryClient {
 /// Ordered bytes with one reader. Network.framework queues sends in submission order. Cancellation closes both directions.
 actor RelayStream {
     private let connection: NWConnection
+    private(set) var supportsKeepalive = false
     private var pending = Data()
     private var reading = false
 
@@ -71,6 +72,7 @@ actor RelayStream {
             guard lines.first?.split(separator: " ").prefix(2) == ["http/1.1", "101"],
                   fields.contains(["connection", "upgrade"]), fields.contains(["upgrade", "sosoremote-v1"])
             else { throw URLError(.badServerResponse) }
+            supportsKeepalive = fields.contains(["x-relay-keepalive", "1"])
             pending = Data(data[boundary.upperBound...])
             return
         }
