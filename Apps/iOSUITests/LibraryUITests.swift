@@ -289,7 +289,20 @@ extension LibraryUITests {
         XCTAssertFalse(desk.textFields.firstMatch.exists)
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        desk.typeText(phone ? "Phone" : "Pad")
+        if phone {
+            desk.typeText("Design")
+            try await Task.sleep(for: .milliseconds(650))
+            desk.typeText(" review")
+        } else {
+            desk.typeText(" 14")
+            try await Task.sleep(for: .milliseconds(750))
+            desk.typeText(XCUIKeyboardKey.delete.rawValue)
+            try await Task.sleep(for: .milliseconds(400))
+            desk.typeText("5:00")
+            try await Task.sleep(for: .milliseconds(800))
+            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        }
+        XCTAssertFalse(desk.textFields.firstMatch.exists)
         try await Task.sleep(for: .milliseconds(600))
         let capture = XCTAttachment(screenshot: desk.screenshot())
         capture.lifetime = .keepAlways
@@ -306,7 +319,6 @@ extension LibraryUITests {
         let port = try await server.start()
         defer { server.stop() }
         app.launchEnvironment["OPENSCREENS_ACCOUNT_FIXTURE"] = String(port)
-        app.launchEnvironment["OPENSCREENS_TOUCH"] = "direct"
         func panel() {
             app.launch()
             let button = app.buttons["account.devices"].firstMatch
@@ -385,9 +397,15 @@ extension LibraryUITests {
         server.clearEvents()
         XCTAssertTrue(canvas.waitForExistence(timeout: 6))
         try await Task.sleep(for: .seconds(1))
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // An off-centre tap distinguishes direct touch from a trackpad click.
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         let tapped = await server.waitForEvents(timeout: .seconds(4)) { events in
-            events.contains { if case .pointer(_, _, let buttons) = $0 { return buttons == 1 }; return false }
+            events.contains {
+                if case .pointer(let x, let y, 1) = $0 {
+                    return (170...285).contains(x) && (210...390).contains(y)
+                }
+                return false
+            }
         }
         XCTAssertTrue(tapped)
         // Type directly on the focused remote canvas. Check each edit before
