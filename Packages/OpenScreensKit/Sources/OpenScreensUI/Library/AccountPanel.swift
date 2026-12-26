@@ -755,6 +755,7 @@ struct AccountPanel: View {
         return ""
         #endif
     }()
+    @State private var editingServer = false
     @State private var server = AccountPanel.defaultServer
     @State private var register = false
     @State private var invitation = ""
@@ -964,24 +965,35 @@ struct AccountPanel: View {
                             .keyboardType(.emailAddress).textInputAutocapitalization(.never)
                             #endif
                         SecureField("密码（至少 12 个字符）", text: $password)
-                        TextField("账号服务地址", text: $server)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .keyboardType(.URL).textInputAutocapitalization(.never)
-                            #endif
-                        #if os(macOS)
-                        if local.available {
+                        if Self.defaultServer.hasPrefix("https://") && !editingServer && server == Self.defaultServer {
                             HStack {
-                                if server != "http://127.0.0.1:8787" {
-                                    Button("使用本机服务") { server = "http://127.0.0.1:8787" }
-                                        .accessibilityIdentifier("account.useLocal")
-                                }
-                                if Self.defaultServer.hasPrefix("https://"), server != Self.defaultServer {
-                                    Button("恢复预设地址") { server = Self.defaultServer }
-                                        .accessibilityIdentifier("account.usePreset")
-                                }
+                                Label(String(server.dropFirst(8)), systemImage: "network")
+                                    .font(.callout)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Button("更改") { editingServer = true }
+                                    .accessibilityIdentifier("account.editServer")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderless)
+                        } else {
+                            TextField("账号服务地址", text: $server)
+                                .autocorrectionDisabled()
+                                #if os(iOS)
+                                .keyboardType(.URL).textInputAutocapitalization(.never)
+                                #endif
+                            if Self.defaultServer.hasPrefix("https://") {
+                                Button("恢复预设地址") {
+                                    server = Self.defaultServer
+                                    editingServer = false
+                                }
+                                .accessibilityIdentifier("account.usePreset")
+                            }
+                        }
+                        #if os(macOS)
+                        if local.available && server != "http://127.0.0.1:8787" {
+                            Button("使用本机服务") { server = "http://127.0.0.1:8787" }
+                                .accessibilityIdentifier("account.useLocal")
+                                .buttonStyle(.bordered)
                         }
                         #endif
                         if register && server.lowercased().hasPrefix("https://") {

@@ -361,6 +361,35 @@ extension LibraryUITests {
         add(capture)
     }
 
+    func testAccountPreset() throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.presetcheck.") == true)
+        continueAfterFailure = false
+        app.launch()
+        let panel = app.buttons["account.devices"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 12))
+        panel.tap()
+        let edit = app.buttons["account.editServer"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        let address = app.textFields["账号服务地址"].firstMatch
+        XCTAssertFalse(address.exists)
+        edit.tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        XCTAssertEqual(address.value as? String, "https://sosoremote.tmuly.com")
+        let password = app.secureTextFields.firstMatch
+        let empty = password.value as? String
+        password.tap()
+        password.typeText("PresetTest123")
+        XCTAssertNotEqual(password.value as? String, empty)
+        address.tap()
+        address.typeText("x")
+        XCTAssertEqual(password.value as? String, empty)
+        let reset = app.buttons["account.usePreset"].firstMatch
+        if !reset.isHittable { app.swipeUp() }
+        reset.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        XCTAssertFalse(address.exists)
+    }
+
     func testAccountDirectory() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
         continueAfterFailure = false
