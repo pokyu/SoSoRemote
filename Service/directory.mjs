@@ -44,6 +44,8 @@ export function directory(file, clock = Date.now, tls) {
       device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, hostname TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS publications(
       device TEXT PRIMARY KEY REFERENCES lan_hosts(device) ON DELETE CASCADE, generation TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS responding_hosts(
+      host TEXT PRIMARY KEY REFERENCES publications(device) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS connection_tickets(
       fingerprint TEXT PRIMARY KEY,
       controller TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -56,6 +58,24 @@ export function directory(file, clock = Date.now, tls) {
     CREATE INDEX IF NOT EXISTS by_owner_expiry ON devices(owner, expires);
   `)
   const query = sql => db.prepare(sql)
+  // One authenticated long poll per published Mac. A controller waits only
+  // for the matching redemption, never for a later publication or login.
+  const inboxes = new Map()
+  const receipts = new Map()
+  function waitFor(map, key, res, milliseconds, generation) {
+    return new Promise(resolve => {
+      const finish = value => {
+        clearTimeout(timer)
+        res.off('close', cancel)
+        map.delete(key)
+        resolve(value)
+      }
+      const cancel = () => finish(null)
+      const timer = setTimeout(cancel, milliseconds)
+      res.once('close', cancel)
+      map.set(key, {generation, finish})
+    })
+  }
   const membership = owner => digest(JSON.stringify(
     query('SELECT id FROM devices WHERE owner=? ORDER BY id').all(owner).map(d => d.id)))
   // All mutations are synchronous after authentication. Publish one revision per change.
@@ -154,6 +174,8 @@ export function directory(file, clock = Date.now, tls) {
             query('INSERT OR REPLACE INTO lan_hosts VALUES(?,?)').run(me.id, body.hostname)
           }
           query('INSERT OR IGNORE INTO publications VALUES(?,?)').run(me.id, randomUUID())
+          if (body.responds === true) query('INSERT OR IGNORE INTO responding_hosts VALUES(?)').run(me.id)
+          else query('DELETE FROM responding_hosts WHERE host=?').run(me.id)
         } else query('DELETE FROM lan_hosts WHERE device=?').run(me.id)
       })
     } else if (route === 'POST /v1/devices/revoke-others') {
@@ -162,6 +184,12 @@ export function directory(file, clock = Date.now, tls) {
         requireValue(body.membership === membership(owner), 409)
         query('DELETE FROM devices WHERE owner=? AND id<>?').run(owner, me.id)
       })
+    } else if (route === 'GET /v1/tickets/inbox') {
+      const live = query(`SELECT generation FROM publications JOIN responding_hosts ON device=host
+        WHERE host=?`).get(me.id)
+      requireValue(live && me.presence > now && me.hosting, 404)
+      inboxes.get(me.id)?.finish(null)
+      return {ticket:await waitFor(inboxes, me.id, res, 9000, live.generation)}
     } else if (route === 'POST /v1/tickets/redeem') {
       requireValue(typeof body.ticket === 'string' && /^[A-Za-z0-9_-]{43}$/.test(body.ticket))
       // A wrong recipient cannot burn a valid ticket. Validation and consumption
@@ -176,20 +204,35 @@ export function directory(file, clock = Date.now, tls) {
         RETURNING controller AS controllerID, host AS hostID, generation`)
         .get(digest(body.ticket), me.id, now, now, now, now)
       requireValue(accepted, 404)
+      receipts.get(digest(body.ticket))?.finish(accepted)
       return accepted
-    } else if (route === 'POST /v1/resolve' || route === 'POST /v1/tickets') {
+    } else if (route === 'POST /v1/resolve' || route === 'POST /v1/tickets' || route === 'POST /v1/tickets/confirm') {
       requireValue(typeof body.deviceID === 'string')
       const host = query(`SELECT d.id, h.hostname, p.generation FROM devices d JOIN lan_hosts h ON h.device=d.id
         JOIN publications p ON p.device=d.id
         WHERE d.owner=? AND d.id=? AND d.id<>? AND d.platform='mac' AND d.hosting=1
         AND d.presence>? AND d.expires>?`).get(owner, body.deviceID.toLowerCase(), me.id, now, now)
       requireValue(host, 404)
-      if (route === 'POST /v1/tickets') {
+      const responds = !!query('SELECT 1 FROM responding_hosts WHERE host=?').get(host.id)
+      if (responds) host.responds = true
+      const confirm = route === 'POST /v1/tickets/confirm'
+      if (route === 'POST /v1/tickets' || confirm) {
+        const inbox = inboxes.get(host.id)
+        if (confirm) requireValue(responds && inbox?.generation === host.generation, 409)
         requireValue(typeof body.generation === 'string' && body.generation.toLowerCase() === host.generation, 404)
         const ticket = randomBytes(32).toString('base64url')
         query('DELETE FROM connection_tickets WHERE expires<=?').run(now)
         query(`INSERT OR REPLACE INTO connection_tickets(fingerprint,controller,host,generation,expires)
           VALUES(?,?,?,?,?)`).run(digest(ticket), me.id, host.id, host.generation, now + 20000)
+        if (confirm) {
+          const key = digest(ticket)
+          const receipt = waitFor(receipts, key, res, 8000)
+          inbox.finish(ticket)
+          const result = await receipt
+          if (!result) query('DELETE FROM connection_tickets WHERE fingerprint=?').run(key)
+          requireValue(result, 504)
+          return result
+        }
         return {ticket, hostID:host.id, controllerID:me.id, generation:host.generation}
       }
       return host
@@ -211,7 +254,8 @@ export function directory(file, clock = Date.now, tls) {
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
            // A lease capped by session expiry has no recoverable start time.
            lastSeenAt: presence < expires ? timestamp(presence - leaseMs) : null }))
-    return { accountID: owner, revision, devices, membership: membership(owner) }
+    return { accountID: owner, revision, devices, membership: membership(owner),
+      ticketInbox: !!query('SELECT 1 FROM responding_hosts WHERE host=?').get(me.id) }
   }
   const respond = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')

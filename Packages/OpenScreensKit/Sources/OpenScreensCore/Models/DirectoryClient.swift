@@ -76,9 +76,9 @@ public struct DirectoryClient: Sendable {
         return try await request(register ? "register" : "login", method: "POST", body: body)
     }
 
-    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil, hostname: String? = nil) async throws -> AccountSnapshot {
-        struct Presence: Encodable { let canHost: Bool; let hostname: String? }
-        let body = try heartbeat.map { try JSONEncoder().encode(Presence(canHost: $0, hostname: $0 ? hostname : nil)) }
+    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil, hostname: String? = nil, responds: Bool = false) async throws -> AccountSnapshot {
+        struct Presence: Encodable { let canHost: Bool; let hostname: String?; let responds: Bool }
+        let body = try heartbeat.map { try JSONEncoder().encode(Presence(canHost: $0, hostname: $0 ? hostname : nil, responds: $0 && responds)) }
         let result: AccountSnapshot = try await request(body == nil ? "devices" : "heartbeat",
             method: body == nil ? "GET" : "POST", session: session, body: body)
         guard result.accountID == session.accountID else { throw Failure.wrongAccount }
@@ -88,6 +88,7 @@ public struct DirectoryClient: Sendable {
     public struct Publication: Decodable, Sendable, Equatable {
         public let id: UUID
         public let hostname: String
+        public let responds: Bool?
         public let generation: UUID
     }
 
@@ -141,6 +142,33 @@ public struct DirectoryClient: Sendable {
         guard result.hostID == session.deviceID, result.controllerID != result.hostID
         else { throw URLError(.badServerResponse) }
         return result
+    }
+
+    public func answerNextTicket(session: DirectorySession) async throws -> AcceptedConnection? {
+        struct Inbox: Decodable { let ticket: String? }
+        let offer: Inbox = try await request("tickets/inbox", method: "GET", session: session)
+        try Task.checkCancellation()
+        guard let ticket = offer.ticket else { return nil }
+        return try await redeemTicket(ticket, session: session)
+    }
+
+    public func confirmHost(_ host: Publication, session: DirectorySession) async throws {
+        guard host.responds == true else { return }
+        let data = try JSONEncoder().encode(["deviceID": host.id, "generation": host.generation])
+        // During long-poll renewal only, allow time for the next listener.
+        for attempt in 0...4 {
+            try Task.checkCancellation()
+            do {
+                let result: AcceptedConnection = try await request("tickets/confirm", method: "POST",
+                                                                   session: session, body: data)
+                guard result.hostID == host.id, result.controllerID == session.deviceID,
+                      result.generation == host.generation else { throw URLError(.badServerResponse) }
+                return
+            } catch Failure.status(409) where attempt < 4 {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        throw URLError(.cannotConnectToHost)
     }
 
     // Only an already established session may retry its read-only check.

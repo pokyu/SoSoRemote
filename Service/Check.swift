@@ -148,6 +148,19 @@ import Foundation
             fatalError("Ticket reused")
         } catch DirectoryClient.Failure.status(404) {}
         print("Swift controller and host ticket exchange passed")
+        let listening = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local", responds: true)
+        precondition(listening.ticketInbox == true)
+        let responding = try await client.resolve(mac.deviceID, session: pad)
+        precondition(responding.responds == true)
+        async let received = client.answerNextTicket(session: mac)
+        try await client.confirmHost(responding, session: pad)
+        let answer = try await received
+        precondition(answer?.controllerID == pad.deviceID && answer?.generation == responding.generation)
+        do {
+            try await client.confirmHost(responding, session: pad)
+            fatalError("Missing listener was ignored")
+        } catch DirectoryClient.Failure.status(409) {}
+        print("Swift host and controller rendezvous passed")
         _ = try await client.snapshot(mac, heartbeat: false)
         do {
             _ = try await client.resolve(mac.deviceID, session: phone)

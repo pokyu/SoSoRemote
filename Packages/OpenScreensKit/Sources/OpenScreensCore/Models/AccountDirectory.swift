@@ -17,6 +17,7 @@ public struct AccountSnapshot: Codable, Sendable {
     public let revision: UInt64
     public let devices: [AccountDevice]
     public private(set) var membership: String? = nil
+    public private(set) var ticketInbox: Bool? = nil
 }
 
 /// Create a new directory on sign-in. Bind callbacks to that sign-in's

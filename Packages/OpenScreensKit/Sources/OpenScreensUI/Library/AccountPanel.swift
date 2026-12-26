@@ -29,6 +29,31 @@ final class DeviceAccount {
     var message: String?
     #if os(macOS)
     private let heartbeat = MacPublicationHeartbeat()
+    @ObservationIgnored private var inbox: Task<Void, Never>?
+
+    private func updateInbox(enabled: Bool, client: DirectoryClient, session: DirectorySession) {
+        guard enabled else {
+            inbox?.cancel()
+            inbox = nil
+            return
+        }
+        guard inbox == nil else { return }
+        inbox = Task { [weak self] in
+            while !Task.isCancelled, self?.publishing == true, self?.login?.session.deviceID == session.deviceID {
+                do {
+                    _ = try await client.answerNextTicket(session: session)
+                } catch DirectoryClient.Failure.status(401) {
+                    if !Task.isCancelled, self?.login?.session.deviceID == session.deviceID {
+                        self?.report(DirectoryClient.Failure.status(401))
+                    }
+                    return
+                } catch {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+            }
+        }
+    }
+
     private(set) var publishing = false {
         didSet {
             if publishing {
@@ -37,6 +62,8 @@ final class DeviceAccount {
                     await self.refresh(force: true)
                 }
             } else {
+                inbox?.cancel()
+                inbox = nil
                 heartbeat.stop()
                 setRestoreDiscovery(false)
             }
@@ -97,10 +124,14 @@ final class DeviceAccount {
         do {
             let client = try DirectoryClient(endpoint: login.server)
             let host = try await client.resolve(device.id, session: login.session)
+            try await client.confirmHost(host, session: login.session)
+            guard self.login?.session.deviceID == login.session.deviceID else { return nil }
             message = nil
             return Destination(publication: host, deviceID: login.session.deviceID, name: device.name)
         } catch DirectoryClient.Failure.status(404) {
             message = "设备已离线或停止共享，请刷新设备。"
+        } catch DirectoryClient.Failure.status(409), DirectoryClient.Failure.status(504) {
+            message = "目标 Mac 未响应，请检查被控端应用和网络后重试。"
         } catch { report(error) }
         return nil
     }
@@ -218,8 +249,12 @@ final class DeviceAccount {
             }
         }
         #endif
-        let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host)
         guard let id = directory?.sessionID else { return }
+        let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host, responds: host != nil)
+        guard directory?.sessionID == id else { return }
+        #if os(macOS)
+        updateInbox(enabled: publishing && host != nil && snapshot.ticketInbox == true, client: client, session: saved.session)
+        #endif
         apply(snapshot, sessionID: id)
         lastSync = Date()
         message = unavailable ? "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。" : nil

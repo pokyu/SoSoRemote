@@ -70,6 +70,20 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
     controllerID:pad.deviceID, hostID:mac.deviceID, generation:publication.generation
   }})
   assert.equal((await redeem()).status, 404)
+  const ready = await call('heartbeat', {canHost:true, hostname:'studio.local', responds:true}, mac.token)
+  assert.equal(ready.value.ticketInbox, true)
+  assert.equal((await call('tickets/inbox', null, pad.token)).status, 404)
+  const offer = call('tickets/inbox', null, mac.token)
+  const active = (await call('resolve', {deviceID:mac.deviceID}, pad.token)).value
+  assert.equal(active.responds, true)
+  const confirmation = call('tickets/confirm', {deviceID:mac.deviceID, generation:active.generation}, pad.token)
+  const delivered = (await offer).value
+  assert.ok(delivered.ticket)
+  assert.equal((await call('tickets/redeem', delivered, pad.token)).status, 404)
+  assert.equal((await call('tickets/redeem', delivered, mac.token)).status, 200)
+  assert.deepEqual(await confirmation, {status:200, value:{
+    controllerID:pad.deviceID, hostID:mac.deviceID, generation:active.generation
+  }})
   const dns = 'studio.tail-example.ts.net'
   assert.equal((await call('heartbeat', {canHost:true, hostname:dns}, mac.token)).status, 200)
   assert.equal((await call('resolve', {deviceID:mac.deviceID}, pad.token)).value.hostname, dns)

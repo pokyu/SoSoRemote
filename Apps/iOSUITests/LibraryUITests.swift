@@ -207,7 +207,7 @@ private struct SimulatedFace {
 extension LibraryUITests {
     private func directoryRequest(_ path: String, _ body: [String: Any]?, token: String? = nil) async throws -> [String: Any] {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:8787/v1/" + path)!)
-        request.httpMethod = body == nil ? "DELETE" : "POST"
+        request.httpMethod = path == "tickets/inbox" ? "GET" : (body == nil ? "DELETE" : "POST")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -308,7 +308,7 @@ extension LibraryUITests {
                                                       "platform": "mac", "name": "TestStudio"])
         let token = try XCTUnwrap(host["token"] as? String)
         let id = try XCTUnwrap(host["deviceID"] as? String)
-        _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local"], token: token)
+        _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local", "responds": true], token: token)
         // No refresh tap: the open panel must notice a new publication.
         XCTAssertTrue(app.staticTexts["TestStudio"].firstMatch.waitForExistence(timeout: 9))
         app.buttons["完成"].firstMatch.tap()
@@ -323,7 +323,15 @@ extension LibraryUITests {
         XCTAssertTrue(economical.waitForExistence(timeout: 5))
         economical.tap()
         XCTAssertTrue(economical.waitForNonExistence(timeout: 5))
+        let listener = Task { @MainActor in
+            let offer = try await self.directoryRequest("tickets/inbox", nil, token: token)
+            let ticket = try XCTUnwrap(offer["ticket"] as? String)
+            XCTAssertFalse(server.events.contains(.connected))
+            let accepted = try await self.directoryRequest("tickets/redeem", ["ticket": ticket], token: token)
+            XCTAssertEqual(accepted["hostID"] as? String, id)
+        }
         connect.tap()
+        try await listener.value
         let connected = await server.waitForEvents(timeout: .seconds(12)) { $0.contains(.connected) }
         guard connected else { return XCTFail("No RFB connection from account shortcut") }
         let canvas = app.descendants(matching: .any)
