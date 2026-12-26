@@ -72,6 +72,7 @@ else
         exit
     fi
     echo "install $6" >> calls
+    if [[ "$FAIL" == "once-$6" && $(grep -c "^install $6$" calls) == 1 ]]; then exit 1; fi
     if [[ "$FAIL" == reuse && "$6" == CC && $(cat current) == AA ]]; then exit 1; fi
     [[ "$FAIL" != "install-$6" ]]
 fi
@@ -209,6 +210,10 @@ app="$HOME/Library/Developer/Xcode/DerivedData/SoSoRemote-$DEVELOPMENT_TEAM/Buil
 mkdir -p "$app"
 echo sample > "$app/fixture"
 cache="$(dirname "$record")/Development-IPAs"
+check_run once-CC '1 2' $'s\ny' 0 'build CC,check CC,install CC,check CC,install AA,check CC,install CC' '' shared
+grep -q '安装成功 1 台，失败 1 台' output
+grep -q '安装成功 2 台，失败 0 台' output
+test -s "$cache/CC.ipa" && test -s "$cache/AA.ipa"
 check_run '' '1 2' s 0 'build CC,check CC,install CC,check CC,install AA' '' shared
 test -s "$cache/CC.ipa" && test -s "$cache/AA.ipa"
 unzip -p "$cache/AA.ipa" Payload/OpenScreens.app/fixture | cmp - "$app/fixture"

@@ -229,22 +229,31 @@ install_device() (
     touch "$work/verified"
     install_verified "$app" "$udid"
 )
-failed=0
-for udid in "${targets[@]}"; do
-    echo "正在为 $udid 准备安装"
-    set +e
-    install_device "$udid"
-    result=$?
-    set -e
-    if (( result != 0 )); then
-        echo "$udid 安装失败，请检查上方提示。"
-        failed=$((failed + 1))
-    else
-        echo "$udid 安装成功"
-    fi
+pending=("${targets[@]}")
+while true; do
+    failed=()
+    for udid in "${pending[@]}"; do
+        label=$(awk -v id="$udid" '$1 == id {print; exit}' "$work/targets")
+        echo "正在为 $label 准备安装"
+        # Keep errexit active inside the build subshell even when one device fails.
+        set +e
+        install_device "$udid"
+        result=$?
+        set -e
+        if (( result != 0 )); then
+            echo "$label 安装失败，请检查上方提示。"
+            failed+=("$udid")
+        else
+            echo "$label 安装成功"
+        fi
+    done
+    echo "安装成功 $((${#targets[@]} - ${#failed[@]})) 台，失败 ${#failed[@]} 台。"
+    (( ${#failed[@]} )) || break
+    echo '请确认失败设备已解锁、连接并信任此 Mac，或检查 Xcode 签名提示。'
+    read -r -p '只重试失败设备？[y/N] ' retry || exit 1
+    [[ "$retry" == [yY] ]] || exit 1
+    pending=("${failed[@]}")
 done
-echo "安装成功 $((${#targets[@]} - failed)) 台，失败 $failed 台。"
-(( failed == 0 )) || exit 1
 if [[ "$action" == [sS] ]]; then
     if ! (
         umask 077
