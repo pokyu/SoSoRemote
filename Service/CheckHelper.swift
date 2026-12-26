@@ -33,9 +33,12 @@ import Foundation
         let session = try await client.signIn(email: "test@example.org", password: password,
                                                name: "Local", platform: .mac, register: true, installation: installation)
         _ = try await client.rename(session.deviceID, name: "工作室", session: session)
+        var mobile: [(AccountDevice.Platform, UUID, DirectorySession)] = []
         for platform in [AccountDevice.Platform.iPhone, .iPad] {
-            _ = try await client.signIn(email: "test@example.org", password: password,
-                                        name: platform.rawValue, platform: platform, installation: UUID())
+            let id = UUID()
+            let login = try await client.signIn(email: "test@example.org", password: password,
+                                        name: platform.rawValue, platform: platform, installation: id)
+            mobile.append((platform, id, login))
         }
         helper.stop()
         try await wait { !helper.running }
@@ -48,6 +51,20 @@ import Foundation
         precondition(snapshot.devices.count == 3)
         let renewed = try await client.signIn(email: "test@example.org", password: password,
                                               name: "Local", platform: .mac, installation: installation)
+        precondition(renewed.deviceID != session.deviceID)
+        for (platform, id, previous) in mobile {
+            let login = try await client.signIn(email: "test@example.org", password: password,
+                                                name: platform.rawValue, platform: platform, installation: id)
+            precondition(login.deviceID != previous.deviceID)
+            do {
+                _ = try await client.snapshot(previous)
+                fatalError("Previous mobile login remained valid")
+            } catch DirectoryClient.Failure.status(401) {}
+            let visible = try await client.snapshot(login).devices
+            precondition(!visible.contains { $0.id == previous.deviceID || $0.id == session.deviceID })
+            precondition(visible.contains { $0.id == login.deviceID && $0.platform == platform })
+            precondition(visible.count == 3 && visible.contains { $0.id == renewed.deviceID && $0.name == "工作室" })
+        }
         let devices = try await client.snapshot(renewed).devices
         precondition(devices.count == 3)
         precondition(devices.filter { $0.platform == .mac }.map(\.name) == ["工作室"])
@@ -56,7 +73,7 @@ import Foundation
             _ = try await client.snapshot(session)
             fatalError("Old login remained valid after reinstall login")
         } catch DirectoryClient.Failure.status(401) {}
-        print("Three device records, Mac rename, login deduplication and token replacement passed")
+        print("Mac, iPhone and iPad login rotation, deduplication and shared Mac alias passed")
         helper.stop()
         try await wait { !helper.running }
         print("Local helper: launch, collision, restart, persistence, stop passed")

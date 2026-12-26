@@ -4,7 +4,10 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d); work=$(cd "$work" && pwd -P)
 trap 'if [ -d "$work/volume" ]; then hdiutil detach "$work/volume" || exit 1; fi; rm -rf "$work"' EXIT
 hdiutil attach -readonly -nobrowse -mountpoint "$work/volume" "$1"
-app="$work/volume/SoSoRemote.app"
+app="$work/Test Applications/SoSoRemote.app"
+mkdir -p "$work/Test Applications"
+ditto "$work/volume/SoSoRemote.app" "$app"
+cmp Service/directory.mjs "$app/Contents/Resources/directory.mjs"
 codesign --verify --deep --strict "$app"
 plist="$app/Contents/Info.plist"
 test "$(plutil -extract CFBundleDisplayName raw "$plist")" = SoSoRemote
