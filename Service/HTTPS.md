@@ -194,3 +194,5 @@ curl 默认使用系统信任的证书，内部测试时可通过 `--cacert` 指
 两段 TLS 终止于中继，服务可能读取载荷。尚未提供中继层端到端加密、原生客户端中继入口或桌面认证绑定。不得用这个原型传输私人桌面数据。正式上线前还需验证端到端身份、带宽配额、并发和断线恢复。运行 `bash check-compose.sh sosoremote.tmuly.com gateway` 可在本机验证通过网关的配对、拒绝、双向传输、撤销和防重用。
 
 在完整源码根目录运行 `bash scripts/check-native-relay.sh`，用临时 HTTPS 服务验证 Swift 客户端。测试证书只在测试进程中用于本机地址。控制端通过 `requestRelay` 发起申请。Mac 端只有向 `answerNextTicket` 提供明确的审批回调才会接收中继申请，默认仅处理直连。双方核对设备和共享版本后获得同一个短期授权。双方随后各自调用 `openRelay` 建立 TLS 通道。测试验证同一授权不能重复接入、双向字节传输和移除设备后两端断开。只传输合成数据，不传输桌面。
+
+在 macOS 上运行 `bash scripts/check-relay-desktop.sh` 可用仓库里的 RFB 引擎验证标准桌面协议。若已有 Xcode 依赖缓存，可把 `RELAY_CHECKOUTS` 指向该项目的 `SourcePackages/checkouts` 目录。测试在临时账户内建立两条独立会话，先核对模拟桌面传回的 2×2 像素、点击和按键，再检查超出缓冲区的读取、撤销时的不完整数据及关闭后的写入。无密码模拟服务仅存在于测试程序内。应用尚未开放真实桌面中继。

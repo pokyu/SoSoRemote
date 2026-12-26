@@ -72,6 +72,15 @@ enum RelayFixture {
             fatalError("Unexpected grant")
         } catch DirectoryClient.Failure.status(403) {}
 
+        #if SOSO_DESKTOP_TEST
+        let offer = Task { try await client.answerNextTicket(session: mac) { $0 == phone.deviceID } }
+        let request = try await client.requestRelay(host, session: phone)
+        let accepted = try await offer.value!
+        async let server = client.openRelay(accepted, session: mac)
+        async let viewer = client.openRelay(request, session: phone)
+        try await checkDesktop(server, viewer)
+        #endif
+
         let approved = Task { try await client.answerNextTicket(session: mac) { $0 == phone.deviceID } }
         let grant = try await client.requestRelay(host, session: phone)
         let answer = try await approved.value
@@ -95,9 +104,27 @@ enum RelayFixture {
         received.removeAll()
         while received.count < input.count { received.append(try await a.read()) }
         precondition(received == input)
+        #if SOSO_DESKTOP_TEST
+        let buffered = RelayDesktopConnection(b)
+        try await buffered.connect()
+        let large = Data(repeating: 0x5a, count: 3 * 1024 * 1024) + frame
+        async let transfer: Void = a.write(large)
+        try await Task.sleep(for: .milliseconds(150))
+        let drained = try await buffered.read(exactly: large.count)
+        try await transfer
+        precondition(drained == large)
+        try await a.write(Data([1,2,3]))
+        let partial = Task { try await buffered.read(exactly: 4) }
+        #endif
         try await client.remove(phone.deviceID, session: mac)
         let start = ContinuousClock.now
-        for stream in [a,b] {
+        #if SOSO_DESKTOP_TEST
+        try await checkTruncation(partial, buffered)
+        let streams = [a]
+        #else
+        let streams = [a,b]
+        #endif
+        for stream in streams {
             do { _ = try await stream.read(); fatalError("Stream still active") }
             catch { precondition(start.duration(to: .now) < .seconds(3)) }
         }

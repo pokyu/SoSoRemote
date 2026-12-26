@@ -43,12 +43,11 @@ extension DirectoryClient {
     }
 }
 
-/// Ordered bytes with one concurrent reader and writer. Cancellation closes both directions.
+/// Ordered bytes with one reader. Network.framework queues sends in submission order. Cancellation closes both directions.
 public actor RelayStream {
     private let connection: NWConnection
     private var pending = Data()
     private var reading = false
-    private var writing = false
 
     fileprivate init(_ connection: NWConnection) { self.connection = connection }
     deinit { connection.cancel() }
@@ -98,9 +97,6 @@ public actor RelayStream {
     }
 
     public func write(_ data: Data) async throws {
-        guard !writing else { throw URLError(.cannotLoadFromNetwork) }
-        writing = true
-        defer { writing = false }
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
