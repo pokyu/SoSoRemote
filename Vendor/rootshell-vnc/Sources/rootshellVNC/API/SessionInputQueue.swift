@@ -30,14 +30,18 @@ enum SessionInputEvent: Sendable, Equatable {
 }
 
 struct SessionInputQueue: Sendable {
-    private(set) var pending: [SessionInputEvent] = []
+    // The consumed prefix contains nil so large clipboard/file payloads
+    // are released immediately. Compact geometrically, never per keystroke.
+    private var storage: [SessionInputEvent?] = []
+    private var head = 0
 
-    var count: Int { pending.count }
-    var isEmpty: Bool { pending.isEmpty }
+    var count: Int { storage.count - head }
+    var isEmpty: Bool { head == storage.count }
+    var pending: [SessionInputEvent] { storage[head...].map { $0! } }
 
     mutating func enqueue(_ event: SessionInputEvent) {
-        guard let last = pending.last else {
-            pending.append(event)
+        guard case let .some(.some(last)) = storage.last else {
+            storage.append(event)
             return
         }
 
@@ -49,53 +53,63 @@ struct SessionInputQueue: Sendable {
             // Retain the first sample after a button transition so a delayed
             // drag still presses on the intended control. Thereafter only the
             // newest absolute position matters.
-            if pending.count >= 2,
-               case .pointer(let previousMask, _, _) = pending[pending.count - 2],
+            if count >= 2,
+               case .pointer(let previousMask, _, _) = storage[storage.count - 2],
                previousMask == newMask {
-                pending[pending.count - 1] = .pointer(
+                storage[storage.count - 1] = .pointer(
                     buttonMask: newMask,
                     x: newX,
                     y: newY)
             } else {
-                pending.append(event)
+                storage.append(event)
             }
 
         case let (.directTouch(a), .directTouch(b))
             where b.continues(a):
             // Keep the original press and coalesce only later moves.
-            if pending.count >= 2, case .directTouch(let previous) = pending[pending.count - 2],
+            if count >= 2, case .directTouch(let previous) = storage[storage.count - 2],
                a.continues(previous) {
-                pending[pending.count - 1] = event
+                storage[storage.count - 1] = event
             } else {
-                pending.append(event)
+                storage.append(event)
             }
 
         case let (.scroll(lastScroll), .scroll(newScroll)):
             if let merged = lastScroll.mergingQueuedContinuousSample(newScroll) {
-                pending[pending.count - 1] = .scroll(merged)
+                storage[storage.count - 1] = .scroll(merged)
             } else {
-                pending.append(event)
+                storage.append(event)
             }
 
         default:
             // Key transitions, button transitions, scroll lifecycle boundaries,
             // and clipboard and curtain messages are ordering barriers and are
             // never merged.
-            pending.append(event)
+            storage.append(event)
         }
     }
 
     mutating func dequeue() -> SessionInputEvent? {
-        guard !pending.isEmpty else { return nil }
-        return pending.removeFirst()
+        if storage.count == 1 { return storage.removeLast() }
+        guard let event = peek() else { return nil }
+        storage[head] = nil
+        head += 1
+        if isEmpty {
+            removeAll()
+        } else if head >= 64 && head >= count {
+            storage.removeFirst(head)
+            head = 0
+        }
+        return event
     }
 
     func peek() -> SessionInputEvent? {
-        pending.first
+        isEmpty ? nil : storage[head]
     }
 
     mutating func removeAll() {
-        pending.removeAll(keepingCapacity: true)
+        storage.removeAll(keepingCapacity: true)
+        head = 0
     }
 }
 
