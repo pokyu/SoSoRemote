@@ -13,6 +13,7 @@ services:
     environment:
       DIRECTORY_REGISTRATION: "${DIRECTORY_REGISTRATION:-invite}"
       DIRECTORY_RELAY: "${DIRECTORY_RELAY:-0}"
+      DIRECTORY_RELAY_MBPS: "${DIRECTORY_RELAY_MBPS:-0}"
       DIRECTORY_BIND: 0.0.0.0
       DIRECTORY_DB: /data/directory.sqlite
       DIRECTORY_TLS_CERT: /tls/fullchain.pem

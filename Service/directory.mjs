@@ -491,7 +491,7 @@ if (process.argv[1] && import.meta.main) {
     process.exit(0)
   }
   const { host, tls } = listenerOptions(process.env)
-  const relay = process.env.DIRECTORY_RELAY === '1' ? (await import('./relay.mjs')).relay() : undefined
+  const relay = process.env.DIRECTORY_RELAY === '1' ? (await import('./relay.mjs')).relay(Date.now, process.env.DIRECTORY_RELAY_MBPS) : undefined
   const server = directory(file, Date.now, tls, process.env.DIRECTORY_REGISTRATION, process.env.DIRECTORY_GATEWAY_IP, relay)
   server.on('error', error => {
     console.error(error.code)

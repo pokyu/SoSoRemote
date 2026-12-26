@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d /tmp/soso-compose.XXXXXXXX)
-export DIRECTORY_REGISTRATION=invite DIRECTORY_RELAY=1
+export DIRECTORY_REGISTRATION=invite DIRECTORY_RELAY=1 DIRECTORY_RELAY_MBPS=8
 export SERVICE_IP=127.0.0.1 SERVICE_NAME=${1:-localhost} SERVICE_DATA="$work/data" SERVICE_TLS="$work/tls"
 [[ "${#SERVICE_NAME}" -le 253 && "$SERVICE_NAME" =~ ^[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*$ && "$SERVICE_NAME" != wrong.invalid ]] || exit 2
 export SERVICE_UID=$(id -u) SERVICE_GID=$(id -g)

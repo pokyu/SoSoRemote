@@ -11,7 +11,7 @@ device=$(uuidgen)
 for phase in save restore cleared; do
     "$work/check" --discovery "$suite" "$account" "$device" "$phase"
 done
-SWIFT_DIRECTORY_CHECK="$work/check" node --test Service/directory.test.mjs Service/https.test.mjs Service/revalidation.test.mjs
+SWIFT_DIRECTORY_CHECK="$work/check" node --test Service/directory.test.mjs Service/https.test.mjs Service/revalidation.test.mjs Service/relay.test.mjs
 DIRECTORY_REGISTRATION=invite PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!
 for i in {1..100}; do

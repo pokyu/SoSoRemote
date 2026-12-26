@@ -1,7 +1,35 @@
 import {randomUUID} from 'node:crypto'
+import {Transform} from 'node:stream'
+
+// A shared schedule for each account and direction. Delaying the transform
+// callback applies backpressure instead of accumulating an unbounded queue.
+function paced(schedule, bytesPerMs) {
+  let timer
+  return new Transform({
+    highWaterMark: 16384,
+    transform(chunk, encoding, done) {
+      const now = performance.now()
+      // Allow 32 KiB of initial credit for small interactive updates.
+      const start = Math.max(schedule.next, now - 32768 / bytesPerMs)
+      schedule.next = start + chunk.length / bytesPerMs
+      const delay = schedule.next - now
+      if (delay < 1) return done(null, chunk)
+      timer = setTimeout(done, Math.ceil(delay), null, chunk)
+    },
+    destroy(error, done) {
+      clearTimeout(timer)
+      done(error)
+    }
+  })
+}
 
 // One paired stream per explicit grant. No destination address or dial-out.
-export function relay(clock = Date.now) {
+export function relay(clock = Date.now, rate = '0') {
+  if (!/^(0|[1-9][0-9]{0,3})$/.test(rate)) {
+    throw new Error('DIRECTORY_RELAY_MBPS must be an integer from 0 to 9999')
+  }
+  const bytesPerMs = Number(rate) * 125
+  const budgets = new Map()
   const grants = new Map()
   let valid, authenticate, changed
   function busy(host, generation) {
@@ -13,6 +41,11 @@ export function relay(clock = Date.now) {
   function drop(pair) {
     if (!grants.delete(pair.id)) return
     clearTimeout(pair.deadline)
+    for (const limiter of pair.limiters ?? []) limiter.destroy()
+    if (pair.limiters) {
+      const budget = budgets.get(pair.owner)
+      if (--budget.active === 0) budgets.delete(pair.owner)
+    }
     changed?.(pair.owner, pair.hostID)
     for (const socket of pair.sockets.values()) socket.destroy()
   }
@@ -62,13 +95,28 @@ export function relay(clock = Date.now) {
       pair.sockets.set(peer.id, socket)
       if (pair.sockets.size !== 2) return
       clearTimeout(pair.deadline)
-      const [a,b] = pair.sockets.values()
+      const a = pair.sockets.get(pair.hostID)
+      const b = pair.sockets.get(pair.controllerID)
       const capability = pair.keepalive ? 'X-Relay-Keepalive: 1\r\n' : ''
       for (const stream of [a,b]) {
         stream.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sosoremote-v1\r\n' + capability + '\r\n')
       }
-      a.pipe(b)
-      b.pipe(a)
+      if (!bytesPerMs) {
+        a.pipe(b)
+        b.pipe(a)
+        return
+      }
+      // Screen updates cannot consume the return path's input allowance.
+      const budget = budgets.get(pair.owner) ?? {
+        active: 0, screen: {next: -Infinity}, input: {next: -Infinity}
+      }
+      budget.active++
+      budgets.set(pair.owner, budget)
+      const screen = paced(budget.screen, bytesPerMs)
+      const input = paced(budget.input, bytesPerMs)
+      pair.limiters = [screen, input]
+      a.pipe(screen).pipe(b)
+      b.pipe(input).pipe(a)
     })
   }
   return {attach, issue, check, busy}
