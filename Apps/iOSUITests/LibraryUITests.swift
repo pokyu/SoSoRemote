@@ -323,7 +323,24 @@ extension LibraryUITests {
         try await Task.sleep(for: .seconds(3))
         XCTAssertFalse(desk.textFields.firstMatch.exists)
         let phone = UIDevice.current.userInterfaceIdiom == .phone
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // In portrait the iPhone's top controls shift the fitted picture down.
+        // The screen midpoint can land in the gutter above the third item.
+        let thirdRow: CGFloat = phone ? 0.54 : 0.5
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: thirdRow)).tap()
+        try await Task.sleep(for: .milliseconds(500))
+        // Sample the blank right side of the row. Selection changes white to mint.
+        let picture = try XCTUnwrap(desk.screenshot().image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(picture, in: CGRect(
+                x: -CGFloat(picture.width) * 0.8, y: -CGFloat(picture.height) * (1 - thirdRow),
+                width: CGFloat(picture.width), height: CGFloat(picture.height)))
+        }
+        XCTAssertGreaterThan(pixel[1], 225)
+        XCTAssertGreaterThan(Int(pixel[1]) - Int(pixel[0]), 7, "Third row did not receive focus")
         if phone {
             desk.typeText("设计")
             try await Task.sleep(for: .milliseconds(650))
@@ -335,7 +352,7 @@ extension LibraryUITests {
             try await Task.sleep(for: .milliseconds(400))
             desk.typeText("5:00")
             try await Task.sleep(for: .milliseconds(800))
-            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: thirdRow)).tap()
         }
         XCTAssertFalse(desk.textFields.firstMatch.exists)
         try await Task.sleep(for: .milliseconds(600))
