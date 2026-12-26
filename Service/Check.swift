@@ -103,7 +103,10 @@ import Foundation
                     fatalError("Unexpected service accepted")
                 } catch let error as URLError { precondition(error.code == .badServerResponse) }
             }
-            try await client.checkService()
+            let legacy = try await client.checkService()
+            precondition(legacy.registration == nil && legacy.relay == nil)
+            let closed = try await client.checkService()
+            precondition(closed.registration == "closed" && closed.relay == true)
             return
         }
         if CommandLine.arguments.contains("--revalidate") {
@@ -126,7 +129,8 @@ import Foundation
             print("Stalled revalidation stopped after", elapsed)
             return
         }
-        try await client.checkService()
+        let status = try await client.checkService()
+        if CommandLine.arguments.contains("--invite") { precondition(status.registration == "invite") }
         let invitation = CommandLine.arguments.contains("--invite") ? readLine() : nil
         let password = UUID().uuidString
         let macInstallation = UUID()

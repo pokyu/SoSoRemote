@@ -76,6 +76,8 @@ async function call(path, body, token, expected = 200, extra = {}) {
   return JSON.parse(data)
 }
 const replacement = 'changed-local-test'
+const {verifyStatus} = await import('./check-public.mjs')
+assert.equal(verifyStatus(await call('status'), true), '注册需要邀请码 · 服务端已开启中继')
 if (mode === 'register') {
   const mac = await call('register',{...form, invitation:readFileSync(file+'.invite','utf8').trim()})
   writeFileSync(file,JSON.stringify(mac))

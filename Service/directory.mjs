@@ -205,7 +205,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     requireValue(body && typeof body === 'object' && !Array.isArray(body))
     if (route === 'GET /v1/status') {
       query('SELECT 1 FROM accounts LIMIT 1').get()
-      return { service: 'SoSoRemote-Directory', api: 1 }
+      return { service: 'SoSoRemote-Directory', api: 1, registration, relay: Boolean(relay) }
     }
     let now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {

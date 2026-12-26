@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {verifyStatus} from './check-public.mjs'
 import assert from 'node:assert/strict'
 import { request } from 'node:https'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -55,7 +56,7 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
     })
   }
   await assert.rejects(call('devices', null, null, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' })
-  assert.deepEqual(await call('status'), {status:200, value:{service:'SoSoRemote-Directory', api:1}})
+  assert.deepEqual(await call('status'), {status:200, value:{service:'SoSoRemote-Directory', api:1, registration:'invite', relay:false}})
   const form = { email:'tls@example.org', password:'local-test-password', platform:'mac', name:'Studio' }
   assert.equal((await call('register', form)).status, 403)
   const invitation = execFileSync(process.execPath, [fileURLToPath(new URL('./directory.mjs', import.meta.url)), 'invite'],
@@ -93,4 +94,15 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
   assert.equal((await call('resolve', {deviceID:mac.deviceID}, pad.token)).value.hostname, dns)
   assert.equal((await call('devices/' + mac.deviceID, null, pad.token)).status, 200)
   assert.equal((await call('devices', null, mac.token)).status, 401)
+})
+
+test('strict deployment check requires invitation and relay support together', () => {
+  const legacy = {service:'SoSoRemote-Directory',api:1}
+  assert.match(verifyStatus(legacy), /未知/)
+  for (const registration of ['closed','open',undefined]) {
+    assert.throws(() => verifyStatus({...legacy,registration,relay:true},true), /邀请/)
+  }
+  for (const relay of [false,undefined,'true']) {
+    assert.throws(() => verifyStatus({...legacy,registration:'invite',relay},true), /中继/)
+  }
 })

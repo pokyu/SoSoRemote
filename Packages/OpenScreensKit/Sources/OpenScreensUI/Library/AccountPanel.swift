@@ -1248,11 +1248,13 @@ private struct DirectoryProbe: View {
     let server: String
     @State private var checking = false
     @State private var response: String?
+    @State private var capabilities: String?
     @State private var success = false
 
     var body: some View {
         Button {
             response = nil
+            capabilities = nil
             checking = true
         } label: {
             HStack {
@@ -1267,7 +1269,18 @@ private struct DirectoryProbe: View {
             success = false
             do {
                 let endpoint = try DirectoryClient.loginEndpoint(server)
-                try await DirectoryClient(endpoint: endpoint).checkService()
+                let status = try await DirectoryClient(endpoint: endpoint).checkService()
+                var details: [String] = []
+                switch status.registration {
+                case "invite": details.append("注册需要邀请码")
+                case "closed": details.append("暂停注册，已有账号可登录")
+                case "open": details.append("开放注册")
+                default: break
+                }
+                if let relay = status.relay {
+                    details.append(relay ? "服务端已开启中继" : "服务端未开启中继")
+                }
+                capabilities = details.isEmpty ? nil : details.joined(separator: " · ")
                 success = true
                 response = "账号服务可用"
             } catch DirectoryClient.Failure.invalidEndpoint {
@@ -1291,6 +1304,9 @@ private struct DirectoryProbe: View {
         }
         if let response {
             Text(response).font(.footnote).foregroundStyle(success ? Color.green : Color.orange)
+            if let capabilities {
+                Text(capabilities).font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 }

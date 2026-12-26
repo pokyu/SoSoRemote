@@ -51,7 +51,7 @@ test('directory probe uses no credentials and distinguishes legacy, redirected a
   skip: !process.env.SWIFT_DIRECTORY_CHECK, timeout: 10000
 }, async t => {
   const replies = [401, 404, 302, {service:'other',api:1}, {service:'SoSoRemote-Directory',api:2},
-    {service:'SoSoRemote-Directory',api:1}]
+    {service:'SoSoRemote-Directory',api:1}, {service:'SoSoRemote-Directory',api:1,registration:'closed',relay:true}]
   const server = createServer(async (req, res) => {
     assert.equal(req.method, 'GET')
     assert.equal(req.url, '/v1/status')

@@ -132,12 +132,20 @@ public struct DirectoryClient: Sendable {
         return reply.publicKey
     }
 
-    public func checkService() async throws {
-        struct Status: Decodable { let service: String; let api: Int }
-        let result: Status = try await request("status", method: "GET")
+    public struct ServiceStatus: Decodable, Sendable {
+        let service: String
+        let api: Int
+        public let registration: String?
+        public let relay: Bool?
+    }
+
+    @discardableResult
+    public func checkService() async throws -> ServiceStatus {
+        let result: ServiceStatus = try await request("status", method: "GET")
         guard result.service == "SoSoRemote-Directory", result.api == 1 else {
             throw URLError(.badServerResponse)
         }
+        return result
     }
 
     public func signIn(email: String, password: String, name: String, platform: AccountDevice.Platform,

@@ -393,6 +393,10 @@ extension LibraryUITests {
         local.tap()
         XCTAssertTrue(address.waitForExistence(timeout: 4))
         XCTAssertEqual(address.value as? String, "http://127.0.0.1:8787")
+        let check = app.buttons["检查账号服务"].firstMatch
+        if !check.isHittable { app.swipeUp() }
+        check.tap()
+        XCTAssertTrue(app.staticTexts["开放注册 · 服务端未开启中继"].firstMatch.waitForExistence(timeout: 6))
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         if phone {
             _ = try await directoryRequest("register", ["email": "preset@example.org", "password": "TemporaryTest123",
