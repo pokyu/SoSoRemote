@@ -256,7 +256,8 @@ extension LibraryUITests {
         let token = try XCTUnwrap(host["token"] as? String)
         let id = try XCTUnwrap(host["deviceID"] as? String)
         _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local"], token: token)
-        app.buttons["刷新设备"].firstMatch.tap()
+        // No refresh tap: the open panel must notice a new publication.
+        XCTAssertTrue(app.staticTexts["TestStudio"].firstMatch.waitForExistence(timeout: 9))
         let connect = app.buttons["连接"].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
         connect.tap()

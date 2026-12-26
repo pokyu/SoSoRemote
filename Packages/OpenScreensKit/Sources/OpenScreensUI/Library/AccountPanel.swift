@@ -166,6 +166,22 @@ final class DeviceAccount {
         message = unavailable ? "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。" : nil
     }
 
+    // A visible panel can read more often than we publish presence. Avoid
+    // disabling controls or overwriting a newer session during a slow read.
+    func readDevices() async {
+        guard !busy, let login, let id = directory?.sessionID else { return }
+        do {
+            let client = try DirectoryClient(endpoint: login.server)
+            let snapshot = try await client.snapshot(login.session)
+            guard !Task.isCancelled, !busy else { return }
+            directory?.apply(snapshot, sessionID: id)
+        } catch {
+            guard !Task.isCancelled, !busy, directory?.sessionID == id else { return }
+            // The regular heartbeat reports connectivity errors and retries.
+            if case DirectoryClient.Failure.status(401) = error { report(error) }
+        }
+    }
+
     func refresh(force: Bool = false) async {
         guard let login, !busy, force || Date().timeIntervalSince(lastSync ?? .distantPast) >= 14 else { return }
         busy = true
@@ -207,6 +223,7 @@ final class DeviceAccount {
 
 struct AccountPanel: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     let account: DeviceAccount
     let connect: (DeviceAccount.Destination) -> Void
     @State private var email = ""
@@ -335,6 +352,13 @@ struct AccountPanel: View {
             .formStyle(.grouped)
             .disabled(account.busy)
             .navigationTitle("账号与设备")
+            .task(id: phase == .active ? account.directory?.sessionID : nil) {
+                guard phase == .active, account.login != nil else { return }
+                while !Task.isCancelled {
+                    await account.readDevices()
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
