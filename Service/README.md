@@ -33,6 +33,12 @@ scripts/build-local-mac.sh /tmp/SoSoRemote.dmg
 scripts/check-local-mac.sh /tmp/SoSoRemote.dmg
 ```
 
+## 连接前确认网络
+
+设备库的在线 Mac 卡片和账号面板显示 Mac 发布的网络类型。局域网连接需要两端在同一局域网，Tailscale 连接需要两端在同一私有网络且能解析 MagicDNS。标签只反映 Mac 的发现设置，不保证控制端此刻能连通。旧服务未提供网络类型时，卡片继续显示“账号在线”。
+
+设备列表只返回网络类型，连接时才解析目标主机名。客户端不会自动改用另一种网络。切换网络时需要先在 Mac 关闭发现，选择新的网络方式后重新开启。原连接会结束，重新连接后使用新地址。
+
 ## 跨设备联调
 
 请参考 [HTTPS 账号服务部署](HTTPS.md)。

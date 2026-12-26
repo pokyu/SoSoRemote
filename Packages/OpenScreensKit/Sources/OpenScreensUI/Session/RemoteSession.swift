@@ -179,6 +179,7 @@ public final class RemoteSession: Identifiable {
     private var credentialPrompt: CredentialPrompt?
     private var hostKeyPrompt: HostKeyPrompt?
     private var sessionChoicePrompt: SessionChoicePrompt?
+    var accountNetwork: AccountDevice.Network?
     private var failureMessage: String?
     /// Set while a magic packet is on its way and the computer is given time
     /// to wake.
@@ -884,7 +885,7 @@ public final class RemoteSession: Identifiable {
                     // the user's language. What it kept of the error says so
                     // in any.
                     self.failureMessage = self.identityFailure
-                        ?? Self.describe(error, timedOut: self.engine.lastError == .timeout)
+                        ?? Self.describe(error, timedOut: self.engine.lastError == .timeout, network: self.accountNetwork)
                 }
             }
         }
@@ -2701,10 +2702,21 @@ public final class RemoteSession: Identifiable {
     /// - Parameter timedOut: Whether the engine gave up waiting for the
     ///   computer, which its own words for it say in the user's language
     ///   and so cannot be looked for in them.
-    private static func describe(_ error: any Error, timedOut: Bool) -> String {
+    private static func describe(_ error: any Error, timedOut: Bool, network: AccountDevice.Network?) -> String {
         if let error = error as? VNCError {
             switch error {
             case .connectionFailed(let detail):
+                if let network {
+                    if detail.localizedCaseInsensitiveContains("refused") {
+                        return "Mac 拒绝了连接，请检查系统设置中的屏幕共享和允许访问的用户。"
+                    }
+                    if timedOut || ["timed out", "unreachable", "no route to host", "could not resolve",
+                                    "hostname could not be found", "nodename nor servname"].contains(where: {
+                        detail.localizedCaseInsensitiveContains($0)
+                    }) {
+                        return "无法通过" + network.label + "连接 Mac。" + network.advice
+                    }
+                }
                 if detail.localizedCaseInsensitiveContains("refused") {
                     return String(localized: "The computer refused the connection. Check that Screen Sharing or its VNC server is turned on, and that the port is right.")
                 }

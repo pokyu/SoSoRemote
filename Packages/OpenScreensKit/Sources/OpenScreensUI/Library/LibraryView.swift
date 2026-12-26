@@ -936,6 +936,14 @@ private struct EmptyLibraryView: View {
     }
 }
 
+private extension AccountDevice {
+    var connectionSubtitle: String {
+        let route = network?.label ?? "账号在线"
+        return "\(route) · \(displayCode)"
+    }
+    var connectionLabel: String { "连接 \(name) \(connectionSubtitle)" }
+}
+
 /// A shortcut to published hosts. Only the device ID enters the lookup.
 /// The session manager rechecks the login and monitors revocation.
 private struct AccountMacStrip: View {
@@ -977,7 +985,7 @@ private struct AccountMacStrip: View {
                                         Text(device.name).font(.headline).lineLimit(1)
                                         HStack(spacing: 5) {
                                             Circle().fill(.green).frame(width: 6, height: 6)
-                                            Text("账号在线 · " + device.displayCode)
+                                            Text(device.connectionSubtitle)
                                                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                                         }
                                     }
@@ -992,7 +1000,7 @@ private struct AccountMacStrip: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(account.busy)
-                            .accessibilityLabel("连接 " + device.name + " " + device.displayCode)
+                            .accessibilityLabel(device.connectionLabel)
                             .accessibilityIdentifier("account.connect." + device.id.uuidString)
                             .contextMenu {
                                 if let login = account.login {

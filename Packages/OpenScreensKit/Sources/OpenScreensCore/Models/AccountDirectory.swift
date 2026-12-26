@@ -3,6 +3,17 @@ import Foundation
 /// Server-owned membership and presence. No passwords or connection grants.
 public struct AccountDevice: Codable, Equatable, Identifiable, Sendable {
     public enum Platform: String, Codable, Sendable { case mac, iPhone, iPad }
+    public enum Network: String, Sendable { case lan, tailscale }
+    // Decode the hint as a string so future network types cannot break login.
+    public private(set) var networkHint: String? = nil
+    private enum CodingKeys: String, CodingKey {
+        case id, name, platform, canHost, onlineUntil, lastSeenAt, pictureKey
+        case networkHint = "network"
+    }
+    public var network: Network? {
+        guard canHost, platform == .mac, let networkHint else { return nil }
+        return Network(rawValue: networkHint)
+    }
     public let id: UUID
     public let name: String
     public let platform: Platform

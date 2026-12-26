@@ -554,6 +554,16 @@ private struct AccountPasswordSheet: View {
     }
 }
 
+extension AccountDevice.Network {
+    var label: String { self == .lan ? "局域网" : "Tailscale" }
+    var advice: String {
+        switch self {
+        case .lan: "请确认两端在同一局域网，已允许本地网络访问，并检查 Mac 是否已唤醒并开启屏幕共享。"
+        case .tailscale: "请确认两端已连接同一个 Tailscale 网络，MagicDNS 可用，且 Mac 已唤醒并开启屏幕共享。"
+        }
+    }
+}
+
 /// Each visible entry point owns its lookup. Leaving it cancels the request
 /// and prevents a late response from opening a desktop in another context.
 @MainActor @Observable
@@ -743,6 +753,10 @@ struct AccountPanel: View {
                                                      ? (device.canHost ? "已开启发现" : "未开启发现")
                                                      : "仅控制端")
                                                     .foregroundStyle(.secondary).font(.caption2)
+                                            }
+                                            if online && !account.statusUnconfirmed, let network = device.network {
+                                                Label(network.label, systemImage: network == .lan ? "network" : "lock.shield")
+                                                    .font(.caption2).foregroundStyle(.secondary)
                                             }
                                             if !account.statusUnconfirmed, !online, let seen = device.lastSeenAt {
                                                 Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))

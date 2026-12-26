@@ -418,6 +418,11 @@ extension LibraryUITests {
         let connect = app.buttons["account.connect." + id.uppercased()].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
         XCTAssertTrue(connect.label.contains("TestStudio"))
+        XCTAssertTrue(connect.label.contains("局域网"))
+        _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "studio.example.ts.net", "responds": true], token: token)
+        let privateCard = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Tailscale")).firstMatch
+        XCTAssertTrue(privateCard.waitForExistence(timeout: 8))
+        XCTAssertTrue(connect.label.contains("Tailscale"))
         // The library must notice both withdrawal and republication without opening the panel.
         _ = try await directoryRequest("heartbeat", ["canHost": false], token: token)
         XCTAssertTrue(connect.waitForNonExistence(timeout: 8))

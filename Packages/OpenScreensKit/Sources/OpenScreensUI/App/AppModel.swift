@@ -589,6 +589,8 @@ public final class SessionManager {
         #endif
         let preset = AccountPicturePreset.load(account: login.session.accountID, device: device)
         let session = openTemporary(target, picture: preset, accountSession: true)
+        // The validated publication is authoritative even if the visible card is stale.
+        session.accountNetwork = publication.hostname.hasSuffix(".ts.net") ? .tailscale : .lan
         let expectedHost = target.host, expectedPort = target.port
         let controller = destination.deviceID
         session.engine.authorizeConnection = { host, port in

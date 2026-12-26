@@ -205,7 +205,12 @@ import Foundation
         {"id":"\(mac.deviceID)","platform":"mac","name":"Studio","canHost":true,"onlineUntil":0}
         """.utf8)
         let oldDevice = try JSONDecoder().decode(AccountDevice.self, from: legacy)
-        precondition(oldDevice.lastSeenAt == nil && oldDevice.id == mac.deviceID)
+        precondition(oldDevice.lastSeenAt == nil && oldDevice.id == mac.deviceID && oldDevice.network == nil)
+        let future = Data("""
+        {"id":"\(mac.deviceID)","platform":"mac","name":"Studio","canHost":true,"onlineUntil":0,"network":"future"}
+        """.utf8)
+        let futureDevice = try JSONDecoder().decode(AccountDevice.self, from: future)
+        precondition(futureDevice.network == nil)
         let renamed = try await client.rename(mac.deviceID, name: "办公室 Mac", session: phone)
         guard let observed = try await client.changes(pad, since: directory.revision) else {
             fatalError("Missed remote rename")
@@ -232,6 +237,8 @@ import Foundation
             } catch DirectoryClient.Failure.status(400) {}
         }
         _ = try await client.snapshot(mac, heartbeat: true, hostname: privateHost)
+        let advertised = try await client.snapshot(pad)
+        precondition(advertised.devices.first { $0.id == mac.deviceID }?.network == .tailscale)
         let route = try await client.resolve(mac.deviceID, session: pad)
         precondition(route.hostname == privateHost && route.generation != unchanged.generation)
         _ = try await client.snapshot(mac, heartbeat: true, hostname: privateHost)
@@ -264,6 +271,8 @@ import Foundation
         precondition(closed.count == 2 && Set(closed) == [first, second])
         let returned = try await client.snapshot(mac, heartbeat: true, hostname: privateHost)
         precondition(directory.apply(returned, sessionID: directory.sessionID))
+        precondition(withdrawn.devices.first { $0.id == mac.deviceID }?.network == nil)
+        precondition(both.devices.first { $0.id == otherMac.deviceID }?.network == .lan)
         let resumedSession = watch(mac.deviceID)
         precondition(!directory.apply(withdrawn, sessionID: directory.sessionID))
         registry.reconcile(directory)
