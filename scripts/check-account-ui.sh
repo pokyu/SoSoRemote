@@ -9,19 +9,30 @@ bundle="dev.pokyu.accountcheck.run$(uuidgen | tr -d '-')"
 echo "Test logs: $work"
 DIRECTORY_DB="$work/db" node Service/directory.mjs > "$work/service.log" &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+cleanup() {
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+    for target in "$phone" "$pad"; do xcrun simctl uninstall "$target" "$bundle" >/dev/null 2>&1 || true; done
+}
+trap cleanup EXIT
 for i in {1..100}; do
     grep -q '^Directory listening on 127.0.0.1:8787$' "$work/service.log" && break
     sleep .05
 done
 grep -q '^Directory listening on 127.0.0.1:8787$' "$work/service.log"
-for id in "$phone" "$pad"; do
-    kill -0 "$pid"
+run_case() {
+    local id=$1 name=$2
     xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Debug \
         -destination "platform=iOS Simulator,id=$id" -jobs 6 ARCHS=arm64 \
-        OPENSCREENS_BUNDLE_ID="$bundle" -only-testing:'OpenScreens iOS UITests/LibraryUITests/testAccountDirectory' \
-        test > "$work/$id.log" 2>&1
-    grep 'testAccountDirectory.*passed (' "$work/$id.log"
-    xcrun simctl uninstall "$id" "$bundle"
-done
+        OPENSCREENS_BUNDLE_ID="$bundle" -only-testing:"OpenScreens iOS UITests/LibraryUITests/$name" \
+        test > "$work/$id-$name.log" 2>&1
+    grep "$name.*passed (" "$work/$id-$name.log"
+}
+run_case "$phone" testAccountDirectory
+run_case "$pad" testAccountDirectory
 test "$(sqlite3 -readonly "$work/db" 'SELECT count(*) FROM devices')" = 0
+run_case "$phone" testRevokedPhoneReturns
+kill "$pid"
+wait "$pid" || true
+pid=''
+run_case "$phone" testOfflineSignOut
+test "$(sqlite3 -readonly "$work/db" 'SELECT count(*) FROM devices')" = 1

@@ -122,7 +122,16 @@ final class DeviceAccount {
         #endif
     }
 
+    private(set) var failedSignOut: UUID?
+
+    func forgetLocalLogin(_ deviceID: UUID) {
+        guard !busy, failedSignOut == deviceID, login?.session.deviceID == deviceID else { return }
+        clear()
+        if storageAvailable { message = "本机已退出。请在其他已登录设备上检查并移除原设备记录。" }
+    }
+
     private func clear() {
+        failedSignOut = nil
         let status = SecItemDelete(query as CFDictionary)
         #if os(macOS)
         publishing = false
@@ -260,7 +269,10 @@ final class DeviceAccount {
             catch DirectoryClient.Failure.status(404) {}
             if id == login.session.deviceID { clear() }
             else { try await sync(login) }
-        } catch { report(error) }
+        } catch {
+            report(error)
+            if self.login?.session.deviceID == id { failedSignOut = id }
+        }
     }
 }
 
@@ -285,6 +297,7 @@ struct AccountPanel: View {
     @State private var register = false
     @State private var editingDevice: AccountDevice?
     @State private var removal: AccountDevice?
+    @State private var confirmForget = false
 
     var body: some View {
         NavigationStack {
@@ -378,6 +391,17 @@ struct AccountPanel: View {
                     }
                     Button("退出登录并移除本机", role: .destructive) {
                         Task { await account.remove(login.session.deviceID) }
+                    }
+                    if account.failedSignOut == login.session.deviceID {
+                        Button("仅在本机退出", role: .destructive) { confirmForget = true }
+                            .confirmationDialog("仅清除本机登录？", isPresented: $confirmForget,
+                                                titleVisibility: .visible) {
+                                Button("清除本机登录", role: .destructive) {
+                                    account.forgetLocalLogin(login.session.deviceID)
+                                }
+                            } message: {
+                                Text("无法确认服务端已移除此设备。清除本机登录后，请在其他已登录设备上移除原设备记录。")
+                            }
                     }
                 } else {
                     Section {

@@ -215,6 +215,57 @@ extension LibraryUITests {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    private func openAccountPanel() {
+        app.launch()
+        let button = app.buttons["account.devices"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        button.tap()
+    }
+
+    func testRevokedPhoneReturns() throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
+        continueAfterFailure = false
+        openAccountPanel()
+        XCTAssertTrue(app.staticTexts["登录已失效，请重新登录。"].firstMatch.waitForExistence(timeout: 8))
+        app.terminate()
+        openAccountPanel()
+        let email = app.textFields["邮箱"].firstMatch
+        XCTAssertTrue(email.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["登录已失效，请重新登录。"].firstMatch.exists)
+        email.tap()
+        email.typeText("ui@example.org")
+        let password = app.secureTextFields.firstMatch
+        password.tap()
+        password.typeText("TemporaryTest123")
+        let name = app.textFields["本机名称"].firstMatch
+        name.tap()
+        name.typeText("OfflinePhone")
+        let submit = app.buttons["登录并加入本机"].firstMatch
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["OfflinePhone"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["仅在本机退出"].firstMatch.exists)
+    }
+
+    func testOfflineSignOut() throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
+        continueAfterFailure = false
+        openAccountPanel()
+        let logout = app.buttons["退出登录并移除本机"].firstMatch
+        XCTAssertTrue(logout.waitForExistence(timeout: 8))
+        logout.tap()
+        let local = app.buttons["仅在本机退出"].firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 8))
+        local.tap()
+        app.buttons["清除本机登录"].firstMatch.tap()
+        let email = app.textFields["邮箱"].firstMatch
+        XCTAssertTrue(email.waitForExistence(timeout: 6))
+        app.terminate()
+        openAccountPanel()
+        XCTAssertTrue(email.waitForExistence(timeout: 6))
+        XCTAssertFalse(logout.exists)
+    }
+
     func testAccountDirectory() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
         continueAfterFailure = false
