@@ -41,3 +41,30 @@ test('Swift session checks recover from outages but fail closed on revocation', 
   assert.equal(code, 0)
   assert.equal(requests, replies.length)
 })
+
+test('directory probe uses no credentials and distinguishes legacy, redirected and unrelated services', {
+  skip: !process.env.SWIFT_DIRECTORY_CHECK, timeout: 10000
+}, async t => {
+  const replies = [401, 404, 302, {service:'other',api:1}, {service:'SoSoRemote-Directory',api:2},
+    {service:'SoSoRemote-Directory',api:1}]
+  const server = createServer(async (req, res) => {
+    assert.equal(req.method, 'GET')
+    assert.equal(req.url, '/v1/status')
+    assert.equal(req.headers.authorization, undefined)
+    assert.equal(req.headers.cookie, undefined)
+    for await (const chunk of req) assert.equal(chunk.length, 0)
+    const reply = replies.shift()
+    if (reply === 302) res.setHeader('Location', '/unexpected')
+    res.statusCode = typeof reply === 'number' ? reply : 200
+    res.end(JSON.stringify(reply))
+  }).listen(0, '127.0.0.1')
+  t.after(() => { server.close(); server.closeAllConnections() })
+  await once(server, 'listening')
+  const child = spawn(process.env.SWIFT_DIRECTORY_CHECK, [
+    'http://127.0.0.1:' + server.address().port, '--probe'
+  ], {stdio:'inherit'})
+  t.after(() => child.kill())
+  const [code] = await once(child, 'exit')
+  assert.equal(code, 0)
+  assert.equal(replies.length, 0)
+})

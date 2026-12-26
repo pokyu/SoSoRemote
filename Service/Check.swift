@@ -56,14 +56,29 @@ import Foundation
         let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
         if CommandLine.arguments.contains("--expect-untrusted") {
             do {
-                _ = try await client.signIn(email: "tls@example.org", password: UUID().uuidString,
-                                            name: "Test", platform: .iPhone)
+                try await client.checkService()
                 fatalError("Untrusted server accepted")
             } catch let error as URLError {
                 guard [.serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
                        .secureConnectionFailed].contains(error.code) else { throw error }
             }
             print("Swift rejected test-only certificate")
+            return
+        }
+        if CommandLine.arguments.contains("--probe") {
+            for status in [401, 404, 302] {
+                do {
+                    try await client.checkService()
+                    fatalError("Unexpected status accepted")
+                } catch DirectoryClient.Failure.status(let actual) { precondition(actual == status) }
+            }
+            for _ in 0..<2 {
+                do {
+                    try await client.checkService()
+                    fatalError("Unexpected service accepted")
+                } catch let error as URLError { precondition(error.code == .badServerResponse) }
+            }
+            try await client.checkService()
             return
         }
         if CommandLine.arguments.contains("--revalidate") {
@@ -86,6 +101,7 @@ import Foundation
             print("Stalled revalidation stopped after", elapsed)
             return
         }
+        try await client.checkService()
         let password = UUID().uuidString
         func join(_ platform: AccountDevice.Platform) async throws -> DirectorySession {
             try await client.signIn(email: "test@example.org", password: password, name: platform.rawValue,

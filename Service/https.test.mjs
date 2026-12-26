@@ -55,6 +55,7 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
     })
   }
   await assert.rejects(call('devices', null, null, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' })
+  assert.deepEqual(await call('status'), {status:200, value:{service:'SoSoRemote-Directory', api:1}})
   const form = { email:'tls@example.org', password:'local-test-password', platform:'mac', name:'Studio' }
   const mac = (await call('register', form)).value
   const pad = (await call('login', {...form, platform:'iPad', name:'Tablet'})).value

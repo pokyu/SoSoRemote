@@ -172,10 +172,7 @@ final class DeviceAccount {
         busy = true
         defer { busy = false }
         do {
-            guard let url = URL(string: server) else { throw DirectoryClient.Failure.invalidEndpoint }
-            #if os(iOS) && !targetEnvironment(simulator)
-            guard url.scheme == "https" else { throw DirectoryClient.Failure.invalidEndpoint }
-            #endif
+            let url = try DirectoryClient.loginEndpoint(server)
             let client = try DirectoryClient(endpoint: url)
             #if os(macOS)
             let platform = AccountDevice.Platform.mac
@@ -479,6 +476,7 @@ struct AccountPanel: View {
                             #if os(iOS)
                             .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
+                        DirectoryProbe(server: server).id(server)
                     } footer: {
                         #if os(iOS) && !targetEnvironment(simulator)
                         Text("请核对与 Mac 相同的可信 HTTPS 账号服务地址。127.0.0.1 只指向本机。测试期间请勿使用常用密码。")
@@ -594,6 +592,57 @@ struct AccountPictureMenu: View {
                 Text("无损 · 适合局域网").tag(AccountPicturePreset.lossless)
             }
             .pickerStyle(.inline)
+        }
+    }
+}
+
+private struct DirectoryProbe: View {
+    let server: String
+    @State private var checking = false
+    @State private var response: String?
+    @State private var success = false
+
+    var body: some View {
+        Button {
+            response = nil
+            checking = true
+        } label: {
+            HStack {
+                Label("检查账号服务", systemImage: "network")
+                if checking { ProgressView().controlSize(.small) }
+            }
+        }
+        .disabled(server.isEmpty || checking)
+        .task(id: checking) {
+            guard checking else { return }
+            defer { checking = false }
+            success = false
+            do {
+                let endpoint = try DirectoryClient.loginEndpoint(server)
+                try await DirectoryClient(endpoint: endpoint).checkService()
+                success = true
+                response = "账号服务可用"
+            } catch DirectoryClient.Failure.invalidEndpoint {
+                response = "请填写有效的 HTTPS 服务地址。"
+            } catch DirectoryClient.Failure.status(401), DirectoryClient.Failure.status(404) {
+                response = "请核对地址。旧版服务可能不支持检查，仍可尝试登录。"
+            } catch let error as URLError {
+                switch error.code {
+                case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
+                     .serverCertificateNotYetValid, .secureConnectionFailed:
+                    response = "无法建立可信连接，请核对域名和服务证书。"
+                case .cannotFindHost, .dnsLookupFailed:
+                    response = "无法解析服务域名，请检查地址或网络。"
+                case .timedOut, .cannotConnectToHost, .notConnectedToInternet, .networkConnectionLost:
+                    response = "无法连接，请检查网络、端口和服务是否已启动。"
+                default: response = "无法确认账号服务，请核对地址和版本。"
+                }
+            } catch {
+                response = "无法确认账号服务，请核对地址和版本。"
+            }
+        }
+        if let response {
+            Text(response).font(.footnote).foregroundStyle(success ? Color.green : Color.orange)
         }
     }
 }

@@ -99,6 +99,10 @@ export function directory(file, clock = Date.now, tls) {
     let body
     try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}') } catch { throw 400 }
     requireValue(body && typeof body === 'object' && !Array.isArray(body))
+    if (route === 'GET /v1/status') {
+      query('SELECT 1 FROM accounts LIMIT 1').get()
+      return { service: 'SoSoRemote-Directory', api: 1 }
+    }
     const now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
       const { password, platform, name } = body

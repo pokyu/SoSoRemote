@@ -286,6 +286,8 @@ extension LibraryUITests {
         panel()
         let email = app.textFields["邮箱"].firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 6))
+        app.buttons["检查账号服务"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["账号服务可用"].firstMatch.waitForExistence(timeout: 6))
         if phone { app.buttons["创建账号"].firstMatch.tap() }
         email.tap()
         email.typeText("ui@example.org")

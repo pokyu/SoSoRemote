@@ -18,6 +18,16 @@ public struct DirectoryClient: Sendable {
         }
     }
 
+    public static func loginEndpoint(_ address: String) throws -> URL {
+        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw Failure.invalidEndpoint
+        }
+        #if os(iOS) && !targetEnvironment(simulator)
+        guard url.scheme == "https" else { throw Failure.invalidEndpoint }
+        #endif
+        return url
+    }
+
     public init(endpoint: URL) throws {
         guard let host = endpoint.host, !host.isEmpty, endpoint.user == nil, endpoint.password == nil,
               endpoint.query == nil, endpoint.fragment == nil,
@@ -48,6 +58,15 @@ public struct DirectoryClient: Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(T.self, from: data)
+    }
+
+    /// Check the directory protocol without submitting any account data.
+    public func checkService() async throws {
+        struct Status: Decodable { let service: String; let api: Int }
+        let result: Status = try await request("status", method: "GET")
+        guard result.service == "SoSoRemote-Directory", result.api == 1 else {
+            throw URLError(.badServerResponse)
+        }
     }
 
     public func signIn(email: String, password: String, name: String, platform: AccountDevice.Platform,
