@@ -14,7 +14,16 @@ final class DeviceAccount {
         let session: DirectorySession
     }
     private(set) var login: Login?
+    let accountSessions = AccountSessionRegistry()
     private(set) var directory: AccountDirectory?
+
+    @discardableResult
+    private func apply(_ snapshot: AccountSnapshot, sessionID: UUID) -> Bool {
+        guard directory?.apply(snapshot, sessionID: sessionID) == true, let directory else { return false }
+        accountSessions.reconcile(directory)
+        return true
+    }
+
     private(set) var busy = false
     private(set) var storageAvailable = true
     var message: String?
@@ -131,6 +140,7 @@ final class DeviceAccount {
     }
 
     private func clear() {
+        accountSessions.revokeAll()
         failedSignOut = nil
         let status = SecItemDelete(query as CFDictionary)
         #if os(macOS)
@@ -213,7 +223,7 @@ final class DeviceAccount {
         #endif
         let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host)
         guard let id = directory?.sessionID else { return }
-        _ = directory?.apply(snapshot, sessionID: id)
+        apply(snapshot, sessionID: id)
         lastSync = Date()
         message = unavailable ? "未找到在线的本机 Tailscale 地址。请检查连接和 MagicDNS 后重新开启发现。" : nil
     }
@@ -226,7 +236,7 @@ final class DeviceAccount {
             let client = try DirectoryClient(endpoint: login.server)
             let snapshot = try await client.snapshot(login.session)
             guard !Task.isCancelled, !busy else { return }
-            directory?.apply(snapshot, sessionID: id)
+            apply(snapshot, sessionID: id)
         } catch {
             guard !Task.isCancelled, !busy, directory?.sessionID == id else { return }
             // The regular heartbeat reports connectivity errors and retries.
@@ -249,7 +259,7 @@ final class DeviceAccount {
         do {
             let client = try DirectoryClient(endpoint: login.server)
             let snapshot = try await client.rename(id, name: name, session: login.session)
-            guard directory?.apply(snapshot, sessionID: sessionID) == true else {
+            guard apply(snapshot, sessionID: sessionID) else {
                 message = "设备列表已变更，请刷新。"
                 return
             }
@@ -268,7 +278,10 @@ final class DeviceAccount {
             do { try await client.remove(id, session: login.session) }
             catch DirectoryClient.Failure.status(404) {}
             if id == login.session.deviceID { clear() }
-            else { try await sync(login) }
+            else {
+                accountSessions.revoke(host: id)
+                try await sync(login)
+            }
         } catch {
             report(error)
             if self.login?.session.deviceID == id { failedSignOut = id }

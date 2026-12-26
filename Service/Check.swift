@@ -158,7 +158,44 @@ import Foundation
         let renewed = try await client.resolve(mac.deviceID, session: phone)
         precondition(route == renewed)
         print("MagicDNS publication, rotation and refresh passed")
+        let registry = AccountSessionRegistry()
+        let otherMac = try await client.signIn(email: "test@example.org", password: password,
+                                               name: "Second", platform: .mac)
+        let both = try await client.snapshot(otherMac, heartbeat: true, hostname: "other.local")
+        precondition(directory.apply(both, sessionID: directory.sessionID))
+        var closed: [UUID] = []
+        func watch(_ host: UUID) -> UUID {
+            let id = UUID()
+            registry.register(id, host: host) {
+                closed.append(id)
+                registry.unregister(id)
+            }
+            return id
+        }
+        let first = watch(mac.deviceID), second = watch(mac.deviceID)
+        let independent = watch(otherMac.deviceID)
+        let ended = watch(otherMac.deviceID)
+        registry.unregister(ended)
+        registry.reconcile(directory)
+        precondition(closed.isEmpty)
+        let withdrawn = try await client.snapshot(mac, heartbeat: false)
+        precondition(directory.apply(withdrawn, sessionID: directory.sessionID))
+        registry.reconcile(directory)
+        precondition(closed.count == 2 && Set(closed) == [first, second])
+        let returned = try await client.snapshot(mac, heartbeat: true, hostname: privateHost)
+        precondition(directory.apply(returned, sessionID: directory.sessionID))
+        let resumedSession = watch(mac.deviceID)
+        precondition(!directory.apply(withdrawn, sessionID: directory.sessionID))
+        registry.reconcile(directory)
+        precondition(closed.count == 2)
         try await client.remove(mac.deviceID, session: phone)
+        registry.revoke(host: mac.deviceID)
+        precondition(closed.count == 3 && closed.last == resumedSession)
+        registry.revokeAll()
+        registry.revokeAll()
+        precondition(closed.count == 4 && closed.last == independent)
+        try await client.remove(otherMac.deviceID, session: phone)
+        print("Targeted withdrawal, stale snapshot, local removal and sign-out passed")
         do {
             _ = try await client.snapshot(mac)
             fatalError("Revoked session still accepted")

@@ -107,3 +107,45 @@ public final class MacPublicationHeartbeat {
     deinit { task?.cancel() }
 }
 #endif
+
+/// Only sessions opened through the account directory register here.
+/// Remove entries before invoking callbacks because close() also unregisters.
+@MainActor
+public final class AccountSessionRegistry {
+    private struct Entry {
+        let host: UUID
+        let close: @MainActor () -> Void
+    }
+    private var entries: [UUID: Entry] = [:]
+
+    public init() {}
+
+    public func register(_ session: UUID, host: UUID, close: @escaping @MainActor () -> Void) {
+        entries[session] = Entry(host: host, close: close)
+    }
+
+    public func unregister(_ session: UUID) {
+        entries.removeValue(forKey: session)
+    }
+
+    public func revoke(host: UUID) {
+        closeMatching { $0 == host }
+    }
+
+    public func revokeAll() {
+        closeMatching { _ in true }
+    }
+
+    /// Only accepted, newer directory snapshots may trigger revocation.
+    /// A cached lease may be stale, so leave timeouts to live revalidation.
+    public func reconcile(_ directory: AccountDirectory) {
+        let published = Set(directory.devices.filter(\.canHost).map(\.id))
+        closeMatching { !published.contains($0) }
+    }
+
+    private func closeMatching(_ matches: (UUID) -> Bool) {
+        for (id, entry) in entries where matches(entry.host) {
+            entries.removeValue(forKey: id)?.close()
+        }
+    }
+}

@@ -568,7 +568,11 @@ public final class SessionManager {
     // Keep directory sessions separate from manually saved connections,
     // including saved passwords and tunnels at the same Bonjour name.
     func openAccount(_ destination: DeviceAccount.Destination) -> RemoteSession? {
+        // The account sheet may finish dismissing after the directory changed.
         guard let login = DeviceAccount.shared.login, login.session.deviceID == destination.deviceID,
+              DeviceAccount.shared.directory?.devices.contains(where: {
+                  $0.id == destination.publication.id && $0.canHost
+              }) == true,
               let client = try? DirectoryClient(endpoint: login.server) else { return nil }
         let publication = destination.publication
         var target = ConnectionTarget(host: publication.hostname, name: destination.name)
@@ -581,6 +585,10 @@ public final class SessionManager {
         }
         #endif
         let session = openTemporary(target)
+        DeviceAccount.shared.accountSessions.register(session.id, host: publication.id) { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.close(session)
+        }
         accountChecks[session.id] = Task { @MainActor [weak self, weak session] in
             while !Task.isCancelled {
                 do {
@@ -636,7 +644,10 @@ public final class SessionManager {
     ///   ``RemoteSession/end()`` does.
     @discardableResult
     public func close(_ session: RemoteSession) -> Task<Void, Never>? {
-        accountChecks.removeValue(forKey: session.id)?.cancel()
+        if let check = accountChecks.removeValue(forKey: session.id) {
+            DeviceAccount.shared.accountSessions.unregister(session.id)
+            check.cancel()
+        }
         let last = session.end()
         if !session.isSaved {
             credentials.deleteAll(for: session.computer.id)
