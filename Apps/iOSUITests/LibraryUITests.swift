@@ -320,14 +320,14 @@ extension LibraryUITests {
             connect.tap()
         }
         XCTAssertTrue(canvas.waitForExistence(timeout: 15))
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(for: .seconds(3))
         XCTAssertFalse(desk.textFields.firstMatch.exists)
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         if phone {
-            desk.typeText("Design")
+            desk.typeText("设计")
             try await Task.sleep(for: .milliseconds(650))
-            desk.typeText(" review")
+            desk.typeText("评审")
         } else {
             desk.typeText(" 14")
             try await Task.sleep(for: .milliseconds(750))

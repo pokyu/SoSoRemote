@@ -41,6 +41,32 @@ with ExitStack() as stack:
     assert english != initial
     assert edit(b, 0x01000000 | ord('中')) != english
     assert edit(a, 0xff08) == english
+    def click(sock, x, y):
+        for down in (1, 0):
+            sock.sendall(struct.pack('>BBHH',5,down,x,y))
+        time.sleep(.15)
+        picture = first()
+        assert picture == second()
+        return picture
+
+    # Construct the same line through two independent edit sequences. The
+    # framebuffer includes the caret, so matching requires identical placement.
+    chinese = lambda c: 0x01000000 | ord(c)
+    edit(a, chinese('中'))
+    expected = edit(b, chinese('文'))
+    edit(a, 0xff51)  # Left
+    edit(b, 0xff08)  # Delete 中
+    edit(a, chinese('中'))
+    assert edit(b, 0xff53) == expected  # Right
+    click(b, 137, 265)
+    edit(a, 0xffff)  # Forward delete A at start
+    edit(b, ord('A'))
+    assert edit(a, 0xff57) == expected  # End
+    click(a, 187, 265)  # After A中
+    assert edit(b, 0xffff) != expected
+    assert edit(a, chinese('文')) == expected
+    edit(b, 0xff08)
+    assert edit(a, 0xff08) == english
     for down in (1, 0):
         b.sendall(struct.pack('>BBHH',5,down,85,265))
     time.sleep(.15)
@@ -49,4 +75,4 @@ with ExitStack() as stack:
     if len(sys.argv) > 2:
         from PIL import Image
         Image.frombytes('RGB',(640,960),checked,'raw','BGRX').save(sys.argv[2])
-    print('Two RFB clients: English, Unicode, backspace, checkbox and equal frames passed')
+    print('Two RFB clients: English, Unicode, caret, insertion, deletion, checkbox and equal frames passed')

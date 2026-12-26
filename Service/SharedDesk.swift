@@ -6,6 +6,33 @@ import AppKit
     var done = Array(repeating: false, count: 5)
     var row = 0
     var pressed = false
+    // The remote desktop has a single shared insertion point, in grapheme clusters.
+    var caret = 0
+    private static let font = NSFont.systemFont(ofSize: 30)
+
+    private func width(_ text: Substring) -> CGFloat {
+        (String(text) as NSString).size(withAttributes: [.font: Self.font]).width
+    }
+
+    private func visibleStart(_ i: Int) -> Int {
+        let end = i == row ? caret : lines[i].count
+        let prefix = lines[i].prefix(end)
+        var start = 0
+        while width(prefix.dropFirst(start)) > 404 { start += 1 }
+        return start
+    }
+
+    private func insertionPoint(_ i: Int, x: Int) -> Int {
+        let start = visibleStart(i)
+        let text = lines[i].dropFirst(start)
+        var previous: CGFloat = 0
+        for offset in 0..<text.count {
+            let next = width(text.prefix(offset + 1))
+            if CGFloat(x - 137) < (previous + next) / 2 { return start + offset }
+            previous = next
+        }
+        return lines[i].count
+    }
 
     mutating func handle(_ event: RFBTestServer.Event) -> Bool {
         switch event {
@@ -13,18 +40,37 @@ import AppKit
             let down = buttons & 1 != 0
             defer { pressed = down }
             guard down && !pressed, (42..<598).contains(x), (222..<762).contains(y), (y - 222) % 108 < 94 else { return false }
-            row = (y - 222) / 108
-            if x < 128 { done[row].toggle() }
+            let target = (y - 222) / 108
+            if x < 128 {
+                done[target].toggle()
+            } else {
+                caret = insertionPoint(target, x: x)
+                row = target
+            }
         case .key(let code, true):
             switch code {
-            case 0xff08, 0xffff: if !lines[row].isEmpty { lines[row].removeLast() }
-            case 0xff0d, 0xff09, 0xff54: row = (row + 1) % lines.count
-            case 0xff52: row = (row + lines.count - 1) % lines.count
+            case 0xff08:
+                guard caret > 0 else { return false }
+                caret -= 1
+                lines[row].remove(at: lines[row].index(lines[row].startIndex, offsetBy: caret))
+            case 0xffff:
+                guard caret < lines[row].count else { return false }
+                lines[row].remove(at: lines[row].index(lines[row].startIndex, offsetBy: caret))
+            case 0xff51: caret = max(0, caret - 1)
+            case 0xff53: caret = min(lines[row].count, caret + 1)
+            case 0xff50: caret = 0
+            case 0xff57: caret = lines[row].count
+            case 0xff0d, 0xff09, 0xff54, 0xff52:
+                row = (row + (code == 0xff52 ? lines.count - 1 : 1)) % lines.count
+                caret = lines[row].count
             default:
                 let value = code >> 24 == 1 ? code & 0xffffff : code
                 guard (code <= 255 || code >> 24 == 1), value >= 32, value != 127,
-                      let scalar = UnicodeScalar(value), lines[row].utf8.count < 256 else { return false }
-                lines[row].unicodeScalars.append(scalar)
+                      let scalar = UnicodeScalar(value),
+                      lines[row].utf8.count + scalar.utf8.count <= 256 else { return false }
+                let prefix = String(lines[row].prefix(caret)) + String(scalar)
+                lines[row] = prefix + lines[row].dropFirst(caret)
+                caret = min(prefix.count, lines[row].count)
             }
         case .disconnected: pressed = false; return false
         default: return false
@@ -66,13 +112,22 @@ import AppKit
             box(66,y+26,42,42,done[i] ? 0x107967 : 0xa1b3c7,12)
             if done[i] { label("✓",76,y+27,27,0xffffff,true) }
             else { box(69,y+29,36,36,0xffffff,9) }
-            var text = lines[i]
-            let font = NSFont.systemFont(ofSize:30)
-            while (text as NSString).size(withAttributes:[.font:font]).width > 406 { text.removeFirst() }
-            let shown = text.isEmpty ? "点此输入第\(i+1)项" : text
-            label(shown + (row == i ? " ▏" : ""),137,y+27,30,text.isEmpty ? 0x687c91 : 0x102d46)
+            let start = visibleStart(i)
+            let text = lines[i].dropFirst(start)
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 137, y: 960-y-90, width: 431, height: 86))
+            if lines[i].isEmpty {
+                label("点此输入第\(i+1)项", 145, y+27, 30, 0x687c91)
+            } else {
+                label(String(text), 137, y+27, 30, 0x102d46)
+            }
+            if row == i {
+                let x = 137 + Int(width(text.prefix(caret - start)).rounded())
+                box(x, y+29, 3, 36, 0x107967, 1)
+            }
+            ctx.restoreGState()
         }
-        label("点方框勾选，按回车切换到下一项",45,797,25,0x254860,true)
+        label("点文字定位光标，按回车切换到下一项",45,797,25,0x254860,true)
         label("内容会同步到另一台设备，请勿输入隐私信息。",45,846,22,0x586e81)
         return ctx.makeImage()!
     }
