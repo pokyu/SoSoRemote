@@ -44,6 +44,14 @@ export function directory(file, clock = Date.now, tls) {
       device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, hostname TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS publications(
       device TEXT PRIMARY KEY REFERENCES lan_hosts(device) ON DELETE CASCADE, generation TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS connection_tickets(
+      fingerprint TEXT PRIMARY KEY,
+      controller TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      host TEXT NOT NULL REFERENCES publications(device) ON DELETE CASCADE,
+      generation TEXT NOT NULL, expires INTEGER NOT NULL,
+      UNIQUE(controller, host));
+    CREATE INDEX IF NOT EXISTS by_ticket_expiry ON connection_tickets(expires);
+    CREATE INDEX IF NOT EXISTS by_ticket_host ON connection_tickets(host);
     CREATE INDEX IF NOT EXISTS by_owner ON devices(owner);
     CREATE INDEX IF NOT EXISTS by_owner_expiry ON devices(owner, expires);
   `)
@@ -154,13 +162,36 @@ export function directory(file, clock = Date.now, tls) {
         requireValue(body.membership === membership(owner), 409)
         query('DELETE FROM devices WHERE owner=? AND id<>?').run(owner, me.id)
       })
-    } else if (route === 'POST /v1/resolve') {
+    } else if (route === 'POST /v1/tickets/redeem') {
+      requireValue(typeof body.ticket === 'string' && /^[A-Za-z0-9_-]{43}$/.test(body.ticket))
+      // A wrong recipient cannot burn a valid ticket. Validation and consumption
+      // must be a single statement, including the current publication check.
+      const accepted = query(`DELETE FROM connection_tickets
+        WHERE fingerprint=? AND host=? AND expires>?
+        AND EXISTS (SELECT 1 FROM devices c JOIN devices h ON c.owner=h.owner
+          JOIN publications p ON p.device=h.id
+          WHERE c.id=connection_tickets.controller AND h.id=connection_tickets.host
+            AND p.generation=connection_tickets.generation AND h.platform='mac'
+            AND h.hosting=1 AND h.presence>? AND h.expires>? AND c.expires>?)
+        RETURNING controller AS controllerID, host AS hostID, generation`)
+        .get(digest(body.ticket), me.id, now, now, now, now)
+      requireValue(accepted, 404)
+      return accepted
+    } else if (route === 'POST /v1/resolve' || route === 'POST /v1/tickets') {
       requireValue(typeof body.deviceID === 'string')
       const host = query(`SELECT d.id, h.hostname, p.generation FROM devices d JOIN lan_hosts h ON h.device=d.id
         JOIN publications p ON p.device=d.id
         WHERE d.owner=? AND d.id=? AND d.id<>? AND d.platform='mac' AND d.hosting=1
         AND d.presence>? AND d.expires>?`).get(owner, body.deviceID.toLowerCase(), me.id, now, now)
       requireValue(host, 404)
+      if (route === 'POST /v1/tickets') {
+        requireValue(typeof body.generation === 'string' && body.generation.toLowerCase() === host.generation, 404)
+        const ticket = randomBytes(32).toString('base64url')
+        query('DELETE FROM connection_tickets WHERE expires<=?').run(now)
+        query(`INSERT OR REPLACE INTO connection_tickets(fingerprint,controller,host,generation,expires)
+          VALUES(?,?,?,?,?)`).run(digest(ticket), me.id, host.id, host.generation, now + 20000)
+        return {ticket, hostID:host.id, controllerID:me.id, generation:host.generation}
+      }
       return host
     } else if (req.method === 'PATCH' && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)) {
       const target = req.url.split('/').pop().toLowerCase()

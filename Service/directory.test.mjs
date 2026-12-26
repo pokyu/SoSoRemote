@@ -213,3 +213,65 @@ test('revoke other logins atomically, scoped to the confirmed membership and cal
   assert.deepEqual(await call('devices', undefined, phone), result)
   assert.equal((await call('devices', undefined, other)).devices[0].id, other.deviceID)
 })
+
+test('one-time admission is bound to the controller, recipient and live publication', async t => {
+  let now = Date.now()
+  const server = directory(':memory:', () => now).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  async function post(path, body, session, expected = 200) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path, {
+      method:'POST', body:JSON.stringify(body), headers:session ? {authorization:'Bearer ' + session.token} : {}
+    })
+    const data = await res.json()
+    if (expected) assert.equal(res.status, expected, path)
+    return expected ? data : res.status
+  }
+  const form = {name:'Studio', email:'grant@example.org', platform:'mac', password:'temporary-test-only'}
+  const mac = await post('register', form)
+  const peer = await post('login', form)
+  const phone = await post('login', {...form, platform:'iPhone'})
+  const other = await post('register', {...form, email:'different@example.org'})
+  const publish = hostname => post('heartbeat', {canHost:true, hostname}, mac)
+  await publish('studio.local')
+  const deviceID = mac.deviceID
+  const resolve = () => post('resolve', {deviceID}, phone)
+  let {generation} = await resolve()
+  const issue = (user = phone, status) => post('tickets', {deviceID, generation}, user, status)
+  const redeem = ({ticket}, user = mac, status) => post('tickets/redeem', {ticket}, user, status)
+  await issue(mac, 404)
+  await issue(other, 404)
+  const first = await issue()
+  await redeem(first, peer, 404)
+  await redeem(first, other, 404)
+  await redeem(first, phone, 404)
+  const race = await Promise.all([redeem(first, mac, 0), redeem(first, mac, 0)])
+  assert.deepEqual(race.sort(), [200, 404])
+  const replaced = await issue()
+  const live = await issue()
+  await redeem(replaced, mac, 404)
+  assert.deepEqual(await redeem(live), {controllerID:phone.deviceID, hostID:deviceID, generation})
+  const expired = await issue()
+  now += 20000
+  await redeem(expired, mac, 404)
+  const rotated = await issue()
+  await publish('new.local')
+  await redeem(rotated, mac, 404)
+  await issue(phone, 404)
+  generation = (await resolve()).generation
+  const withdrawn = await issue()
+  await post('heartbeat', {canHost:false}, mac)
+  await redeem(withdrawn, mac, 404)
+  await publish('studio.local')
+  generation = (await resolve()).generation
+  now += 40000
+  const offline = await issue()
+  now += 5000
+  await redeem(offline, mac, 404)
+  await publish('studio.local')
+  generation = (await resolve()).generation
+  const revoked = await issue()
+  const result = await post('devices/revoke-others', {keep:deviceID, membership:(await publish('studio.local')).membership}, mac)
+  assert.equal(result.devices.length, 1)
+  await redeem(revoked, mac, 404)
+})

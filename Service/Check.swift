@@ -140,6 +140,14 @@ import Foundation
         }
         let address = try await client.resolve(mac.deviceID, session: phone)
         precondition(address.hostname == "studio.local")
+        let ticket = try await client.issueTicket(for: address, session: phone)
+        let accepted = try await client.redeemTicket(ticket.ticket, session: mac)
+        precondition(accepted.controllerID == phone.deviceID && accepted.generation == address.generation)
+        do {
+            _ = try await client.redeemTicket(ticket.ticket, session: mac)
+            fatalError("Ticket reused")
+        } catch DirectoryClient.Failure.status(404) {}
+        print("Swift controller and host ticket exchange passed")
         _ = try await client.snapshot(mac, heartbeat: false)
         do {
             _ = try await client.resolve(mac.deviceID, session: phone)

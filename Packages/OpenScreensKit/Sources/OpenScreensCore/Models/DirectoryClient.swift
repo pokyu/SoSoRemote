@@ -111,6 +111,38 @@ public struct DirectoryClient: Sendable {
         return address
     }
 
+    public struct ConnectionTicket: Decodable, Sendable {
+        public let ticket: String
+        public let hostID: UUID
+        public let controllerID: UUID
+        public let generation: UUID
+    }
+
+    public struct AcceptedConnection: Decodable, Sendable {
+        public let hostID: UUID
+        public let controllerID: UUID
+        public let generation: UUID
+    }
+
+    public func issueTicket(for host: Publication, session: DirectorySession) async throws -> ConnectionTicket {
+        let data = try JSONEncoder().encode(["deviceID": host.id, "generation": host.generation])
+        let result: ConnectionTicket = try await request("tickets", method: "POST", session: session, body: data)
+        guard result.hostID == host.id, result.controllerID == session.deviceID,
+              result.hostID != result.controllerID, result.generation == host.generation,
+              result.ticket.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil else { throw URLError(.badServerResponse) }
+        return result
+    }
+
+    // Called by the published host. Never retry a one-time redemption.
+    public func redeemTicket(_ ticket: String, session: DirectorySession) async throws -> AcceptedConnection {
+        guard ticket.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil else { throw URLError(.badURL) }
+        let data = try JSONEncoder().encode(["ticket": ticket])
+        let result: AcceptedConnection = try await request("tickets/redeem", method: "POST", session: session, body: data)
+        guard result.hostID == session.deviceID, result.controllerID != result.hostID
+        else { throw URLError(.badServerResponse) }
+        return result
+    }
+
     // Only an already established session may retry its read-only check.
     // The deadline covers all attempts, including any backoff.
     public func revalidate(_ publication: Publication, session: DirectorySession) async -> Bool {

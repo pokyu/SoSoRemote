@@ -61,7 +61,15 @@ test('HTTPS CLI and account lifecycle with a test-only trust anchor', { timeout:
   const pad = (await call('login', {...form, platform:'iPad', name:'Tablet'})).value
   assert.equal((await call('heartbeat', {canHost:true, hostname:'studio.local'}, mac.token)).status, 200)
   assert.equal((await call('devices', null, pad.token)).value.devices.length, 2)
-  assert.equal((await call('resolve', {deviceID:mac.deviceID}, pad.token)).value.hostname, 'studio.local')
+  const publication = (await call('resolve', {deviceID:mac.deviceID}, pad.token)).value
+  assert.equal(publication.hostname, 'studio.local')
+  const grant = await call('tickets', {deviceID:mac.deviceID, generation:publication.generation}, pad.token)
+  assert.equal(grant.status, 200)
+  const redeem = () => call('tickets/redeem', {ticket:grant.value.ticket}, mac.token)
+  assert.deepEqual(await redeem(), {status:200, value:{
+    controllerID:pad.deviceID, hostID:mac.deviceID, generation:publication.generation
+  }})
+  assert.equal((await redeem()).status, 404)
   const dns = 'studio.tail-example.ts.net'
   assert.equal((await call('heartbeat', {canHost:true, hostname:dns}, mac.token)).status, 200)
   assert.equal((await call('resolve', {deviceID:mac.deviceID}, pad.token)).value.hostname, dns)
