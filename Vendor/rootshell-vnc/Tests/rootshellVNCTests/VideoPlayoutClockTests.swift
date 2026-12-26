@@ -104,6 +104,19 @@ final class VideoPlayoutClockTests: XCTestCase {
         XCTAssertLessThanOrEqual(clock.currentDelayNanos, 20_000_000)
     }
 
+    func testFirstEditAfterIdleDoesNotInheritOldJitter() {
+        var clock = VideoPlayoutClock()
+        for index in 0..<120 {
+            let late = index < 60 ? 0.0 : 30_000_000.0
+            _ = clock.presentationTime(rtpTimestamp: UInt32(index) * Self.ticksPerPicture,
+                                       readyNanos: Self.ready(index, late: late))
+        }
+        XCTAssertGreaterThan(clock.currentDelayNanos, 29_000_000)
+        let ready = Self.ready(300, late: 0)
+        let shown = clock.presentationTime(rtpTimestamp: 300 * Self.ticksPerPicture, readyNanos: ready)
+        XCTAssertEqual(shown - ready, clock.configuration.marginNanos)
+    }
+
     func testTheDelayComesDownOnceTheNetworkHasStayedCalm() {
         var clock = VideoPlayoutClock()
         var lateness = Lateness()

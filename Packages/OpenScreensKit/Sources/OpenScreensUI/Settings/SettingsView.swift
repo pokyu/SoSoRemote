@@ -250,6 +250,7 @@ struct GeneralSettingsPane: View {
 // MARK: - Connection defaults
 
 struct DefaultConnectionPane: View {
+    @AppStorage("SoSoRemote.videoPacing") private var videoPacing = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -260,12 +261,19 @@ struct DefaultConnectionPane: View {
             } footer: {
                 Text("New computers and quick connections start with these settings. Each computer keeps its own copy afterwards.")
             }
+            Section {
+                Toggle("高性能模式下平滑播放（实验性）", isOn: $videoPacing)
+                    .accessibilityIdentifier("settings.videoPacing")
+            } footer: {
+                Text("适用于网络抖动时的连续滚动。最多增加 40 毫秒缓冲，优先低延迟时请关闭。重启应用后对所有 Mac 高性能连接生效。")
+            }
             ConnectionSettingsForm(settings: $settings.defaultConnection, kind: .mac)
             Section {
                 Button("Restore Defaults") {
+                    videoPacing = false
                     settings.defaultConnection = ConnectionSettings()
                 }
-                .disabled(settings.defaultConnection == ConnectionSettings())
+                .disabled(!videoPacing && settings.defaultConnection == ConnectionSettings())
             }
         }
         .formStyle(.grouped)

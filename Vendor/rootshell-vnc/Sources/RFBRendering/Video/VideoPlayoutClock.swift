@@ -89,6 +89,9 @@ public struct VideoPlayoutClock: Sendable {
     /// the time it was taken, on the host clock.
     private var history: [(readyNanos: UInt64, offsetNanos: Int64)] = []
     private var historyStart = 0
+    // The same samples as the active history suffix, ordered by offset.
+    // Subtracting the minimum preserves rank, including duplicate offsets.
+    private var offsets: [Int64] = []
     /// The offset pictures are shown at: the time a picture was taken plus
     /// this is when it is shown. Nil until the first picture.
     private var playoutOffsetNanos: Int64?
@@ -111,6 +114,7 @@ public struct VideoPlayoutClock: Sendable {
         lastTimestamp = nil
         mediaTicks = 0
         history.removeAll(keepingCapacity: true)
+        offsets.removeAll(keepingCapacity: true)
         historyStart = 0
         playoutOffsetNanos = nil
         calmSinceNanos = nil
@@ -124,7 +128,14 @@ public struct VideoPlayoutClock: Sendable {
         if let last = lastTimestamp {
             let delta = Int64(Int32(bitPattern: rtpTimestamp &- last))
             let deltaNanos = Double(delta) * 1_000_000_000 / configuration.clockRate
-            if abs(deltaNanos) > Self.discontinuityNanos {
+            // A quiet desktop can resume before the stream discontinuity
+            // threshold. Discard stale jitter only if both clocks skipped the
+            // whole sample window. A network stall alone may deliver a burst.
+            let window = configuration.windowNanos
+            let idle = deltaNanos > Double(window) && history.last.map {
+                readyNanos > $0.readyNanos && readyNanos - $0.readyNanos > window
+            } == true
+            if idle || abs(deltaNanos) > Self.discontinuityNanos {
                 reset()
             } else {
                 mediaTicks += delta
@@ -135,17 +146,9 @@ public struct VideoPlayoutClock: Sendable {
         let offset = Int64(clamping: readyNanos) - mediaNanos
 
         remember(readyNanos: readyNanos, offsetNanos: offset)
-        let recent = history[historyStart...]
-        var earliest = Int64.max
-        for sample in recent where sample.offsetNanos < earliest {
-            earliest = sample.offsetNanos
-        }
-        // How late the pictures of the window were, past the earliest, and
-        // the lateness that all but a few of them kept within.
-        var lateness = recent.map { $0.offsetNanos - earliest }
-        lateness.sort()
-        let index = min(lateness.count - 1, Int((Double(lateness.count) * configuration.coverage).rounded(.down)))
-        let covered = UInt64(max(0, lateness[index]))
+        let earliest = offsets[0]
+        let index = min(offsets.count - 1, Int((Double(offsets.count) * configuration.coverage).rounded(.down)))
+        let covered = UInt64(offsets[index] - earliest)
         let delay = min(configuration.maximumDelayNanos, covered + configuration.marginNanos)
         let wanted = earliest + Int64(delay)
 
@@ -183,10 +186,22 @@ public struct VideoPlayoutClock: Sendable {
         return presentation > 0 ? UInt64(presentation) : 0
     }
 
+    private func lowerBound(_ offset: Int64) -> Int {
+        var low = 0
+        var high = offsets.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if offsets[mid] < offset { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
     private mutating func remember(readyNanos: UInt64, offsetNanos: Int64) {
         history.append((readyNanos, offsetNanos))
+        offsets.insert(offsetNanos, at: lowerBound(offsetNanos))
         let oldest = readyNanos > configuration.windowNanos ? readyNanos - configuration.windowNanos : 0
         while historyStart < history.count - 1, history[historyStart].readyNanos < oldest {
+            offsets.remove(at: lowerBound(history[historyStart].offsetNanos))
             historyStart += 1
         }
         // Drop what has gone out of the window now and then, not each time.

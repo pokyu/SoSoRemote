@@ -6595,7 +6595,7 @@ final class BandFrameCoalescer: @unchecked Sendable {
     }
 
     /// Whether pictures are shown at the pace the Mac took them rather than
-    /// the moment each is ready: `ROOTSHELL_VNC_PACING=1`. Off otherwise.
+    /// the moment each is ready. The environment overrides the app setting.
     ///
     /// Measured on the display, a Mac to itself at 50 Hz, it was not yet
     /// better than showing each picture at once in every case, and in one
@@ -6604,7 +6604,8 @@ final class BandFrameCoalescer: @unchecked Sendable {
     /// the next. It waits for the times to be placed against the display's
     /// own refreshes.
     static let pacesPictures: Bool =
-        ProcessInfo.processInfo.environment["ROOTSHELL_VNC_PACING"] == "1"
+        ProcessInfo.processInfo.environment["ROOTSHELL_VNC_PACING"].map { $0 == "1" }
+        ?? UserDefaults.standard.bool(forKey: "SoSoRemote.videoPacing")
     /// `ROOTSHELL_VNC_PACING_TRACE=1` writes each picture's timestamp, when
     /// it was ready and when it is to be shown, for working out the pacing.
     static let tracesPacing: Bool =
