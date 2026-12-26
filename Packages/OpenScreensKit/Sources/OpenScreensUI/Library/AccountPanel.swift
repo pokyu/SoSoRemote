@@ -449,10 +449,16 @@ struct AccountPanel: View {
                                             .frame(width: 28)
                                         VStack(alignment: .leading) {
                                             Text(device.name).font(.headline)
-                                            let online = device.onlineUntil > time.date
+                                            let online = account.directory?.isOnline(device, at: time.date) == true
                                             Text((online ? "在线" : "离线") + " · " + device.displayCode)
                                                 .foregroundStyle(.secondary).font(.caption)
                                                 .monospacedDigit()
+                                            if online {
+                                                Text(device.platform == .mac
+                                                     ? (device.canHost ? "已开启发现" : "未开启发现")
+                                                     : "仅控制端")
+                                                    .foregroundStyle(.secondary).font(.caption2)
+                                            }
                                             if !online, let seen = device.lastSeenAt {
                                                 Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))
                                                     .foregroundStyle(.secondary).font(.caption2)
@@ -461,7 +467,7 @@ struct AccountPanel: View {
                                         Spacer()
                                         if device.id == login.session.deviceID { Text("本机") }
                                         else {
-                                            if device.canHost && device.onlineUntil > time.date {
+                                            if device.canHost && account.directory?.isOnline(device, at: time.date) == true {
                                                 Button("连接") {
                                                     Task {
                                                         if let target = await account.resolve(device) {

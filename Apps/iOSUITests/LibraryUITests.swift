@@ -304,13 +304,16 @@ extension LibraryUITests {
         app.terminate()
         panel()
         XCTAssertTrue(local.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["仅控制端"].firstMatch.waitForExistence(timeout: 5))
         let host = try await directoryRequest("login", ["email": "ui@example.org", "password": "TemporaryTest123",
                                                       "platform": "mac", "name": "TestStudio"])
         let token = try XCTUnwrap(host["token"] as? String)
         let id = try XCTUnwrap(host["deviceID"] as? String)
+        XCTAssertTrue(app.staticTexts["未开启发现"].firstMatch.waitForExistence(timeout: 9))
         _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local", "responds": true], token: token)
         // No refresh tap: the open panel must notice a new publication.
         XCTAssertTrue(app.staticTexts["TestStudio"].firstMatch.waitForExistence(timeout: 9))
+        XCTAssertTrue(app.staticTexts["已开启发现"].firstMatch.waitForExistence(timeout: 9))
         app.buttons["完成"].firstMatch.tap()
         let connect = app.buttons["account.connect." + id.uppercased()].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 6))

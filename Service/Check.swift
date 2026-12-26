@@ -177,6 +177,17 @@ import Foundation
         let snapshot = try await client.snapshot(pad)
         precondition(directory.apply(snapshot, sessionID: directory.sessionID))
         precondition(directory.devices.count == 3)
+        guard let serverTime = snapshot.serverTime else { fatalError("Directory time missing") }
+        for skew: Double in [-3600, 3600] {
+            var shifted = AccountDirectory(accountID: pad.accountID)
+            let received = serverTime.addingTimeInterval(skew)
+            precondition(shifted.apply(snapshot, sessionID: shifted.sessionID, receivedAt: received))
+            precondition(shifted.availableHosts(excluding: pad.deviceID, at: received).map(\.id) == [mac.deviceID])
+            let later = received.addingTimeInterval(46)
+            precondition(!shifted.apply(snapshot, sessionID: shifted.sessionID, receivedAt: later))
+            precondition(shifted.availableHosts(excluding: pad.deviceID, at: later).isEmpty)
+        }
+        print("Clock skew and stale lease checks passed")
         let unchangedList = try await client.changes(pad, since: directory.revision)
         precondition(unchangedList == nil)
         print("Swift conditional directory read passed")

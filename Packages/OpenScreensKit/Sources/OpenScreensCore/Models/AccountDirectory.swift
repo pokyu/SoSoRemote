@@ -17,6 +17,7 @@ public struct AccountSnapshot: Codable, Sendable {
     public let revision: UInt64
     public let devices: [AccountDevice]
     public private(set) var membership: String? = nil
+    public private(set) var serverTime: Date? = nil
     public private(set) var ticketInbox: Bool? = nil
 }
 
@@ -29,25 +30,34 @@ public struct AccountDirectory: Sendable {
     public private(set) var revision: UInt64?
     public private(set) var devices: [AccountDevice] = []
 
+    private var serverOffset: TimeInterval = 0
+
     public init(accountID: UUID) { self.accountID = accountID }
 
     @discardableResult
-    public mutating func apply(_ snapshot: AccountSnapshot, sessionID: UUID) -> Bool {
+    public mutating func apply(_ snapshot: AccountSnapshot, sessionID: UUID, receivedAt: Date = .now) -> Bool {
         guard self.sessionID == sessionID, accountID == snapshot.accountID,
               revision.map({ snapshot.revision > $0 }) ?? true,
               Set(snapshot.devices.map(\.id)).count == snapshot.devices.count,
               snapshot.devices.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return false }
+        // Compare lease deadlines on the directory clock. Never extend a lease
+        // on a rejected or unchanged response. Older services omit serverTime.
+        serverOffset = snapshot.serverTime?.timeIntervalSince(receivedAt) ?? 0
         membership = snapshot.membership
         devices = snapshot.devices
         revision = snapshot.revision
         return true
     }
 
+    public func isOnline(_ device: AccountDevice, at now: Date) -> Bool {
+        device.onlineUntil > now.addingTimeInterval(serverOffset)
+    }
+
     /// UI eligibility only. The service must authorize every connection.
     public func availableHosts(excluding localID: UUID, at now: Date, matching search: String = "") -> [AccountDevice] {
         devices.filter {
-            $0.id != localID && $0.canHost && $0.onlineUntil > now &&
+            $0.id != localID && $0.canHost && isOnline($0, at: now) &&
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
                 || $0.displayCode.localizedCaseInsensitiveContains(search))
         }
