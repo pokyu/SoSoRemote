@@ -445,6 +445,7 @@ struct AccountPanel: View {
                     }
                     #if os(macOS)
                     Section {
+                        SharingReadinessView()
                         Picker("连接网络", selection: Bindable(account).useTailscale) {
                             Text("局域网").tag(false)
                             Text("Tailscale 私有网络").tag(true)
@@ -617,6 +618,53 @@ struct AccountPanel: View {
         #endif
     }
 }
+
+#if os(macOS)
+private struct SharingReadinessView: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var result: LocalSharingCheck?
+    @State private var checking = false
+    @State private var checkID = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button(checking ? "检查中…" : "检查本机屏幕共享") { checkID += 1 }
+                    .disabled(checking)
+                Spacer()
+                Button("打开共享设置") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+            if !checking, let result {
+                switch result {
+                case .apple:
+                    Label("本机屏幕共享已响应，请确认允许访问的用户。", systemImage: "checkmark.circle")
+                case .vnc:
+                    Label("检测到 VNC 服务，请确认登录方式和权限。", systemImage: "info.circle")
+                case .unexpected:
+                    Label("本机 5900 端口返回了无法识别的响应。", systemImage: "exclamationmark.triangle")
+                case .unavailable:
+                    Label("未收到响应。请在系统设置中开启屏幕共享后重试。", systemImage: "exclamationmark.triangle")
+                }
+            }
+        }
+        .task(id: checkID) {
+            guard checkID > 0 else { return }
+            checking = true
+            let status = await LocalSharingCheck.run()
+            guard !Task.isCancelled else { return }
+            result = status
+            checking = false
+        }
+        .onChange(of: phase) { _, newValue in
+            if newValue == .active && checkID > 0 { checkID += 1 }
+        }
+    }
+}
+#endif
 
 private struct RenameAccountDevice: View {
     @Environment(\.dismiss) private var dismiss
