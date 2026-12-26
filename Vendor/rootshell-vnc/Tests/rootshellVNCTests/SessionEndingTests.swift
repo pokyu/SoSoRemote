@@ -97,6 +97,23 @@ final class SessionEndingTests: XCTestCase {
         await assertEventually(within: .seconds(2)) { await server.isClosed }
     }
 
+    func testSuccessfulSettingsRestartDoesNotConsumeNextNetworkRetry() async throws {
+        let first = ScriptedServer(), second = ScriptedServer(), third = ScriptedServer()
+        let (session, dialled) = makeSession(first, second, third,
+            policy: VNCReconnectionPolicy(maximumAttempts: 1, initialDelay: 0.05, jitter: 0))
+        defer { session.disconnect() }
+        try await session.connect(credentials: credentials)
+        await assertEventually { session.connectionState.isConnected }
+        XCTAssertTrue(session.reconnect(with: session.configuration))
+        await assertEventually { dialled.servers.count == 2 && session.connectionState.isConnected }
+        await second.leave()
+        await assertEventually { dialled.servers.count == 3 && session.connectionState.isConnected }
+        // A second rapid network fault must still exhaust the one automatic retry.
+        await third.leave()
+        await assertEventually { session.connectionState.canConnect }
+        XCTAssertEqual(dialled.servers.count, 3)
+    }
+
     func testWhatIsHeldDownIsLetGoOfWhenTheSettingsChange() async throws {
         let (first, second) = (ScriptedServer(), ScriptedServer())
         let (session, _) = makeSession(first, second)

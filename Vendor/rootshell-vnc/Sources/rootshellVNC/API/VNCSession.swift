@@ -1783,7 +1783,7 @@ public final class VNCSession {
         // transport while the reconnect task performs ordered cleanup and
         // establishes a fresh transport with the replacement configuration.
         closeTransport()
-        scheduleReconnect(immediate: true, minimumAttempts: 1)
+        scheduleReconnect(immediate: true, minimumAttempts: 1, resetOnSuccess: true)
         return true
     }
 
@@ -4748,6 +4748,8 @@ public final class VNCSession {
     ///   - minimumAttempts: Floor on the policy's attempt count, for dials the
     ///     user asked for explicitly and which must happen even under a policy
     ///     that disables automatic recovery.
+    ///   - resetOnSuccess: A successful configuration restart completes the
+    ///     requested change. Its attempts must not delay a subsequent outage.
     ///   - freeLeadingAttempt: Run one dial *before* the counted attempts that
     ///     does not consume the policy's budget. This exists for the dial made
     ///     on returning to the foreground: iOS reclaimed the socket while the
@@ -4762,6 +4764,7 @@ public final class VNCSession {
     private func scheduleReconnect(
         immediate: Bool = false,
         minimumAttempts: Int = 0,
+        resetOnSuccess: Bool = false,
         freeLeadingAttempt: Bool = false,
         cause: String? = nil
     ) {
@@ -4825,6 +4828,7 @@ public final class VNCSession {
                     self.connectionAttempt &+= 1
                     self.reconnectAttemptsUsed = max(self.reconnectAttemptsUsed, attempt)
                     try await self.establishTransport(credentials: credentials)
+                    if resetOnSuccess && !Task.isCancelled { self.reconnectAttemptsUsed = 0 }
                     // A connection that came back is not a declined one,
                     // whatever gave up before it.
                     self.automaticRecoveryDeclined = false
