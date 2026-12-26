@@ -167,6 +167,9 @@ public struct LibraryView: View {
                 }
             }
             .id(session.id)
+            .onChange(of: model.sessions.sessions.contains { $0 === session }, initial: true) { _, active in
+                if !active, self.presented?.session === session { self.presented = nil }
+            }
             .asksToConnect(to: $pendingExternalTarget, isInFront: true) {
                 connect(to: $0)
             }

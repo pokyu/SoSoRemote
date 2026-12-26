@@ -571,7 +571,16 @@ public final class SessionManager {
         guard let login = DeviceAccount.shared.login, login.session.deviceID == destination.deviceID,
               let client = try? DirectoryClient(endpoint: login.server) else { return nil }
         let publication = destination.publication
-        let session = openTemporary(ConnectionTarget(host: publication.hostname, name: destination.name))
+        var target = ConnectionTarget(host: publication.hostname, name: destination.name)
+        #if DEBUG && targetEnvironment(simulator)
+        if Bundle.main.bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true,
+           publication.hostname == "account-fixture.local",
+           let raw = ProcessInfo.processInfo.environment["OPENSCREENS_ACCOUNT_FIXTURE"],
+           let port = UInt16(raw), port > 0 {
+            target = ConnectionTarget(host: "127.0.0.1", port: Int(port), name: destination.name, kind: .linux)
+        }
+        #endif
+        let session = openTemporary(target)
         accountChecks[session.id] = Task { @MainActor [weak self, weak session] in
             while !Task.isCancelled {
                 do {

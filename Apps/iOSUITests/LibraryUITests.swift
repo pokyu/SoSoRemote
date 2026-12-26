@@ -205,11 +205,27 @@ private struct SimulatedFace {
 
 #if targetEnvironment(simulator)
 extension LibraryUITests {
-    func testAccountDirectory() throws {
+    private func directoryRequest(_ path: String, _ body: [String: Any]?, token: String? = nil) async throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:8787/v1/" + path)!)
+        request.httpMethod = body == nil ? "DELETE" : "POST"
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testAccountDirectory() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.accountcheck.") == true)
         continueAfterFailure = false
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let local = phone ? "TestPhone" : "TestPad"
+        let image = try XCTUnwrap(DemoDesktop.image(width: 800, height: 600))
+        let server = RFBTestServer(image: image)
+        let port = try await server.start()
+        defer { server.stop() }
+        app.launchEnvironment["OPENSCREENS_ACCOUNT_FIXTURE"] = String(port)
+        app.launchEnvironment["OPENSCREENS_TOUCH"] = "direct"
         func panel() {
             app.launch()
             let button = app.buttons["account.devices"].firstMatch
@@ -235,8 +251,35 @@ extension LibraryUITests {
         app.terminate()
         panel()
         XCTAssertTrue(app.staticTexts[local].firstMatch.waitForExistence(timeout: 8))
+        let host = try await directoryRequest("login", ["email": "ui@example.org", "password": "TemporaryTest123",
+                                                      "platform": "mac", "name": "TestStudio"])
+        let token = try XCTUnwrap(host["token"] as? String)
+        let id = try XCTUnwrap(host["deviceID"] as? String)
+        _ = try await directoryRequest("heartbeat", ["canHost": true, "hostname": "account-fixture.local"], token: token)
+        app.buttons["刷新设备"].firstMatch.tap()
+        let connect = app.buttons["连接"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 6))
+        connect.tap()
+        let connected = await server.waitForEvents(timeout: .seconds(12)) { $0.contains(.connected) }
+        guard connected else { return XCTFail("No RFB connection from account panel") }
+        let canvas = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Screen of")).firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 6))
+        try await Task.sleep(for: .seconds(1))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let tapped = await server.waitForEvents(timeout: .seconds(4)) { events in
+            events.contains { if case .pointer(_, _, let buttons) = $0 { return buttons == 1 }; return false }
+        }
+        XCTAssertTrue(tapped)
+        XCTAssertFalse(server.events.contains(.disconnected))
+        _ = try await directoryRequest("devices/" + id, nil, token: token)
+        let closed = await server.waitForEvents(timeout: .seconds(9)) { $0.contains(.disconnected) }
+        XCTAssertTrue(closed)
+        let account = app.buttons["account.devices"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 6))
         if !phone {
-            XCTAssertTrue(app.staticTexts["TestPhone"].firstMatch.exists)
+            account.tap()
+            XCTAssertTrue(app.staticTexts["TestPhone"].firstMatch.waitForExistence(timeout: 5))
             app.buttons["管理 TestPhone"].firstMatch.tap()
             app.buttons["重命名"].firstMatch.tap()
             let field = app.textFields["account.rename"].firstMatch
