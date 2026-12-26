@@ -1,0 +1,30 @@
+import Foundation
+
+@main struct Check {
+    static func main() async throws {
+        let client = try DirectoryClient(endpoint: URL(string: CommandLine.arguments[1])!)
+        let password = UUID().uuidString
+        func join(_ platform: AccountDevice.Platform) async throws -> DirectorySession {
+            try await client.signIn(email: "test@example.org", password: password, name: platform.rawValue,
+                                    platform: platform, register: platform == .mac)
+        }
+        let mac = try await join(.mac)
+        let phone = try await join(.iPhone)
+        let pad = try await join(.iPad)
+        _ = try await client.snapshot(mac, heartbeat: true)
+        var directory = AccountDirectory(accountID: pad.accountID)
+        let snapshot = try await client.snapshot(pad)
+        precondition(directory.apply(snapshot, sessionID: directory.sessionID))
+        precondition(directory.devices.count == 3)
+        precondition(directory.availableHosts(excluding: pad.deviceID, at: Date()).map(\.id) == [mac.deviceID])
+        try await client.remove(mac.deviceID, session: phone)
+        do {
+            _ = try await client.snapshot(mac)
+            fatalError("Revoked session still accepted")
+        } catch DirectoryClient.Failure.status(401) {}
+        let updated = try await client.snapshot(pad)
+        precondition(directory.apply(updated, sessionID: directory.sessionID))
+        precondition(directory.devices.count == 2)
+        print("Swift directory integration passed")
+    }
+}

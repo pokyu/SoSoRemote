@@ -1,0 +1,72 @@
+import Foundation
+
+public struct DirectorySession: Codable, Sendable {
+    public let accountID: UUID
+    public let deviceID: UUID
+    public let token: String
+}
+
+public struct DirectoryClient: Sendable {
+    public enum Failure: Error { case invalidEndpoint, status(Int), wrongAccount }
+    private let endpoint: URL
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    public init(endpoint: URL) throws {
+        guard let host = endpoint.host, !host.isEmpty, endpoint.user == nil, endpoint.password == nil,
+              endpoint.query == nil, endpoint.fragment == nil,
+              endpoint.scheme == "https" || (endpoint.scheme == "http" && host == "127.0.0.1")
+        else { throw Failure.invalidEndpoint }
+        self.endpoint = endpoint.appendingPathComponent("v1")
+    }
+
+    private static let transport: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 12
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    private func request<T: Decodable>(_ path: String, method: String, session: DirectorySession? = nil,
+                                       body: Data? = nil) async throws -> T {
+        var req = URLRequest(url: endpoint.appendingPathComponent(path))
+        req.httpMethod = method
+        req.httpBody = body
+        if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let session { req.setValue("Bearer " + session.token, forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await Self.transport.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw Failure.status(code) }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self, from: data)
+    }
+
+    public func signIn(email: String, password: String, name: String, platform: AccountDevice.Platform,
+                       register: Bool = false) async throws -> DirectorySession {
+        let body = try JSONEncoder().encode(["email": email, "password": password,
+                                             "name": name, "platform": platform.rawValue])
+        return try await request(register ? "register" : "login", method: "POST", body: body)
+    }
+
+    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil) async throws -> AccountSnapshot {
+        let body = try heartbeat.map { try JSONEncoder().encode(["canHost": $0]) }
+        let result: AccountSnapshot = try await request(body == nil ? "devices" : "heartbeat",
+            method: body == nil ? "GET" : "POST", session: session, body: body)
+        guard result.accountID == session.accountID else { throw Failure.wrongAccount }
+        return result
+    }
+
+    public func remove(_ device: UUID, session: DirectorySession) async throws {
+        struct Receipt: Decodable { let removed: UUID }
+        let receipt: Receipt = try await request("devices/" + device.uuidString, method: "DELETE", session: session)
+        guard receipt.removed == device else { throw URLError(.badServerResponse) }
+    }
+}

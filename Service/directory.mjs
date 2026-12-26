@@ -1,0 +1,113 @@
+import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+import { pathToFileURL } from 'node:url'
+
+const derive = promisify(scrypt)
+const digest = token => createHash('sha256').update(token).digest('hex')
+const requireValue = (ok, status = 400) => { if (!ok) throw status }
+
+export function directory(file, clock = Date.now) {
+  const db = new DatabaseSync(file)
+  db.exec(`
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS accounts(
+      id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt BLOB, verifier BLOB, revision INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS devices(
+      id TEXT PRIMARY KEY, owner TEXT REFERENCES accounts(id), name TEXT, platform TEXT,
+      hosting INTEGER, token TEXT UNIQUE, expires INTEGER, presence INTEGER);
+    CREATE INDEX IF NOT EXISTS by_owner ON devices(owner);
+  `)
+  const query = sql => db.prepare(sql)
+  // All mutations are synchronous after authentication. Publish one revision per change.
+  function change(owner, mutate) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      mutate()
+      query('UPDATE accounts SET revision=revision+1 WHERE id=?').run(owner)
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+  let attempts = []
+  async function handle(req) {
+    const route = req.method + ' ' + req.url
+    const chunks = []
+    let bytes = 0
+    for await (const part of req) {
+      bytes += part.length
+      requireValue(bytes <= 4096, 413)
+      chunks.push(part)
+    }
+    let body
+    try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}') } catch { throw 400 }
+    requireValue(body && typeof body === 'object' && !Array.isArray(body))
+    const now = clock()
+    if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
+      attempts = attempts.filter(time => time > now - 60000)
+      requireValue(attempts.length < 20, 429)
+      attempts.push(now)
+      const { password, platform, name } = body
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+      requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+      requireValue(typeof password === 'string' && password.length >= 12 && password.length <= 256)
+      requireValue(typeof name === 'string' && name.trim() && name.length <= 80)
+      requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
+      const register = route.endsWith('/register')
+      const user = query('SELECT * FROM accounts WHERE email=?').get(email)
+      const salt = user?.salt ?? randomBytes(16)
+      const key = await derive(password, salt, 32, { N: 32768, maxmem: 67108864 })
+      if (!register) requireValue(user && timingSafeEqual(user.verifier, key), 401)
+      const accountID = register ? randomUUID() : user.id
+      const deviceID = randomUUID()
+      const token = randomBytes(32).toString('base64url')
+      change(accountID, () => {
+        if (register) requireValue(query('INSERT OR IGNORE INTO accounts(id,email,salt,verifier) VALUES(?,?,?,?)')
+          .run(accountID, email, salt, key).changes, 409)
+        query('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)').run(deviceID, accountID,
+          name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + 45000)
+      })
+      return { accountID, deviceID, token }
+    }
+    const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1]
+    const me = token && query('SELECT * FROM devices WHERE token=? AND expires>?').get(digest(token), now)
+    requireValue(me, 401)
+    const owner = me.owner
+    if (route === 'POST /v1/heartbeat') {
+      requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
+      change(owner, () => query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
+        .run(Number(body.canHost), Math.min(now + 45000, me.expires), me.id))
+    } else if (req.method === 'DELETE' && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)) {
+      const target = req.url.split('/').pop().toLowerCase()
+      change(owner, () => requireValue(query('DELETE FROM devices WHERE owner=? AND id=?')
+        .run(owner, target).changes, 404))
+      return { removed: target }
+    } else requireValue(route === 'GET /v1/devices', 404)
+    const { revision } = query('SELECT revision FROM accounts WHERE id=?').get(owner)
+    const devices = query('SELECT id,name,platform,hosting,presence FROM devices WHERE owner=? ORDER BY rowid')
+      .all(owner).map(({ id, name, platform, hosting, presence }) =>
+        ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: new Date(presence).toISOString().split(".")[0] + "Z" }))
+    return { accountID: owner, revision, devices }
+  }
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Type', 'application/json')
+    try { res.end(JSON.stringify(await handle(req))) }
+    catch (err) {
+      res.statusCode = Number.isInteger(err) ? err : 500
+      res.end(JSON.stringify({ status: res.statusCode }))
+    }
+  })
+  server.on('close', () => db.close())
+  return server
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.umask(0o077)
+  const server = directory(process.env.DIRECTORY_DB || 'directory.sqlite')
+  server.listen(Number(process.env.PORT ?? 8787), '127.0.0.1', () =>
+    console.log('Directory listening on 127.0.0.1:' + server.address().port))
+}
