@@ -6438,6 +6438,8 @@ struct AtomicBandFrameAccumulator<Value> {
     /// Later decoder callbacks belong to the next set and must not overwrite
     /// one member of this set before the main thread presents it.
     private var synchronizedFrame: [UInt32: Value]?
+    // Preserve a complete successor separately from partially decoded bands.
+    private var successor: [UInt32: Value]?
 
     init(expectedSourceCount: Int) {
         self.expectedSourceCount = expectedSourceCount
@@ -6458,10 +6460,16 @@ struct AtomicBandFrameAccumulator<Value> {
             && !pendingSources.isEmpty
     }
 
-    mutating func takeSynchronizedFrame() -> [UInt32: Value]? {
+    mutating func takeSynchronizedFrame(
+        successorIsDue: ([UInt32: Value]) -> Bool = { _ in false }
+    ) -> [UInt32: Value]? {
         guard let frame = synchronizedFrame else { return nil }
-        synchronizedFrame = nil
-        promoteSynchronizedFrameIfPossible()
+        defer { successor = nil }
+        if let successor, successorIsDue(successor) {
+            synchronizedFrame = nil
+            return successor
+        }
+        synchronizedFrame = successor
         return frame
     }
 
@@ -6479,10 +6487,14 @@ struct AtomicBandFrameAccumulator<Value> {
     private mutating func promoteSynchronizedFrameIfPossible(preferLatest: Bool = false) {
         // During a main-thread stall, replace the waiting picture only when
         // every band advanced. Timed playback retains its earlier deadline.
-        guard preferLatest || synchronizedFrame == nil,
-              latest.count == expectedSourceCount,
+        guard latest.count == expectedSourceCount,
               pendingSources.count == expectedSourceCount else { return }
-        synchronizedFrame = latest
+        if preferLatest || synchronizedFrame == nil {
+            synchronizedFrame = latest
+            successor = nil
+        } else {
+            successor = latest
+        }
         pendingSources.removeAll(keepingCapacity: true)
     }
 }
@@ -6726,7 +6738,10 @@ final class BandFrameCoalescer: @unchecked Sendable {
                 lock.unlock()
                 return
             }
-            let frames = accumulator.takeSynchronizedFrame()
+            let frames = accumulator.takeSynchronizedFrame { next in
+                guard let deadline = Self.presentationTime(of: next) else { return true }
+                return deadline <= DispatchTime.now().uptimeNanoseconds
+            }
             immediateHopScheduled = false
             let scheduleNext = accumulator.hasSynchronizedFrame
             if scheduleNext { immediateHopScheduled = true }

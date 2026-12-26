@@ -106,4 +106,36 @@ final class AtomicBandFrameAccumulatorTests: XCTestCase {
         XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 1])
         XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 2])
     }
+
+    func testPacedSuccessorIsNotTornByPartialThirdFrame() {
+        var frames = AtomicBandFrameAccumulator<Int>(expectedSourceCount: 2)
+        for frame in 1...2 {
+            frames.submit(source: 1, value: frame)
+            frames.submit(source: 2, value: frame)
+        }
+        frames.submit(source: 1, value: 3)
+        XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 1, 2: 1])
+        XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 2, 2: 2])
+        XCTAssertEqual(frames.takeLatestPendingSnapshot(), [1: 3, 2: 2])
+    }
+
+    func testStalledRendererSkipsOnlyWhenAllSuccessorBandsAreDue() {
+        for now in [39, 40] {
+            var frames = AtomicBandFrameAccumulator<Int>(expectedSourceCount: 2)
+            for deadline in 1...40 {
+                frames.submit(source: 1, value: deadline - 1)
+                frames.submit(source: 2, value: deadline)
+            }
+            frames.submit(source: 1, value: 41)
+            let first = frames.takeSynchronizedFrame { $0.values.allSatisfy { $0 <= now } }
+            if now == 39 {
+                XCTAssertEqual(first, [1: 0, 2: 1])
+                XCTAssertEqual(frames.takeSynchronizedFrame(), [1: 39, 2: 40])
+            } else {
+                XCTAssertEqual(first, [1: 39, 2: 40])
+            }
+            XCTAssertNil(frames.takeSynchronizedFrame())
+            XCTAssertEqual(frames.takeLatestPendingSnapshot(), [1: 41, 2: 40])
+        }
+    }
 }
