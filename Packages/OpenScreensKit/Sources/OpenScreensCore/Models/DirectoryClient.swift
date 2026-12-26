@@ -152,7 +152,13 @@ public struct DirectoryClient: Sendable {
         return try await redeemTicket(ticket, session: session)
     }
 
-    public func confirmHost(_ host: Publication, session: DirectorySession) async throws {
+    public func authorizeDial(_ host: Publication, session: DirectorySession) async throws {
+        let live = try await resolve(host.id, session: session)
+        guard live == host else { throw URLError(.resourceUnavailable) }
+        try await confirmHost(live, session: session)
+    }
+
+    private func confirmHost(_ host: Publication, session: DirectorySession) async throws {
         guard host.responds == true else { return }
         let data = try JSONEncoder().encode(["deviceID": host.id, "generation": host.generation])
         // During long-poll renewal only, allow time for the next listener.

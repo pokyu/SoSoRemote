@@ -153,11 +153,11 @@ import Foundation
         let responding = try await client.resolve(mac.deviceID, session: pad)
         precondition(responding.responds == true)
         async let received = client.answerNextTicket(session: mac)
-        try await client.confirmHost(responding, session: pad)
+        try await client.authorizeDial(responding, session: pad)
         let answer = try await received
         precondition(answer?.controllerID == pad.deviceID && answer?.generation == responding.generation)
         do {
-            try await client.confirmHost(responding, session: pad)
+            try await client.authorizeDial(responding, session: pad)
             fatalError("Missing listener was ignored")
         } catch DirectoryClient.Failure.status(409) {}
         print("Swift host and controller rendezvous passed")
@@ -169,6 +169,10 @@ import Foundation
         _ = try await client.snapshot(mac, heartbeat: true, hostname: "studio.local")
         let resumed = try await client.resolve(mac.deviceID, session: phone)
         precondition(resumed != address)
+        do {
+            try await client.authorizeDial(responding, session: pad)
+            fatalError("Accepted a changed publication on reconnect")
+        } catch let error as URLError where error.code == .resourceUnavailable {}
         var directory = AccountDirectory(accountID: pad.accountID)
         let snapshot = try await client.snapshot(pad)
         precondition(directory.apply(snapshot, sessionID: directory.sessionID))

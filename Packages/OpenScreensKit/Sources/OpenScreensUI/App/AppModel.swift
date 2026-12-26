@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OpenScreensCore
+import rootshellVNC
 #if os(macOS)
 import AppKit
 #endif
@@ -585,7 +586,21 @@ public final class SessionManager {
         }
         #endif
         let preset = AccountPicturePreset.load(account: login.session.accountID, host: publication.id)
-        let session = openTemporary(target, picture: preset)
+        let session = openTemporary(target, picture: preset, accountSession: true)
+        let expectedHost = target.host, expectedPort = target.port
+        let controller = destination.deviceID
+        session.engine.authorizeConnection = { host, port in
+            guard host == expectedHost, Int(port) == expectedPort,
+                  let current = DeviceAccount.shared.login, current.session.deviceID == controller
+            else { throw VNCError.connectionFailed("账号或目标设备已变更，请返回设备库重新连接。") }
+            do {
+                try await client.authorizeDial(publication, session: current.session)
+            } catch {
+                try Task.checkCancellation()
+                throw VNCError.connectionFailed("无法确认远程 Mac，请检查设备在线状态后重新连接。")
+            }
+            guard DeviceAccount.shared.login?.session.deviceID == controller else { throw CancellationError() }
+        }
         DeviceAccount.shared.accountSessions.register(session.id, host: publication.id) { [weak self, weak session] in
             guard let self, let session else { return }
             self.close(session)
@@ -607,7 +622,8 @@ public final class SessionManager {
         return session
     }
 
-    private func openTemporary(_ target: ConnectionTarget, picture: AccountPicturePreset = .inherit) -> RemoteSession {
+    private func openTemporary(_ target: ConnectionTarget, picture: AccountPicturePreset = .inherit,
+                               accountSession: Bool = false) -> RemoteSession {
         var computer = Computer(
             name: target.name ?? "",
             host: target.host,
@@ -627,6 +643,9 @@ public final class SessionManager {
             case .inherit: break
             }
         }
+        // Account shortcuts should never read the local pasteboard on entry.
+        // Sharing remains available from the session controls.
+        if accountSession { computer.settings.sharedClipboard = false }
         computer.origin = target.origin
         computer.ssh.isEnabled = target.usesSSH
         if target.observeOnly {

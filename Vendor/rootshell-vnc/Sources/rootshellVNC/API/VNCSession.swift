@@ -1050,6 +1050,9 @@ public final class VNCSession {
     /// The configuration for this session.
     public var configuration: VNCConfiguration
 
+    /// Called before opening any transport, including reconnect attempts.
+    @ObservationIgnored public var authorizeConnection: (@MainActor @Sendable (String, UInt16) async throws -> Void)?
+
     // MARK: - Host Hooks
 
     /// Invoked on the main actor when the server publishes clipboard text via
@@ -4613,6 +4616,13 @@ public final class VNCSession {
     }
 
     private func establishTransport(credentials: VNCCredentials) async throws {
+        if let authorizeConnection {
+            let attempt = connectionAttempt
+            try Task.checkCancellation()
+            try await authorizeConnection(credentials.host, credentials.port)
+            try Task.checkCancellation()
+            guard attempt == connectionAttempt, !intentionallyDisconnected else { throw CancellationError() }
+        }
         if let foreignSession = configuration.foreignSession {
             try await establishForeignTransport(credentials: credentials, factory: foreignSession)
             return

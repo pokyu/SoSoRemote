@@ -124,7 +124,6 @@ final class DeviceAccount {
         do {
             let client = try DirectoryClient(endpoint: login.server)
             let host = try await client.resolve(device.id, session: login.session)
-            try await client.confirmHost(host, session: login.session)
             guard self.login?.session.deviceID == login.session.deviceID else { return nil }
             message = nil
             return Destination(publication: host, deviceID: login.session.deviceID, name: device.name)

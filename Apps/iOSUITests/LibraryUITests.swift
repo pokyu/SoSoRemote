@@ -323,19 +323,35 @@ extension LibraryUITests {
         XCTAssertTrue(economical.waitForExistence(timeout: 5))
         economical.tap()
         XCTAssertTrue(economical.waitForNonExistence(timeout: 5))
-        let listener = Task { @MainActor in
-            let offer = try await self.directoryRequest("tickets/inbox", nil, token: token)
-            let ticket = try XCTUnwrap(offer["ticket"] as? String)
-            XCTAssertFalse(server.events.contains(.connected))
-            let accepted = try await self.directoryRequest("tickets/redeem", ["ticket": ticket], token: token)
-            XCTAssertEqual(accepted["hostID"] as? String, id)
+        func listen() -> Task<Void, Error> {
+            Task { @MainActor in
+                let offer = try await self.directoryRequest("tickets/inbox", nil, token: token)
+                let ticket = try XCTUnwrap(offer["ticket"] as? String)
+                XCTAssertFalse(server.events.contains(.connected))
+                let accepted = try await self.directoryRequest("tickets/redeem", ["ticket": ticket], token: token)
+                XCTAssertEqual(accepted["hostID"] as? String, id)
+            }
         }
+        let listener = listen()
         connect.tap()
         try await listener.value
         let connected = await server.waitForEvents(timeout: .seconds(12)) { $0.contains(.connected) }
         guard connected else { return XCTFail("No RFB connection from account shortcut") }
         let canvas = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Screen of")).firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 6))
+        server.clearEvents()
+        let handle = app.buttons["Show Controls"].firstMatch
+        if handle.waitForExistence(timeout: 1), handle.isHittable { handle.tap() }
+        app.buttons["More"].firstMatch.tap()
+        let reconnect = app.buttons["Reconnect"].firstMatch
+        XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
+        let second = listen()
+        reconnect.tap()
+        try await second.value
+        let reconnected = await server.waitForEvents(timeout: .seconds(15)) { $0.contains(.connected) }
+        guard reconnected else { return XCTFail("Missing authorized reconnect") }
+        server.clearEvents()
         XCTAssertTrue(canvas.waitForExistence(timeout: 6))
         try await Task.sleep(for: .seconds(1))
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
