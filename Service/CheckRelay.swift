@@ -81,7 +81,22 @@ enum RelayFixture {
         let restored = try await RelayTrust(storage: storage).publicKey(service: service, session: mac)
         precondition(macKey == restored && macKey != phoneKey)
         let wrongKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
-        try await trust.confirm(phoneKey, device: phone.deviceID, service: service, session: mac)
+        let missing = try await trust.verification(client, device: phone.deviceID, session: mac)
+        precondition(missing == nil)
+        let outsider = try await client.signIn(email: "other@example.org", password: UUID().uuidString, name: "Pad",
+                                               platform: .iPad, register: true, invitation: readLine()!)
+        do {
+            _ = try await trust.verification(client, device: mac.deviceID, session: outsider)
+            fatalError("Cross-account identity leak")
+        } catch DirectoryClient.Failure.status(404) {}
+        let fromPhone = try await trust.verification(client, device: mac.deviceID, session: phone)!
+        let fromMac = try await trust.verification(client, device: phone.deviceID, session: mac)!
+        precondition(fromMac.code == fromPhone.code && !fromPhone.trusted && !fromMac.trusted)
+        try await trust.approve(fromMac, client: client, session: mac)
+        do {
+            _ = try await client.identity(wrongKey, for: mac.deviceID, session: mac)
+            fatalError("Device replaced registered identity")
+        } catch DirectoryClient.Failure.status(409) {}
         try await trust.confirm(wrongKey, device: mac.deviceID, service: service, session: phone)
         do {
             try await trust.confirm(macKey, device: mac.deviceID, service: service, session: phone)
@@ -106,7 +121,10 @@ enum RelayFixture {
             _ = try await trust.open(client, grant: badGrant, session: phone)
             fatalError("Forgotten pin accepted")
         } catch SecureRelay.Failure.identity {}
-        try await trust.confirm(macKey, device: mac.deviceID, service: service, session: phone)
+        try await trust.approve(fromPhone, client: client, session: phone)
+        let trusted = try await trust.verification(client, device: mac.deviceID, session: phone)
+        precondition(trusted?.trusted == true)
+        print("Two-way comparison, local approval and key conflict passed")
         print("Untrusted peer rejected before desktop startup")
 
         #if SOSO_DESKTOP_TEST
@@ -170,6 +188,10 @@ enum RelayFixture {
             _ = try await client.snapshot(phone)
             fatalError("Removed phone retained access")
         } catch DirectoryClient.Failure.status(401) {}
+        do {
+            _ = try await trust.verification(client, device: phone.deviceID, session: mac)
+            fatalError("Removed device identity available")
+        } catch DirectoryClient.Failure.status(404) {}
         print("Native relay opt-in, direct fallback, denial, approval and revocation passed")
     }
 }

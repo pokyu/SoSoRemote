@@ -14,6 +14,7 @@ final class DeviceAccount {
         let session: DirectorySession
     }
     private(set) var login: Login?
+    private var publishedIdentity: UUID?
     let accountSessions = AccountSessionRegistry()
     private(set) var directory: AccountDirectory?
 
@@ -209,6 +210,7 @@ final class DeviceAccount {
         sharingStatus = nil
         #endif
         login = nil
+        publishedIdentity = nil
         directory = nil
         lastSync = nil
         statusUnconfirmed = false
@@ -354,6 +356,16 @@ final class DeviceAccount {
         statusUnconfirmed = false
         lastSync = Date()
         message = issue
+        if saved.server.scheme == "https", publishedIdentity != saved.session.deviceID {
+            publishedIdentity = saved.session.deviceID
+            Task { [weak self] in
+                do { try await client.publishIdentity(session: saved.session) }
+                catch DirectoryClient.Failure.status(404) { /* Older directory or relay disabled. */ }
+                catch {
+                    if self?.directory?.sessionID == id { self?.publishedIdentity = nil }
+                }
+            }
+        }
     }
 
     // A visible panel can read more often than we publish presence. Avoid
@@ -637,6 +649,7 @@ struct AccountLookupBanner: View {
 
 struct AccountPanel: View {
     @State private var lookup = AccountLookup()
+    @State private var verifying: AccountDevice?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     let account: DeviceAccount
@@ -783,6 +796,9 @@ struct AccountPanel: View {
                                                 editingDevice = device
                                             }
                                             if device.id != login.session.deviceID {
+                                                if login.server.scheme == "https" {
+                                                    Button("核对设备身份", systemImage: "checkmark.shield") { verifying = device }
+                                                }
                                                 Button("移除", systemImage: "trash", role: .destructive) { removal = device }
                                             }
                                         } label: {
@@ -896,7 +912,7 @@ struct AccountPanel: View {
             }
             .onDisappear { lookup.cancel() }
             .onChange(of: phase) { if phase == .background { lookup.cancel() } }
-            .onChange(of: account.directory?.sessionID) { lookup.cancel() }
+            .onChange(of: account.directory?.sessionID) { lookup.cancel(); verifying = nil }
             .navigationTitle("账号与设备")
             .task(id: phase == .active ? account.directory?.sessionID : nil) {
                 guard phase == .active, account.login != nil else { return }
@@ -904,6 +920,11 @@ struct AccountPanel: View {
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { lookup.cancel(); dismiss() } }
+            }
+            .sheet(item: $verifying) { device in
+                if let login = account.login {
+                    DeviceTrustSheet(account: account, login: login, device: device)
+                }
             }
             .sheet(item: $editingDevice) { device in
                 RenameAccountDevice(account: account, device: device)
@@ -1089,6 +1110,99 @@ private struct DirectoryProbe: View {
         }
         if let response {
             Text(response).font(.footnote).foregroundStyle(success ? Color.green : Color.orange)
+        }
+    }
+}
+
+private struct DeviceTrustSheet: View {
+    let account: DeviceAccount
+    let login: DeviceAccount.Login
+    let device: AccountDevice
+    @Environment(\.dismiss) private var dismiss
+    @State private var check: DeviceVerification?
+    @State private var message: String?
+    @State private var busy = false
+    @State private var action = Action.load
+    @State private var revision = 0
+    @State private var confirmingRemoval = false
+    private enum Action { case load, approve, forget }
+
+    private func run(_ next: Action) {
+        action = next
+        revision += 1
+    }
+
+    private var current: Bool {
+        account.login?.session.deviceID == login.session.deviceID &&
+        account.directory?.devices.contains(where: { $0.id == device.id }) == true
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Image(systemName: check?.trusted == true ? "checkmark.shield.fill" : "lock.shield")
+                    .font(.system(size: 42)).foregroundStyle(Color.accentColor)
+                Text(device.name).font(.title2.bold()).lineLimit(2)
+                if busy {
+                    ProgressView("正在核对设备身份")
+                } else if let check {
+                    Text(check.trusted ? "本机已信任此设备" : "请在另一台设备上打开本机的「核对设备身份」，逐组比较下方号码。")
+                        .foregroundStyle(.secondary)
+                    Text(check.code).font(.system(.title3, design: .monospaced).bold())
+                        .lineLimit(1).minimumScaleFactor(0.65).padding(14)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                    if check.trusted {
+                        Button("取消本机信任", role: .destructive) { confirmingRemoval = true }
+                    } else {
+                        Button("号码完全一致，信任此设备") { run(.approve) }
+                            .buttonStyle(.borderedProminent)
+                        Text("请在两台设备上分别确认。号码不同请关闭窗口。信任不会开启屏幕共享。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else if let message {
+                    Text(message).foregroundStyle(.secondary)
+                    Button("重新核对") { run(.load) }.buttonStyle(.bordered)
+                }
+            }
+            .padding(24).multilineTextAlignment(.center)
+            .navigationTitle("核对设备身份")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+            .confirmationDialog("取消信任后，下次中继连接前需要重新核对。", isPresented: $confirmingRemoval,
+                                titleVisibility: .visible) {
+                Button("取消本机信任", role: .destructive) { run(.forget) }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 430, height: 390)
+        #endif
+        .onChange(of: current) { if !current { dismiss() } }
+        .task(id: revision) {
+            guard current else { dismiss(); return }
+            busy = true
+            defer { busy = false }
+            let previous = check
+            check = nil
+            do {
+                let client = try DeviceAccount.client(login.server)
+                if action == .forget {
+                    try await client.forgetDeviceTrust(device.id, session: login.session)
+                    dismiss()
+                    return
+                }
+                if action == .approve, let previous {
+                    try await client.trustDevice(previous, session: login.session)
+                }
+                check = try await client.verifyDevice(device.id, session: login.session)
+                message = "对方尚未发布身份。请在另一台设备打开最新版应用并登录同一账号。"
+            } catch DirectoryClient.Failure.status(404) {
+                message = "服务未开启中继，或设备已从账号移除。"
+            } catch DirectoryClient.Failure.status(409) {
+                message = "本机身份已变更。请退出账号后重新登录，再核对身份。"
+            } catch {
+                message = "暂时无法确认身份。请检查网络和设备登录状态。若身份已变更，请先移除旧设备再重新登录。"
+            }
         }
     }
 }

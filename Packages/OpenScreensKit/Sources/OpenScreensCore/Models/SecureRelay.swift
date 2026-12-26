@@ -199,3 +199,61 @@ actor RelayTrust {
         }
     }
 }
+
+public struct DeviceVerification: Sendable, Equatable {
+    public let code: String
+    public let trusted: Bool
+    fileprivate let account: UUID
+    fileprivate let local: UUID
+    fileprivate let peer: UUID
+    fileprivate let service: URL
+    fileprivate let key: Data
+}
+
+extension RelayTrust {
+    func verification(_ client: DirectoryClient, device: UUID, session: DirectorySession) async throws -> DeviceVerification? {
+        let service = try await client.relayEndpoint()
+        let local = try publicKey(service: service, session: session)
+        guard let remote = try await client.identity(local, for: device, session: session) else { return nil }
+        guard local != remote, session.deviceID != device else { throw SecureRelay.Failure.identity }
+        let pin = try storage.data(account: "\(scope(service, session))/\(device)")
+        guard pin == nil || pin == remote else { throw SecureRelay.Failure.identity }
+        var input = Data("SoSoRemote/verify/1/\(session.accountID)".utf8)
+        for (id, bytes) in [(session.deviceID, local), (device, remote)].sorted(by: { $0.0.uuidString < $1.0.uuidString }) {
+            input.append(Data(id.uuidString.utf8))
+            input.append(bytes)
+        }
+        let digest = SHA256.hash(data: input).prefix(10).map { String(format: "%02X", $0) }
+        let code = stride(from: 0, to: 10, by: 2).map { digest[$0] + digest[$0 + 1] }.joined(separator: " ")
+        return DeviceVerification(code: code, trusted: pin != nil, account: session.accountID,
+                                  local: session.deviceID, peer: device, service: service, key: remote)
+    }
+
+    func approve(_ check: DeviceVerification, client: DirectoryClient, session: DirectorySession) async throws {
+        guard check.account == session.accountID, check.local == session.deviceID,
+              try await verification(client, device: check.peer, session: session) == check
+        else { throw SecureRelay.Failure.identity }
+        try Task.checkCancellation()
+        try confirm(check.key, device: check.peer, service: check.service, session: session)
+    }
+}
+
+extension DirectoryClient {
+    public func publishIdentity(session: DirectorySession) async throws {
+        let local = try await RelayTrust.shared.publicKey(service: relayEndpoint(), session: session)
+        guard try await identity(local, for: session.deviceID, session: session) == local
+        else { throw SecureRelay.Failure.identity }
+    }
+
+    public func verifyDevice(_ device: UUID, session: DirectorySession) async throws -> DeviceVerification? {
+        try await RelayTrust.shared.verification(self, device: device, session: session)
+    }
+
+    public func trustDevice(_ check: DeviceVerification, session: DirectorySession) async throws {
+        try await RelayTrust.shared.approve(check, client: self, session: session)
+    }
+
+    public func forgetDeviceTrust(_ device: UUID, session: DirectorySession) async throws {
+        try await RelayTrust.shared.forget(device: device, service: relayEndpoint(), session: session)
+    }
+}

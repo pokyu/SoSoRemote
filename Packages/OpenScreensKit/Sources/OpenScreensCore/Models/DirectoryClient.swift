@@ -81,6 +81,16 @@ public struct DirectoryClient: Sendable {
     }
 
     /// Check the directory protocol without submitting any account data.
+    func identity(_ publicKey: Data, for deviceID: UUID, session: DirectorySession) async throws -> Data? {
+        guard endpoint.scheme == "https", publicKey.count == 32 else { throw Failure.invalidEndpoint }
+        struct Reply: Decodable { let deviceID: UUID; let publicKey: Data? }
+        let data = try JSONEncoder().encode(["publicKey": publicKey.base64EncodedString(), "deviceID": deviceID.uuidString])
+        let reply: Reply = try await request("identity", method: "POST", session: session, body: data)
+        guard reply.deviceID == deviceID, reply.publicKey.map({ $0.count == 32 }) ?? true
+        else { throw URLError(.badServerResponse) }
+        return reply.publicKey
+    }
+
     public func checkService() async throws {
         struct Status: Decodable { let service: String; let api: Int }
         let result: Status = try await request("status", method: "GET")

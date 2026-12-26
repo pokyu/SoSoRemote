@@ -70,6 +70,8 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       owner TEXT NOT NULL, installation TEXT NOT NULL,
       device TEXT UNIQUE NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
       PRIMARY KEY(owner, installation));
+    CREATE TABLE IF NOT EXISTS relay_keys(
+      device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, public_key TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lan_hosts(
       device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, hostname TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS publications(
@@ -227,6 +229,19 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     requireValue(me, 401)
     const owner = me.owner
     if (expired.get(owner, now)) change(owner, () => purge.run(owner, now))
+    if (route === 'POST /v1/identity') {
+      requireValue(relay && tls, 404)
+      const { publicKey, deviceID } = body
+      requireValue(typeof publicKey === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(publicKey)
+        && Buffer.from(publicKey, 'base64').toString('base64') === publicKey)
+      requireValue(typeof deviceID === 'string' && /^[a-f0-9-]{36}$/i.test(deviceID))
+      query('INSERT OR IGNORE INTO relay_keys(device,public_key) VALUES(?,?)').run(me.id, publicKey)
+      requireValue(query('SELECT public_key FROM relay_keys WHERE device=?').get(me.id).public_key === publicKey, 409)
+      const peer = query(`SELECT d.id,k.public_key FROM devices d LEFT JOIN relay_keys k ON k.device=d.id
+        WHERE d.owner=? AND d.id=? AND d.expires>?`).get(owner, deviceID.toLowerCase(), now)
+      requireValue(peer, 404)
+      return {deviceID: peer.id, publicKey: peer.public_key}
+    }
     if (route === 'POST /v1/password') {
       const { current, replacement } = body
       requireValue(validPassword(current) && validPassword(replacement) && current !== replacement)

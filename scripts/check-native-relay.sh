@@ -18,4 +18,4 @@ for i in {1..100}; do
 done
 address=$(awk '/^Directory listening on https:/{print $4}' "$work/address")
 test -n "$address"
-DIRECTORY_DB="$work/db" node Service/directory.mjs invite | "$check" "$address" "$work/cert.der"
+for n in 1 2; do DIRECTORY_DB="$work/db" node Service/directory.mjs invite; done | "$check" "$address" "$work/cert.der"
