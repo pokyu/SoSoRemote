@@ -426,7 +426,9 @@ struct AccountPanel: View {
         NavigationStack {
             Form {
                 #if os(macOS)
-                if LocalDirectory.shared.available {
+                let local = LocalDirectory.shared
+                let endpoint = account.login?.server ?? URL(string: server)
+                if local.running || endpoint.map({ local.manages($0) }) == true {
                     Section {
                         let service = LocalDirectory.shared
                         HStack {
@@ -437,7 +439,7 @@ struct AccountPanel: View {
                             }
                         }
                     } footer: {
-                        Text("使用默认地址登录或恢复登录时自动启动。仅限本机和模拟器测试，停止服务会中断账号连接。")
+                        Text("使用本机地址登录或恢复登录时自动启动。仅限本机和模拟器测试，停止服务会中断账号连接。")
                     }
                 }
                 #endif

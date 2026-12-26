@@ -24,6 +24,11 @@ cp "$license" "$app/Contents/Resources/Node-LICENSE.txt"
 cp Service/directory.mjs "$app/Contents/Resources/"
 plutil -replace CFBundleDisplayName -string SoSoRemote "$app/Contents/Info.plist"
 plutil -replace SUEnableAutomaticChecks -bool NO "$app/Contents/Info.plist"
+directory=${3:-$(plutil -extract SoSoRemoteDirectoryURL raw "$app/Contents/Info.plist" 2>/dev/null || true)}
+if [[ -n "$directory" ]]; then
+    python3 scripts/validate-directory.py "$directory"
+    plutil -replace SoSoRemoteDirectoryURL -string "$directory" "$app/Contents/Info.plist"
+fi
 codesign --force --sign - "$app/Contents/Helpers/node"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
@@ -36,5 +41,9 @@ SoSoRemote 本机开发版 · Apple 芯片 · macOS 15 及以上
 其他设备需使用独立的 HTTPS 账号服务。本地服务不向局域网或公网开放。
 测试数据位于 ~/Library/Application Support/dev.pokyu.sosoremote/directory.sqlite
 TXT
+if [[ -n "$directory" ]]; then
+    sed -i '' '/^本机与同一台 Mac/,$d' "$root/使用说明.txt"
+    printf '请在三端核对预设账号服务 %s，再使用同一账号登录。\n' "$directory" >> "$root/使用说明.txt"
+fi
 hdiutil create -quiet -volname SoSoRemote -srcfolder "$root" -format UDZO "$destination"
 hdiutil verify -quiet "$destination"

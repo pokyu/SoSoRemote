@@ -39,24 +39,17 @@ done
 team=${DEVELOPMENT_TEAM:-}
 if [[ -z "$team" ]]; then read -r -p '输入 Apple 开发团队 Team ID（10 位）：' team; fi
 [[ "$team" =~ ^[0-9A-Z]{10}$ ]] || { echo 'Team ID 格式不正确'; exit 1; }
-read -r -p '可信 HTTPS 账号服务地址（留空后在 App 填写）：' directory
+if [[ -f 账号服务.txt ]]; then
+    preset=$(cat 账号服务.txt)
+    /usr/bin/python3 scripts/validate-directory.py "$preset"
+    echo "此安装包预设账号服务为 $preset"
+    read -r -p '请核对地址，回车使用预设，也可输入其他 HTTPS 地址：' directory
+    directory=${directory:-$preset}
+else
+    read -r -p '可信 HTTPS 账号服务地址（留空后在 App 填写）：' directory
+fi
 if [[ -n "$directory" ]]; then
-    /usr/bin/python3 - "$directory" <<'VALIDATE'
-import re, sys
-from urllib.parse import urlsplit
-value = sys.argv[1]
-try:
-    url = urlsplit(value)
-    valid = (re.fullmatch(r'https://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9._/-]*)?', value)
-             and url.hostname and url.hostname not in ('localhost', 'localhost.')
-             and not url.hostname.startswith('127.') and url.port != 0
-             and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)
-                     for part in url.hostname.split('.')))
-except ValueError:
-    valid = False
-if not valid:
-    sys.exit('请填写有效的 HTTPS 服务地址，不要包含密码、参数、片段或本机回环地址。')
-VALIDATE
+    /usr/bin/python3 scripts/validate-directory.py "$directory"
     echo "所选设备将预填账号服务地址 ${directory}，确认后将从 Mac 检查服务是否可用。"
 fi
 bundle="dev.pokyu.sosoremote.t$team"

@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp 安装到iPhone或iPad.command "$work/install"
-cp scripts/profile-covers.py "$work/"
+cp scripts/validate-directory.py scripts/profile-covers.py "$work/"
 cd "$work"
 mkdir -p usr/bin scripts
-mv profile-covers.py scripts/
+mv validate-directory.py profile-covers.py scripts/
 cat >usr/bin/curl <<'MOCK'
 #!/bin/bash
 set -eu
@@ -91,7 +91,7 @@ check_run() {
     export PROFILE="${7:-single}" FAIL="$1" EXPECTED="${6:-}"
     : > calls
     status=0
-    printf '%s\n%s\n%s\n' "$2" "$EXPECTED" "$3" | bash install > output 2>&1 || status=$?
+    printf '%s\n%s\n%s\n' "$2" "${8-$EXPECTED}" "$3" | bash install > output 2>&1 || status=$?
     if [[ $status != "$4" || $(paste -sd, calls) != "$5" ]]; then
         cat output calls
         exit 1
@@ -117,4 +117,9 @@ for failure in redirect offline wrong; do
 done
 check_run offline '1' $'y\ny' 0 'probe,build AA,check AA,install AA' 'https://directory.example.org/'
 check_run '' '1' n 0 '' 'https://directory.example.org/'
-echo '24 installer cases passed'
+echo https://directory.example.org/team > 账号服务.txt
+check_run '' '1' y 0 'probe,build AA,check AA,install AA' 'https://directory.example.org/team' single ''
+check_run '' '1' y 0 'probe,build AA,check AA,install AA' 'https://alt.example.org'
+echo http://invalid.example.org > 账号服务.txt
+check_run '' '1' y 1 ''
+echo '27 installer cases passed'
