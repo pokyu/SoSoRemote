@@ -427,3 +427,37 @@ test('concurrent password changes cannot resurrect a revoked device or accept a 
   }
   assert.equal((await call('login',{...form,password:'changed-secret-'+winner})).status,200)
 })
+
+test('waiting readers see committed changes only for their account and lose access on removal', {timeout: 5000}, async t => {
+  const server = directory(':memory:').listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const base = 'http://127.0.0.1:' + server.address().port + '/v1/'
+  const form = {name:'Mac', platform:'mac', email:'watch@example.org', password:'test-only-password'}
+  const send = async (path, body, token, method = 'POST') => {
+    const response = await fetch(base + path, {method, body:JSON.stringify(body),
+      headers: token ? {authorization:'Bearer ' + token} : {}})
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const mac = await send('register', form)
+  const other = await send('register', {...form, email:'other@example.org'})
+  const initial = await send('devices', undefined, mac.token, 'GET')
+  async function watch(revision) {
+    const started = once(server, 'request')
+    const result = fetch(base + 'devices', {headers: {authorization:'Bearer ' + mac.token,
+      prefer:'wait=8', 'x-directory-revision':String(revision)}})
+    await started
+    return {result}
+  }
+  const pending = await watch(initial.revision)
+  await send('heartbeat', {canHost:false}, other.token)
+  const phone = await send('login', {...form, name:'Phone', platform:'iPhone'})
+  const updated = await pending.result
+  assert.equal(updated.status, 200)
+  const snapshot = await updated.json()
+  assert.deepEqual(snapshot.devices.map(d => d.name), ['Mac','Phone'])
+  const revoked = await watch(snapshot.revision)
+  await send('devices/' + mac.deviceID, undefined, phone.token, 'DELETE')
+  assert.equal((await revoked.result).status, 401)
+})

@@ -81,6 +81,8 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
   // for the matching redemption, never for a later publication or login.
   const inboxes = new Map()
   const receipts = new Map()
+  // One pending directory read per device, grouped by account for fan-out.
+  const watchers = new Map()
   function waitFor(map, key, res, milliseconds, generation) {
     return new Promise(resolve => {
       const finish = value => {
@@ -107,6 +109,11 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     } catch (err) {
       db.exec('ROLLBACK')
       throw err
+    }
+    const group = watchers.get(owner)
+    if (group) {
+      watchers.delete(owner)
+      for (const reader of group.values()) reader.finish(null)
     }
   }
   // Presence expires in seconds, membership only when the login expires.
@@ -150,7 +157,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       query('SELECT 1 FROM accounts LIMIT 1').get()
       return { service: 'SoSoRemote-Directory', api: 1 }
     }
-    const now = clock()
+    let now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
       const { password, platform, name, installation } = body
       if (installation !== undefined) requireValue(typeof installation === 'string' &&
@@ -301,7 +308,22 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         .run(owner, target).changes, 404))
       return { removed: target }
     } else requireValue(route === 'GET /v1/devices', 404)
-    const { revision } = query('SELECT revision FROM accounts WHERE id=?').get(owner)
+    const currentRevision = () => query('SELECT revision FROM accounts WHERE id=?').get(owner).revision
+    if (route === 'GET /v1/devices' && req.headers['prefer'] === 'wait=8'
+        && req.headers['x-directory-revision'] === String(currentRevision())) {
+      const group = watchers.get(owner) ?? new Map()
+      if (!group.has(me.id) && !res.destroyed) {
+        watchers.set(owner, group)
+        await waitFor(group, me.id, res, Math.min(8000, me.expires - now))
+        if (!group.size && watchers.get(owner) === group) watchers.delete(owner)
+        if (res.destroyed) return
+        now = clock()
+        requireValue(query('SELECT 1 FROM devices WHERE id=? AND owner=? AND token=? AND expires>?')
+          .get(me.id, owner, digest(token), now), 401)
+        if (expired.get(owner, now)) change(owner, () => purge.run(owner, now))
+      }
+    }
+    const revision = currentRevision()
     // Only skip a read after authenticating and purging expired memberships.
     if (route === 'GET /v1/devices' && req.headers['x-directory-revision'] === String(revision)) {
       res.statusCode = 204

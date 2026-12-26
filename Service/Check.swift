@@ -191,7 +191,10 @@ import Foundation
         print("Clock skew and stale lease checks passed")
         let unchangedList = try await client.changes(pad, since: directory.revision)
         precondition(unchangedList == nil)
-        print("Swift conditional directory read passed")
+        let waitingSince = ContinuousClock.now
+        let idle = try await client.changes(pad, since: directory.revision, wait: true)
+        precondition(idle == nil && waitingSince.duration(to: .now) >= .seconds(7))
+        print("Swift conditional read and idle long poll passed")
         for device in directory.devices {
             precondition(device.lastSeenAt?.addingTimeInterval(45) == device.onlineUntil)
             precondition(device.displayCode == String(device.id.uuidString.prefix(8)))

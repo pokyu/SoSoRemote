@@ -4,5 +4,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 output=${1:?provide a zip destination}
 git archive --format=zip --prefix=SoSoRemote-Directory/ -o "$output" HEAD LICENSE \
-    Service/{HTTPS.md,compose.yaml,health.mjs,check-compose.sh,directory.mjs,directory.test.mjs,https.test.mjs}
+    Service/{HTTPS.md,compose.yaml,health.mjs,check-public.mjs,check-compose.sh,directory.mjs,directory.test.mjs,https.test.mjs}
 unzip -tq "$output"
