@@ -9,7 +9,13 @@ export SERVICE_UID=$(id -u) SERVICE_GID=$(id -g)
 [[ "$SERVICE_UID" != 0 ]] || { echo 'Run as a non-root user'; exit 1; }
 export SERVICE_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
 project="sosocheck$(basename "$work" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
-compose() { docker compose --project-name "$project" -f compose.yaml "$@"; }
+files=(-f compose.yaml)
+if [[ ${2:-} == gateway ]]; then
+    [[ $SERVICE_NAME == sosoremote.tmuly.com ]] || exit 2
+    export GATEWAY_IP=127.0.0.1 GATEWAY_PORT="$SERVICE_PORT" GATEWAY_TLS="$work/edge"
+    files+=(-f compose.gateway.yaml)
+fi
+compose() { docker compose --project-name "$project" "${files[@]}" "$@"; }
 cleanup() {
     compose down --timeout 3
     node -e "require('fs').rmSync(process.argv[1],{recursive:true,force:true})" "$work"
@@ -21,12 +27,30 @@ printf '[req]\ndistinguished_name=dn\n[dn]\n[ext]\nsubjectAltName=DNS:%s\nextend
 openssl req -new -x509 -newkey rsa:2048 -nodes -config "$work/test.cnf" -extensions ext -subj "/CN=$SERVICE_NAME" -days 1 \
     -keyout "$SERVICE_TLS/privkey.pem" -out "$SERVICE_TLS/fullchain.pem" 2>"$work/openssl.log"
 cp "$SERVICE_TLS/fullchain.pem" "$SERVICE_TLS/ca.pem"
+if [[ ${2:-} == gateway ]]; then
+    mkdir "$GATEWAY_TLS"
+    cp "$SERVICE_TLS/ca.pem" "$GATEWAY_TLS/upstream-ca.pem"
+    openssl req -new -x509 -newkey rsa:2048 -nodes -config "$work/test.cnf" -extensions ext -subj "/CN=$SERVICE_NAME" -days 1 \
+        -keyout "$GATEWAY_TLS/privkey.pem" -out "$GATEWAY_TLS/fullchain.pem" 2>>"$work/openssl.log"
+fi
 start() {
     compose up -d --wait --wait-timeout 35 || { compose logs; return 1; }
+    if [[ ${#files[@]} == 4 ]]; then
+        [[ $(compose port gateway 8443) == "127.0.0.1:$SERVICE_PORT" ]]
+        [[ -z $(docker port "$(compose ps -q directory)") ]]
+        for i in {1..30}; do
+            if curl -q -fsS --noproxy '*' --resolve "$SERVICE_NAME:$SERVICE_PORT:127.0.0.1" \
+                --cacert "$GATEWAY_TLS/fullchain.pem" --max-time 2 "https://$SERVICE_NAME:$SERVICE_PORT/v1/status" \
+                2>/dev/null | grep -q SoSoRemote-Directory; then return 0; fi
+            sleep .2
+        done
+        compose logs gateway; return 1
+    fi
     [[ $(compose port directory 8787) == "127.0.0.1:$SERVICE_PORT" ]]
 }
 start
 export NODE_EXTRA_CA_CERTS="$SERVICE_TLS/ca.pem"
+if [[ ${2:-} == gateway ]]; then export NODE_EXTRA_CA_CERTS="$GATEWAY_TLS/fullchain.pem"; fi
 probe() {
 node --input-type=module - "$work/session" "$1" <<'JS'
 import {readFileSync,writeFileSync} from 'node:fs'
@@ -35,7 +59,7 @@ const [, , file, mode] = process.argv
 import {request} from 'node:https'
 const name = process.env.SERVICE_NAME
 const form = {email:'compose@example.org', password:'local-only-test', name:'Studio', platform:'mac'}
-async function call(path, body, token) {
+async function call(path, body, token, expected = 200) {
   // Check SNI and certificate identity without resolving or contacting the real domain.
   const res = await new Promise((resolve, reject) => {
     const req = request({hostname:'127.0.0.1', servername:name, port:process.env.SERVICE_PORT,
@@ -44,7 +68,7 @@ async function call(path, body, token) {
     req.on('error', reject)
     req.end(body ? JSON.stringify(body) : undefined)
   })
-  assert.equal(res.statusCode, 200)
+  assert.equal(res.statusCode, expected)
   let data = ''
   for await (const chunk of res) data += chunk
   return JSON.parse(data)
@@ -56,14 +80,24 @@ if (mode === 'register') {
   await call('heartbeat',{canHost:true,hostname:'studio.local'},mac.token)
 } else if (mode === 'resume') {
   const mac = JSON.parse(readFileSync(file))
+  const clients = []
   for (const platform of ['iPhone','iPad']) {
     const device = await call('login',{...form,name:platform,platform})
     assert.equal(device.accountID,mac.accountID)
-    assert.equal((await call('resolve',{deviceID:mac.deviceID},device.token)).hostname,'studio.local')
+    const target = await call('resolve',{deviceID:mac.deviceID},device.token)
+    assert.equal(target.hostname,'studio.local')
+    clients.push({token:device.token, generation:target.generation})
   }
   assert.equal((await call('devices',null,mac.token)).devices.length,3)
   console.log('HTTPS account, persistent Mac login and mobile discovery passed')
-  const changed = await call('password',{current:form.password,replacement},mac.token)
+  const waiting = clients.map(({token,generation}) =>
+    call('resolve',{deviceID:mac.deviceID,watchGeneration:generation},token,401))
+  const update = async () => {
+    await new Promise(resolve => setTimeout(resolve, 300))
+    return call('password',{current:form.password,replacement},mac.token)
+  }
+  const [changed] = await Promise.all([update(), ...waiting])
+  console.log('Both active controllers received revocation through HTTPS')
   assert.deepEqual(changed.devices.map(d => d.id),[mac.deviceID])
 } else {
   const mac = JSON.parse(readFileSync(file))

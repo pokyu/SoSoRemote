@@ -150,3 +150,31 @@ HTTPS 只承载账号和设备目录。远控使用局域网 Bonjour 或已配�
 拟用 `https://sosoremote.tmuly.com`，保留根域名及其现有服务。此地址尚未启用，客户端继续使用已配置的服务。上线前需确定公网入口 IP 或托管平台提供的 CNAME 目标，配置子域名解析、可信证书及 HTTPS 443 网关，完成访问限流、监控和备份恢复验证。开发服务的 8787 端口仅在内部开放。
 
 部署后运行 `node Service/check-public.mjs`（仓库根目录，Node 24），仅检查域名、HTTPS 和服务版本。再用测试账号验证三端登录、设备去重和撤销。该入口不承担远程画面中继。
+
+### 在本机演练 tmuly.com 的 HTTPS 网关
+
+进入部署包的 Service 目录，运行以下命令。需要支持 `!reset` 的 Docker Compose，本次演练使用 Compose 5.1.3。脚本只在回环地址监听临时端口，为网关和账号服务分别生成一天有效的测试证书，不写入系统信任设置。测试包含邀请注册、两台移动端发现 Mac、改密撤销等待中的两条会话，以及两次重建后的数据检查。
+
+```sh
+bash check-compose.sh sosoremote.tmuly.com gateway
+```
+
+### 内部预发布环境
+
+在上文的 .env 基础上把 SERVICE_NAME 改成 `sosoremote.tmuly.com`，增加以下设置。网关配置固定使用此域名。SERVICE_TLS 放后端证书和私钥，后端使用内部 CA 时同时提供 ca.pem。GATEWAY_TLS 使用独立目录，放网关证书链 fullchain.pem、私钥 privkey.pem 和验证后端证书所需的可信根证书 upstream-ca.pem。两张证书均需覆盖该域名。不要将密钥提交到仓库。
+
+```dotenv
+GATEWAY_TLS=/etc/sosoremote/gateway
+GATEWAY_IP=127.0.0.1
+GATEWAY_PORT=8443
+```
+
+```sh
+docker compose -p sosoremote -f compose.yaml -f compose.gateway.yaml up -d --wait
+curl --resolve sosoremote.tmuly.com:8443:127.0.0.1 https://sosoremote.tmuly.com:8443/v1/status
+docker compose -p sosoremote -f compose.yaml -f compose.gateway.yaml exec -T directory node /app/directory.mjs invite
+```
+
+curl 默认使用系统信任的证书，内部测试时可通过 `--cacert` 指定网关的 CA。最后一条命令生成一次性注册邀请码，仅交给预期用户。运维命令都要同时指定这两个 Compose 文件。网关模式关闭后端端口映射、强制邀请注册，只转发 /v1/ 路径。客户端使用对应的网关地址。不要在移动设备上使用指向自身的 127.0.0.1。
+
+此配置适合小规模联调。网关按来源地址限制并发和请求频率，账号进程仍把整个网关视作一个来源，注册、登录和修改密码共用每分钟 32 次的来源限额。上线前需根据预期并发验证这一限制，复核镜像版本和网关配置，落实证书续期、告警和数据恢复演练。脚本不会配置公网解析或向外部开放端口。

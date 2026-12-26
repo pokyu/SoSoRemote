@@ -1,0 +1,28 @@
+services:
+  directory:
+    ports: !reset []
+    environment:
+      DIRECTORY_REGISTRATION: invite
+  gateway:
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    user: "${SERVICE_UID:-1000}:${SERVICE_GID:-1000}"
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    restart: unless-stopped
+    depends_on:
+      directory:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+    ports:
+      - "${GATEWAY_IP:-127.0.0.1}:${GATEWAY_PORT:-8443}:8443"
+    volumes:
+      - ./gateway.conf:/etc/nginx/nginx.conf:ro
+      - type: bind
+        source: "${GATEWAY_TLS:?set gateway certificate directory}"
+        target: /gateway
+        read_only: true
+        bind:
+          create_host_path: false
