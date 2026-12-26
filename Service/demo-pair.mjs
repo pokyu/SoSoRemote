@@ -59,7 +59,6 @@ async function launchSharedDesk() {
   const rfb = Number(line.toString().trim())
   if (!Number.isInteger(rfb) || rfb < 1 || rfb > 65535) throw Error('桌面启动失败')
   process.env.SIMCTL_CHILD_OPENSCREENS_ACCOUNT_FIXTURE = String(rfb)
-  process.env.SIMCTL_CHILD_OPENSCREENS_TOUCH = 'direct'
 }
 async function publishDesk() {
   let token

@@ -647,7 +647,18 @@ public final class SessionManager {
         }
         // Account shortcuts should never read the local pasteboard on entry.
         // Sharing remains available from the session controls.
-        if accountSession { computer.settings.sharedClipboard = false }
+        if accountSession {
+            computer.settings.sharedClipboard = false
+            #if os(iOS)
+            // The demo desktop uses a non-Apple test transport. Apply the same
+            // account preference after protocol-specific defaults in either case.
+            if UserDefaults.standard.object(forKey: "SoSoRemote.accountDirectTouch") as? Bool ?? true {
+                computer.settings.touchInput = .touch
+            } else {
+                computer.settings.touchInput = .trackpad
+            }
+            #endif
+        }
         computer.origin = target.origin
         computer.ssh.isEnabled = target.usesSSH
         if target.observeOnly {

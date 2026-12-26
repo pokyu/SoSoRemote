@@ -409,6 +409,9 @@ struct AccountPanel: View {
         #endif
     }()
     @State private var register = false
+    #if os(iOS)
+    @AppStorage("SoSoRemote.accountDirectTouch") private var directTouch = true
+    #endif
     @State private var editingDevice: AccountDevice?
     @State private var removal: AccountDevice?
     private struct OtherDevices {
@@ -465,6 +468,13 @@ struct AccountPanel: View {
                             ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
                             : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址。")
                         Text("关闭窗口后仍可发现这台 Mac。退出应用后停止续期。恢复发现仅对当前登录和所选网络方式生效，关闭发现会取消恢复。")
+                    }
+                    #endif
+                    #if os(iOS)
+                    Section {
+                        Toggle("直接点按远程画面", isOn: $directTouch)
+                    } footer: {
+                        Text("关闭后使用触控板模式。下次从账号连接时生效。")
                     }
                     #endif
                     Section("我的设备") {
