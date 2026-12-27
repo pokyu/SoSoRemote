@@ -1,0 +1,187 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+import OpenScreensCore
+
+final class NativeHostIndicator: NSObject {
+    static let shared = NativeHostIndicator()
+    private var item: NSStatusItem?
+    func show(_ enabled: Bool) {
+        if let item { NSStatusBar.system.removeStatusItem(item) }
+        item = nil
+        guard enabled else { return }
+        let indicator = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        indicator.button?.title = "● 远程控制中"
+        indicator.button?.toolTip = "点击停止本机远程访问"
+        indicator.button?.target = self
+        indicator.button?.action = #selector(stop)
+        item = indicator
+    }
+    @objc private func stop() {
+        Task { await DeviceAccount.shared.setPublishing(false) }
+    }
+}
+
+struct NativeAccess: View {
+    let account: DeviceAccount
+    @State private var screen = CGPreflightScreenCaptureAccess()
+    @State private var input = AXIsProcessTrusted()
+
+    var body: some View {
+        Section {
+            HStack {
+                Label("允许远程控制这台 Mac", systemImage: "desktopcomputer")
+                Spacer()
+                if account.publishing {
+                    Button("停止访问", role: .destructive) { Task { await account.setPublishing(false) } }
+                } else {
+                    Button("启用远程控制") { Task { await account.setPublishing(true) } }
+                        .buttonStyle(.borderedProminent).disabled(!screen || !input || account.busy)
+                }
+            }
+            if !screen || !input {
+                Text("仅作为控制端时可跳过。若要让其他 Mac 操作本机，请完成以下授权。")
+                HStack {
+                    Button(screen ? "✓ 屏幕录制" : "授权屏幕录制") {
+                        if !CGRequestScreenCaptureAccess() { settings("Privacy_ScreenCapture") }
+                    }.disabled(screen)
+                    Button(input ? "✓ 辅助功能" : "授权辅助功能") { settings("Privacy_Accessibility") }.disabled(input)
+                    Button("重新检查") { check() }
+                }
+            }
+            if let id = account.relayController {
+                Label("正在接受控制 · " + (account.directory?.devices.first { $0.id == id }?.name ?? "已信任设备"),
+                      systemImage: "record.circle.fill").foregroundStyle(.red)
+            } else if account.publishing {
+                Label("已启用 · 等待已信任设备连接", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+            }
+        } footer: {
+            Text("无需开启系统屏幕共享。首次连接请在两台 Mac 的设备菜单中核对身份。启用后，已信任设备可在应用运行时直接控制主屏幕，重开应用会恢复授权。")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in check() }
+    }
+    private func check() {
+        screen = CGPreflightScreenCaptureAccess()
+        input = AXIsProcessTrusted()
+    }
+    private func settings(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private final class NativeDesktopCanvas: NSView {
+    var frameImage: CGImage? { didSet { needsDisplay = true } }
+    let inputs = AsyncStream<DesktopInput>.makeStream(bufferingPolicy: .bufferingOldest(256))
+    override var acceptsFirstResponder: Bool { true }
+    override var isFlipped: Bool { true }
+    private var area: CGRect {
+        guard let image = frameImage else { return .zero }
+        let scale = min(bounds.width / CGFloat(image.width), bounds.height / CGFloat(image.height))
+        let w = CGFloat(image.width)*scale, h = CGFloat(image.height)*scale
+        return CGRect(x: (bounds.width-w)/2, y: (bounds.height-h)/2, width: w, height: h)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        bounds.fill()
+        if let frameImage {
+            NSImage(cgImage: frameImage, size: area.size).draw(in: area, from: .zero, operation: .copy,
+                                                              fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+    func emit(_ input: DesktopInput) {
+        if case .dropped = inputs.continuation.yield(input) { inputs.continuation.finish() }
+    }
+    private func pointer(_ e: NSEvent, _ kind: DesktopInput.Kind) {
+        guard window?.isKeyWindow == true, !area.isEmpty else { return }
+        let p = convert(e.locationInWindow, from: nil)
+        guard area.contains(p) || kind == .up || kind == .drag else { return }
+        emit(.init(kind, x: min(1,max(0,(p.x-area.minX)/area.width)), y: min(1,max(0,(p.y-area.minY)/area.height)),
+                   code: e.buttonNumber, count: kind == .move ? 1 : e.clickCount, flags: UInt64(e.modifierFlags.rawValue)))
+    }
+    override func mouseMoved(with e: NSEvent) { pointer(e,.move) }
+    override func mouseDown(with e: NSEvent) { pointer(e,.down) }
+    override func mouseUp(with e: NSEvent) { pointer(e,.up) }
+    override func mouseDragged(with e: NSEvent) { pointer(e,.drag) }
+    override func rightMouseDown(with e: NSEvent) { pointer(e,.down) }
+    override func rightMouseUp(with e: NSEvent) { pointer(e,.up) }
+    override func rightMouseDragged(with e: NSEvent) { pointer(e,.drag) }
+    override func scrollWheel(with e: NSEvent) {
+        let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 12
+        emit(.init(.scroll, x:e.scrollingDeltaX*scale,y:e.scrollingDeltaY*scale,flags:UInt64(e.modifierFlags.rawValue)))
+    }
+    override func keyDown(with e: NSEvent) { emit(.init(.keyDown,code:Int(e.keyCode),flags:UInt64(e.modifierFlags.rawValue))) }
+    override func keyUp(with e: NSEvent) { emit(.init(.keyUp,code:Int(e.keyCode),flags:UInt64(e.modifierFlags.rawValue))) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.isKeyWindow == true, event.modifierFlags.contains(.command),
+              ![12,13,46,4].contains(event.keyCode) else { return false }
+        keyDown(with:event)
+        keyUp(with:event)
+        return true
+    }
+}
+
+final class NativeDesktopWindow: NSObject, NSWindowDelegate {
+    private static var active: [UUID:NativeDesktopWindow] = [:]
+    private let canvas = NativeDesktopCanvas()
+    private let window = NSWindow(contentRect: NSRect(x:0,y:0,width:1040,height:650),
+                                  styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    private var task: Task<Void,Never>?
+    private let id = UUID()
+    private var channel: NativeDesktop?
+    static func open(_ target: DeviceAccount.Destination) {
+        let owner = DeviceAccount.shared
+        guard let login = owner.login, login.session.deviceID == target.deviceID, target.relay,
+              let client = try? DeviceAccount.client(login.server) else { return }
+        let remote = NativeDesktopWindow()
+        active[remote.id] = remote
+        owner.accountSessions.register(remote.id, host: target.publication.id) { [weak remote] in remote?.window.close() }
+        remote.window.isReleasedWhenClosed = false
+        remote.window.delegate = remote
+        remote.window.contentView = remote.canvas
+        remote.window.acceptsMouseMovedEvents = true
+        remote.window.title = "正在连接 · " + target.name
+        remote.window.center()
+        remote.window.makeKeyAndOrderFront(nil)
+        remote.window.makeFirstResponder(remote.canvas)
+        remote.task = Task {
+            do {
+                let connection = try await NativeDesktop.connect(client,host:target.publication,session:login.session)
+                defer { connection.close() }
+                try Task.checkCancellation()
+                remote.channel = connection
+                let queue = remote.canvas.inputs.stream
+                let sender = Task {
+                    defer { connection.close() }
+                    for await input in queue { try await connection.send(input) }
+                }
+                defer { sender.cancel() }
+                while !Task.isCancelled {
+                    let data = try await connection.nextFrame()
+                    guard let source = CGImageSourceCreateWithData(data as CFData,nil),
+                          let image = CGImageSourceCreateThumbnailAtIndex(source,0,[
+                            kCGImageSourceCreateThumbnailFromImageAlways:true,
+                            kCGImageSourceThumbnailMaxPixelSize:1920
+                          ] as CFDictionary) else { throw URLError(.cannotDecodeContentData) }
+                    remote.canvas.frameImage = image
+                    remote.window.title = target.name + " · 加密远程控制"
+                }
+            } catch {
+                if !Task.isCancelled {
+                    owner.message = "连接已结束。请确认双方均已安装新版、互相信任，且被控端已授权并启用远程控制。"
+                    remote.window.close()
+                }
+            }
+        }
+    }
+    func windowDidResignKey(_ notification: Notification) { canvas.emit(.init(.release)) }
+    func windowWillClose(_ notification: Notification) {
+        task?.cancel()
+        channel?.close()
+        canvas.inputs.continuation.finish()
+        DeviceAccount.shared.accountSessions.unregister(id)
+        Self.active[id] = nil
+    }
+}
+#endif

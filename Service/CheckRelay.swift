@@ -167,7 +167,7 @@ enum RelayFixture {
         let accepted = try await offer.value!
         async let server = trust.open(client, grant: accepted, session: mac)
         async let viewer = trust.open(client, grant: request, session: phone)
-        try await checkDesktop(server, viewer)
+        try await NativeDesktop.checkFrames(server, viewer)
         try await checkLoopback(client: client, trust: trust, mac: mac, phone: phone, host: host)
         #endif
 

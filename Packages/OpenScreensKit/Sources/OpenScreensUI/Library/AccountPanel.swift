@@ -24,6 +24,9 @@ final class DeviceAccount {
         guard directory?.apply(snapshot, sessionID: sessionID) == true, let directory else { return false }
         if let login, login.server.scheme == "https", !previous.isEmpty {
             let removed = Set(previous.map(\.id)).subtracting(snapshot.devices.map(\.id))
+            #if os(macOS)
+            if let peer = relayController, removed.contains(peer) { stopRelay() }
+            #endif
             if !removed.isEmpty, let client = try? DirectoryClient(endpoint: login.server) {
                 Task {
                     for id in removed {
@@ -47,7 +50,11 @@ final class DeviceAccount {
     @ObservationIgnored private var inbox: Task<Void, Never>?
 
     private(set) var relayEnabled = false
-    private(set) var relayController: UUID?
+    private(set) var relayController: UUID? {
+        didSet {
+            if DirectoryClient.internetOnly { NativeHostIndicator.shared.show(relayController != nil) }
+        }
+    }
     @ObservationIgnored private var relayTask: Task<Void, Never>?
 
     func setRelay(_ enabled: Bool) {
@@ -71,9 +78,15 @@ final class DeviceAccount {
         guard relayEnabled, publishing, relayController == nil, login?.session.deviceID == grant.hostID else { return }
         relayController = grant.controllerID
         relayTask = Task { [weak self] in
-            do { try await client.shareLocalScreen(grant, session: session) }
+            do {
+                if DirectoryClient.internetOnly {
+                    try await NativeDesktop.host(client, grant: grant, session: session)
+                } else {
+                    try await client.shareLocalScreen(grant, session: session)
+                }
+            }
             catch {
-                if !Task.isCancelled { self?.message = "加密中继未能建立，请检查双方的设备信任和本机屏幕共享。" }
+                if !Task.isCancelled { self?.message = "远程连接已结束。请检查设备信任、网络与本机权限。" }
             }
             guard !Task.isCancelled, let self else { return }
             self.relayController = nil
@@ -154,6 +167,14 @@ final class DeviceAccount {
     }
 
     private func resumeDiscovery(_ saved: Login) {
+        if DirectoryClient.internetOnly {
+            guard UserDefaults.standard.bool(forKey: "nativeHost." + saved.session.deviceID.uuidString),
+                  CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else { return }
+            publishing = true
+            relayEnabled = true
+            Task { [weak self] in await self?.refresh(force: true) }
+            return
+        }
         guard let mode = MacDiscoveryPreference.load(server: saved.server, session: saved.session) else { return }
         useTailscale = !DirectoryClient.internetOnly && mode == .tailscale
         restoreDiscovery = true
@@ -184,6 +205,14 @@ final class DeviceAccount {
     }
 
     func setPublishing(_ enabled: Bool) async {
+        if DirectoryClient.internetOnly {
+            guard let login, !enabled || (!busy && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()) else { return }
+            UserDefaults.standard.set(enabled, forKey: "nativeHost." + login.session.deviceID.uuidString)
+            publishing = enabled
+            relayEnabled = enabled
+            await refresh(force: true)
+            return
+        }
         guard !busy, login != nil else { return }
         publishing = enabled
         if enabled && !useTailscale && hostname == nil {
@@ -215,7 +244,7 @@ final class DeviceAccount {
             let relay = relay || DirectoryClient.internetOnly || host.hostname.hasSuffix(".relay.invalid")
             if relay {
                 guard host.responds == true, try await client.verifyDevice(device.id, session: login.session)?.trusted == true else {
-                    message = "请先在双方设备菜单中核对身份，并在 Mac 开启加密中继。"
+                    message = "首次连接请在两台 Mac 的对方设备菜单中选择「核对设备身份」并互相信任。"
                     return nil
                 }
                 guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
@@ -302,6 +331,7 @@ final class DeviceAccount {
             }
         }
         #if os(macOS)
+        if let login { UserDefaults.standard.removeObject(forKey: "nativeHost." + login.session.deviceID.uuidString) }
         publishing = false
         useTailscale = false
         sharingStatus = nil
@@ -438,13 +468,19 @@ final class DeviceAccount {
         // Send the withdrawal before stopping the task that initiated it.
         guard let attempt = directory?.sessionID else { return }
         defer { if issue != nil && directory?.sessionID == attempt { publishing = false } }
-        if publishing && sharingStatus == nil {
+        if DirectoryClient.internetOnly {
+            if publishing && (!CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted()) {
+                publishing = false
+                host = nil
+                issue = "授权已失效，已停止远程控制。"
+            }
+        } else if publishing && sharingStatus == nil {
             let result = await LocalSharingCheck.run()
             try Task.checkCancellation()
             guard directory?.sessionID == attempt else { return }
             sharingStatus = result
         }
-        if publishing && sharingStatus?.allowsDiscovery != true {
+        if !DirectoryClient.internetOnly && publishing && sharingStatus?.allowsDiscovery != true {
             host = nil
             issue = "已暂停发现。请确认本机屏幕共享可用后重新开启发现。"
         } else if publishing && useTailscale {
@@ -463,6 +499,7 @@ final class DeviceAccount {
         let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host, responds: host != nil)
         guard directory?.sessionID == id else { return }
         #if os(macOS)
+        if publishing != (host != nil), DirectoryClient.internetOnly { return }
         updateInbox(enabled: publishing && host != nil && snapshot.ticketInbox == true, client: client, session: saved.session)
         #endif
         apply(snapshot, sessionID: id)
@@ -882,47 +919,45 @@ struct AccountPanel: View {
                         }
                     }
                     #if os(macOS)
-                    Section {
-                        SharingReadinessView(account: account)
-                        if !DirectoryClient.internetOnly {
-                        Picker("连接网络", selection: Bindable(account).useTailscale) {
-                            Text("局域网").tag(false)
-                            Text("Tailscale 私有网络").tag(true)
-                        }
-                        .disabled(account.publishing)
-                        }
-                        Toggle("允许同账号设备发现这台 Mac", isOn: Binding(
-                            get: { account.publishing },
-                            set: { enabled in Task { await account.setPublishing(enabled) } }
-                        ))
-                        if !lanEdition && login.server.scheme == "https" {
-                            let unavailable = account.directory?.devices.first { $0.id == login.session.deviceID }?.relayStatus == .unsupported
-                            Toggle("允许已信任设备通过加密中继连接", isOn: Binding(
-                                get: { account.relayEnabled }, set: { account.setRelay($0) }
-                            ))
-                            .disabled(!account.publishing || account.sharingStatus != .apple || unavailable)
-                            if unavailable { Text("当前账号服务未启用中继。").font(.caption).foregroundStyle(.secondary) }
-                            Text("仅限系统屏幕共享，仍需 Mac 登录验证。关闭开关立即断开中继，重启应用后默认关闭。")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let peer = account.relayController {
-                                Label("中继连接中 · " + (account.directory?.devices.first { $0.id == peer }?.name ?? "已信任设备"),
-                                      systemImage: "lock.shield.fill")
+                    if DirectoryClient.internetOnly {
+                        NativeAccess(account: account)
+                    } else {
+                        Section {
+                            SharingReadinessView(account: account)
+                            Picker("连接网络", selection: Bindable(account).useTailscale) {
+                                Text("局域网").tag(false)
+                                Text("Tailscale 私有网络").tag(true)
                             }
+                            .disabled(account.publishing)
+                            Toggle("允许同账号设备发现这台 Mac", isOn: Binding(
+                                get: { account.publishing },
+                                set: { enabled in Task { await account.setPublishing(enabled) } }
+                            ))
+                            if !lanEdition && login.server.scheme == "https" {
+                                let unavailable = account.directory?.devices.first { $0.id == login.session.deviceID }?.relayStatus == .unsupported
+                                Toggle("允许已信任设备通过加密中继连接", isOn: Binding(
+                                    get: { account.relayEnabled }, set: { account.setRelay($0) }
+                                ))
+                                .disabled(!account.publishing || account.sharingStatus != .apple || unavailable)
+                                if unavailable { Text("当前账号服务未启用中继。").font(.caption).foregroundStyle(.secondary) }
+                                Text("仅限系统屏幕共享，仍需 Mac 登录验证。关闭开关立即断开中继，重启应用后默认关闭。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if let peer = account.relayController {
+                                    Label("中继连接中 · " + (account.directory?.devices.first { $0.id == peer }?.name ?? "已信任设备"),
+                                          systemImage: "lock.shield.fill")
+                                }
+                            }
+                            Toggle("下次打开应用时恢复发现", isOn: Binding(
+                                get: { account.restoreDiscovery },
+                                set: { account.setRestoreDiscovery($0) }
+                            ))
+                            .disabled(!account.publishing)
+                        } footer: {
+                            Text(account.useTailscale
+                                ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
+                                : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址。")
+                            Text("关闭窗口后仍可发现这台 Mac。退出应用后停止续期。恢复发现仅对当前登录和所选网络方式生效，关闭发现会取消恢复。")
                         }
-                        Toggle("下次打开应用时恢复发现", isOn: Binding(
-                            get: { account.restoreDiscovery },
-                            set: { account.setRestoreDiscovery($0) }
-                        ))
-                        .disabled(!account.publishing)
-                    } footer: {
-                        if DirectoryClient.internetOnly {
-                            Text("仅通过互联网加密中继连接。两台 Mac 需互相信任并保持应用运行。")
-                        } else {
-                        Text(account.useTailscale
-                            ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
-                            : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址。")
-                        }
-                        Text("关闭窗口后仍可发现这台 Mac。退出应用后停止续期。恢复发现仅对当前登录和所选网络方式生效，关闭发现会取消恢复。")
                     }
                     #endif
                     #if os(iOS)
@@ -970,7 +1005,7 @@ struct AccountPanel: View {
                                         if device.id == login.session.deviceID { Text("本机") }
                                         else {
                                             if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
-                                                Button(DirectoryClient.internetOnly ? "互联网连接" : "连接") {
+                                                Button(DirectoryClient.internetOnly ? "远程控制" : "连接") {
                                                     lookup.start(device, account: account) { target in
                                                         if let target { connect(target) }
                                                     }
@@ -979,7 +1014,7 @@ struct AccountPanel: View {
                                             }
                                         }
                                         Menu {
-                                            if device.platform == .mac, device.id != login.session.deviceID {
+                                            if !DirectoryClient.internetOnly, device.platform == .mac, device.id != login.session.deviceID {
                                                 AccountPictureMenu(accountID: login.session.accountID, device: device)
                                             }
                                             Button("重命名", systemImage: "pencil") {
@@ -1430,6 +1465,10 @@ private struct DeviceTrustSheet: View {
                 let client = try DeviceAccount.client(login.server)
                 if action == .forget {
                     try await client.forgetDeviceTrust(device.id, session: login.session)
+                    account.accountSessions.revoke(host: device.id)
+                    #if os(macOS)
+                    if account.relayController == device.id { await account.setPublishing(false) }
+                    #endif
                     dismiss()
                     return
                 }

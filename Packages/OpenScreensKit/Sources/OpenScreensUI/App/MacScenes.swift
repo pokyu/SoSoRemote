@@ -28,8 +28,8 @@ public struct OpenScreensScenes: Scene {
             Group {
                 if DirectoryClient.internetOnly {
                     AccountPanel(account: DeviceAccount.shared) { target in
-                        guard !model.isLocked, let session = model.sessions.openAccount(target) else { return }
-                        openWindow(id: WindowID.session, value: session.id)
+                        guard !model.isLocked else { return }
+                        NativeDesktopWindow.open(target)
                     }
                 } else {
                     LibraryView()
