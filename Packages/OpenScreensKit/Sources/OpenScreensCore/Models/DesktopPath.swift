@@ -10,6 +10,7 @@ struct DesktopOffer: Codable, Sendable {
     let ip: UInt32
     let port: UInt16
     let key: Data
+    var pipeline: Int? = 1
     var valid: Bool {
         let a = ip >> 24, b = (ip >> 16) & 255
         return key.count == 32 && port >= 1024 && a > 0 && a < 224 &&
@@ -107,8 +108,8 @@ private final class Mapping: Sendable {
     }
 }
 
-// One ordered application message at a time per direction. Lost acknowledgements
-// are harmless: fallback identifies the last attempted message for deduplication.
+// Negotiate a small cumulative-ACK window. Older peers keep the original
+// single-message path. Never pass unordered inputs or incomplete frames to callers.
 actor DesktopPath {
     nonisolated let relay: SecureRelay
     private var mapping: Mapping?
@@ -119,6 +120,14 @@ actor DesktopPath {
     private var confirmed = false
     private var directOut = false, directIn = false
     private var sent: UInt32 = 0, received: UInt32 = 0, ack: UInt32 = 0
+    private struct Assembly {
+        let total: UInt32
+        var chunks = [UInt32:Data]()
+    }
+    private var assembling = [UInt32:Assembly]()
+    private var pending = [UInt32:Data]()
+    private var replay: Task<Void,Error>?
+    private var pipelined: Bool { peer?.pipeline == 1 }
     private var parts = [UInt32:Data]()
     private var expected: UInt32 = 0
     private var source: DispatchSourceRead?
@@ -132,6 +141,9 @@ actor DesktopPath {
     nonisolated func close() { relay.close(); Task { await self.stop() } }
     private func stop() {
         closed = true
+        replay?.cancel()
+        assembling.removeAll()
+        pending.removeAll()
         source?.cancel()
         source = nil
         mapping = nil
@@ -249,10 +261,19 @@ actor DesktopPath {
             case 0: emit(Data([1]))
             case 1: confirmed = true
             case 2 where data.count == 5:
-                if data.word(1) == sent { ack = sent }
+                let upto = data.word(1)
+                if pipelined, upto > ack, upto <= sent, directOut {
+                    for id in (ack+1)...upto { pending[id] = nil }
+                    ack = upto
+                } else if !pipelined && upto == sent { ack = sent }
             case 3 where directIn && data.count > 13 && data.count <= 1113:
                 let id = data.word(1), index = data.word(5), total = data.word(9)
                 guard total > 0, total <= 180, index < total else { continue }
+                if pipelined {
+                    do { try accumulate(data,id:id,index:index,total:total) }
+                    catch { relay.close(); stop(); return }
+                    continue
+                }
                 if id == received + 1 {
                     guard expected == 0 || expected == total else { continue }
                     expected = total
@@ -294,7 +315,31 @@ actor DesktopPath {
         guard marker.count == 16, marker.starts(with:Self.magic) else { throw URLError(.badServerResponse) }
         directIn = false
         parts.removeAll()
+        assembling.removeAll()
         let id = marker.word(8), size = Int(marker.word(12))
+        if pipelined && marker.word(12) == UInt32.max {
+            // Replay exactly the unacknowledged suffix. Some messages might
+            // already have arrived over UDP before the switch was received.
+            let firstPacket = try await relay.read()
+            guard firstPacket.count == 4 else { throw URLError(.badServerResponse) }
+            let firstID = firstPacket.word(0)
+            guard firstID > 0, firstID <= id, id-firstID < 8, firstID <= received+1,
+                  received <= id, id < UInt32.max else { throw URLError(.badServerResponse) }
+            for seq in firstID...id {
+                let header = try await relay.read()
+                guard header.count == 4 else { throw URLError(.badServerResponse) }
+                let length = Int(header.word(0))
+                guard (2...196613).contains(length) else { throw URLError(.badServerResponse) }
+                var body = Data()
+                while body.count < length {
+                    let chunk = try await relay.read()
+                    guard chunk.count <= length-body.count else { throw URLError(.badServerResponse) }
+                    body.append(chunk)
+                }
+                if seq > received { try deliver(body); received = seq }
+            }
+            return
+        }
         guard size <= 196613, id == received || (size > 0 && id == received+1) else { throw URLError(.badServerResponse) }
         var packet = Data()
         while packet.count < size {
@@ -326,6 +371,91 @@ actor DesktopPath {
         return packet
     }
 
+    private func accumulate(_ data: Data, id: UInt32, index: UInt32, total: UInt32) throws {
+        guard id > 0, id < UInt32.max else { return }
+        if id > received {
+            guard id-received <= 8 else { return }
+            if assembling[id] == nil { assembling[id] = Assembly(total:total) }
+            guard assembling[id]?.total == total else { return }
+            assembling[id]?.chunks[index] = Data(data.dropFirst(13))
+            guard assembling[id]?.chunks.count == Int(total) else { return }
+            while let next = assembling[received+1], next.chunks.count == Int(next.total) {
+                var bytes = Data()
+                for n in 0..<next.total {
+                    guard let chunk = next.chunks[n] else { throw URLError(.badServerResponse) }
+                    bytes.append(chunk)
+                }
+                guard bytes.count <= 196613 else { throw URLError(.badServerResponse) }
+                try deliver(bytes)
+                received += 1
+                assembling[received] = nil
+            }
+        } else if index != 0 { return }
+        #if SOSO_DESKTOP_LAB
+        if ProcessInfo.processInfo.environment["LAB_LOSE_ACK"] == "1", received >= 7 { return }
+        #endif
+        var response = Data([2])
+        response.put(received)
+        emit(response)
+    }
+
+    private func replayPending() {
+        guard directOut, ack < sent, !closed else { return }
+        directOut = false
+        let start = ack+1, end = sent, backlog = pending
+        pending.removeAll()
+        var marker = Self.magic
+        marker.put(end)
+        marker.put(UInt32.max)
+        replay = Task { [relay, marker] in
+            do {
+                try await relay.write(marker)
+                var initial = Data()
+                initial.put(start)
+                try await relay.write(initial)
+                for id in start...end {
+                    guard let body = backlog[id] else { throw URLError(.badServerResponse) }
+                    var length = Data()
+                    length.put(UInt32(body.count))
+                    try await relay.write(body,prefix:length)
+                }
+                #if SOSO_DESKTOP_LAB
+                print("Switched to encrypted relay",backlog.count,"pending")
+                #endif
+            } catch { relay.close(); throw error }
+        }
+    }
+
+    private func transmit(_ packet: Data, id: UInt32, retry: Bool) async throws {
+        #if SOSO_DESKTOP_LAB
+        let env = ProcessInfo.processInfo.environment
+        if env["LAB_DROP_UDP"] == "1" && id >= 5 { return }
+        #endif
+        let total = (packet.count + 1099)/1100
+        for index in 0..<total {
+            guard directOut, !closed, ack < id else { return }
+            #if SOSO_DESKTOP_LAB
+            if env["LAB_REORDER"] == "1", !retry, id == 5, index == 0 { continue }
+            #endif
+            var part = Data([3])
+            part.put(id)
+            part.put(UInt32(index))
+            part.put(UInt32(total))
+            part.append(packet[index*1100..<min(packet.count,(index+1)*1100)])
+            emit(part)
+            if index % 16 == 15 { try await Task.sleep(for:.milliseconds(1)) }
+        }
+    }
+
+    private func monitor(_ id: UInt32) async throws {
+        for delay in [65,120,220] {
+            try await Task.sleep(for:.milliseconds(delay))
+            guard directOut, !closed, let body = pending[id] else { return }
+            if delay == 220 { replayPending(); return }
+            try await transmit(body,id:id,retry:true)
+        }
+    }
+
     func write(_ data: Data, prefix: Data? = nil) async throws {
         if writing { await withCheckedContinuation { waiters.append($0) } }
         writing = true
@@ -334,30 +464,29 @@ actor DesktopPath {
         }
         try Task.checkCancellation()
         guard !closed else { throw URLError(.networkConnectionLost) }
-        if !directOut { try await relay.write(data,prefix:prefix); return }
+        while pipelined && directOut && !closed && (pending.count >= 8 || pending.values.reduce(0,{ $0+$1.count }) >= 393216) {
+            try await Task.sleep(for:.milliseconds(1))
+        }
+        guard !closed else { throw URLError(.networkConnectionLost) }
+        if !directOut {
+            try await replay?.value
+            try await relay.write(data,prefix:prefix)
+            return
+        }
         guard sent < UInt32.max-1 else { throw URLError(.networkConnectionLost) }
         sent += 1
         var packet = Data([prefix == nil ? 0 : 4])
         if let prefix { packet.append(prefix) }
         packet.append(data)
-        let total = (packet.count + 1099)/1100
+        let id = sent
+        if pipelined {
+            pending[id] = packet
+            try await transmit(packet,id:id,retry:false)
+            Task { [weak self] in try? await self?.monitor(id) }
+            return
+        }
         for delay in [60,120,200] {
-            #if SOSO_DESKTOP_LAB
-            let drop = ProcessInfo.processInfo.environment["LAB_DROP_UDP"] == "1" && sent >= 5
-            #else
-            let drop = false
-            #endif
-            if !drop {
-                for index in 0..<total {
-                    var part = Data([3])
-                    part.put(sent)
-                    part.put(UInt32(index))
-                    part.put(UInt32(total))
-                    part.append(packet[index*1100..<min(packet.count,(index+1)*1100)])
-                    emit(part)
-                    if index % 16 == 15 { try await Task.sleep(for:.milliseconds(1)) }
-                }
-            }
+            try await transmit(packet,id:id,retry:delay != 60)
             let until = ContinuousClock.now + .milliseconds(delay)
             while ack != sent && !closed && ContinuousClock.now < until {
                 try await Task.sleep(for:.milliseconds(1))
