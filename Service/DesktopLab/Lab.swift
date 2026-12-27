@@ -54,10 +54,12 @@ final class LabVM: Sendable {
         return data
     }
     func serve(_ channel: SecureRelay) async throws {
-        defer { channel.close(); stop() }
+        let path = DesktopPath(channel)
+        defer { path.close(); stop() }
         let hello=try await channel.read()
         guard hello == Data("SoSoDesktop/1".utf8) else { throw URLError(.badServerResponse) }
         try await channel.write(hello)
+        try await path.host()
         let flow = DesktopFlow()
         try await withThrowingTaskGroup(of:Void.self) { group in
             let (frames, sink) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -74,11 +76,11 @@ final class LabVM: Sendable {
                 }
             }
             group.addTask {
-                try await flow.pump(frames,over:channel)
+                try await flow.pump(frames,over:path)
             }
             group.addTask {
                 while !Task.isCancelled {
-                    let packet = try await channel.read()
+                    let packet = try await path.read()
                     let input = try JSONDecoder().decode(DesktopInput.self,from:packet)
                     if await flow.consume(input) { continue }
                     Lab.trace("input arrived")
@@ -247,6 +249,6 @@ final class LabVM: Sendable {
         let image=NSBitmapImageRep(cgImage:frame)
         try image.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:ProcessInfo.processInfo.environment["LAB_RESULT"]!))
         print("Saved returned frame")
-        if ProcessInfo.processInfo.environment["LAB_KEEP_OPEN"] != "1" { window.close() }
+        if ProcessInfo.processInfo.environment["LAB_KEEP_OPEN"] != "1" { try await Task.sleep(for:.milliseconds(1400)); window.close() }
     }
 }

@@ -107,4 +107,4 @@ while True:
         data=out.getvalue()
         sys.stdout.buffer.write(struct.pack('>I',len(data) | (0x80000000 if verified else 0))+data)
         last=state
-    time.sleep(.045)
+    time.sleep(.016)

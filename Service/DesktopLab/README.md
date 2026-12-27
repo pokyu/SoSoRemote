@@ -25,3 +25,20 @@ LAB_RESULT="$HOME/Desktop/SoSoRemote-Lab.png" bash scripts/desktop-lab.sh --test
 自动验收日志以同一台 Mac 的单调时钟记录毫秒时间。key 表示本地生成按键，input arrived 表示模拟端收到解密事件，capture 表示桥接进程读到 JPEG，compact 表示压缩后的载荷字节数与原始 JPEG 字节数，decoded 表示控制端解码完成。日志不记录按键内容。
 
 First key to visible text 从首个按键计时，直到编辑器首行出现文字并刷新原生视图。Last character to confirmed display 从最后一个文字按键计时，包含保存快捷键、虚拟机约 300 毫秒的文件稳定等待以及回传展示。Updated text reached viewer after typing 从整段输入和快捷键发送完成计时，用于和原版对比。以上数据均为应用内测量，未测量显示器物理刷新。
+
+### 公网直连验收
+
+默认通过两套临时设备凭据建立加密中继，再在其中交换 Cloudflare STUN 返回的公网 IPv4 候选和会话密钥。两端均出现 Authenticated UDP path 为 true 才能证明双向探测成功。结合后续日志确认测试期间未回退。局域网地址不会用作候选。如果测试运行在同一个路由器后方，公网映射可能由路由器回环转发，不能据此预测跨运营商表现。
+
+以下开关只在编译为模拟器时生效。每次启动新的临时会话，依次运行。
+
+```sh
+bash scripts/desktop-lab.sh --test
+LAB_RELAY_ONLY=1 bash scripts/desktop-lab.sh --test
+LAB_DROP_UDP=1 bash scripts/desktop-lab.sh --test
+LAB_LOSE_ACK=1 bash scripts/desktop-lab.sh --test
+```
+
+第二项跳过候选获取。第三项从第 5 条消息起模拟 UDP 数据丢失。第四项丢弃第 7 条消息的所有确认，验证已投递的内容不会在回退时执行第二次。后两项需要先直连成功，再确认两个方向出现 Switched to encrypted relay，并通过文件内容、点击和图像验证。
+
+正式客户端目前使用加密 UDP 分片和按消息确认，画面为增量 JPEG。公网直连要求 IPv4、双方互信和可互通的 UDP 映射。连接期间保留中继用于授权撤销和故障回退，账号服务断开仍会结束会话。暂未覆盖 IPv6、持续高丢包、长时视频和真实双 Mac 跨网压力测试。

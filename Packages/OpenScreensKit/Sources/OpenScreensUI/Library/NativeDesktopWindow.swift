@@ -96,7 +96,25 @@ final class NativeDesktopCanvas: NSView {
                                                               fraction: 1, respectFlipped: true, hints: nil)
         }
     }
+    private var pendingMove: DesktopInput?
+    private var moveGeneration = 0
+    func nextInput(_ event: DesktopInput) -> DesktopInput? {
+        guard event.kind == .move else { return event }
+        guard event.count == moveGeneration else { return nil }
+        defer { pendingMove = nil }
+        return pendingMove
+    }
     func emit(_ input: DesktopInput) {
+        if input.kind == .move {
+            if pendingMove != nil { pendingMove = input; return }
+            pendingMove = input
+            moveGeneration &+= 1
+            if case .dropped = inputs.continuation.yield(.init(.move, count:moveGeneration)) { inputs.continuation.finish() }
+            return
+        } else if pendingMove != nil {
+            // Invalidate stale motion before a click or keyboard event.
+            pendingMove = nil
+        }
         if case .dropped = inputs.continuation.yield(input) { inputs.continuation.finish() }
     }
     private func pointer(_ e: NSEvent, _ kind: DesktopInput.Kind) {
@@ -170,7 +188,9 @@ final class NativeDesktopCanvas: NSView {
                 let queue = remote.canvas.inputs.stream
                 let sender = Task {
                     defer { connection.close() }
-                    for await input in queue { try await connection.send(input) }
+                    for await event in queue {
+                        if let input = remote.canvas.nextInput(event) { try await connection.send(input) }
+                    }
                 }
                 defer { sender.cancel() }
                 var nextPreview = Date.distantPast
@@ -197,7 +217,9 @@ final class NativeDesktopCanvas: NSView {
                     #if SOSO_DESKTOP_LAB
                     Lab.measureFirstText(remote.canvas, image)
                     #endif
-                    remote.window.title = target.name + " · 加密远程控制"
+                    let route = await connection.usingDirectPath ? "公网直连" : "加密中继"
+                    let title = target.name + " · " + route
+                    if remote.window.title != title { remote.window.title = title }
                 }
             } catch {
                 if !Task.isCancelled {

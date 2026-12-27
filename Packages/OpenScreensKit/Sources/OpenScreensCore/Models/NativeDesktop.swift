@@ -10,6 +10,7 @@ public struct DesktopInput: Codable, Sendable {
     public let x, y: Double
     public let code, count: Int
     public let flags: UInt64
+    var route: DesktopOffer?
     fileprivate var frameControl: String?
     static func control(_ name: String) -> DesktopInput {
         var input = DesktopInput(.release)
@@ -123,7 +124,7 @@ actor DesktopFlow {
         return true
     }
 
-    func pump(_ frames: AsyncStream<Data>, over channel: SecureRelay) async throws {
+    func pump(_ frames: AsyncStream<Data>, over channel: DesktopPath) async throws {
         // Avoid flooding the relay with legacy full frames during negotiation.
         // A legacy viewer still gets its first frame immediately.
         let deadline = ContinuousClock.now + .milliseconds(900)
@@ -209,8 +210,9 @@ actor DesktopCodec {
 
 public final class NativeDesktop: Sendable {
     private let decoder = DesktopCodec()
-    private let stream: SecureRelay
-    private init(_ stream: SecureRelay) { self.stream = stream }
+    private let stream: DesktopPath
+    private init(_ stream: SecureRelay) { self.stream = DesktopPath(stream) }
+    public var usingDirectPath: Bool { get async { await stream.isDirect } }
     public func close() { stream.close() }
     deinit { stream.close() }
 
@@ -221,9 +223,7 @@ public final class NativeDesktop: Sendable {
         let grant = try await client.requestRelay(host, session: session)
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
         let desktop = NativeDesktop(channel)
-        try await channel.write(hello)
-        try await desktop.send(.control("compact1"))
-        guard try await channel.read() == hello else { throw URLError(.badServerResponse) }
+        try await desktop.stream.viewer(hello)
         return desktop
     }
 
@@ -252,7 +252,7 @@ public final class NativeDesktop: Sendable {
         return frame
     }
 
-    static func sendFrame(_ frame: Data, over channel: SecureRelay, compact: Bool = false) async throws {
+    static func sendFrame(_ frame: Data, over channel: DesktopPath, compact: Bool = false) async throws {
         let marker = UInt32(frame.count) | (compact ? 0x80000000 : 0)
         let header = withUnsafeBytes(of: marker.bigEndian) { Data($0) }
         let batch = 3 * 65536
@@ -284,7 +284,7 @@ public final class NativeDesktop: Sendable {
         print("Compact desktop roundtrip and invalid records passed")
         let remote = NativeDesktop(viewer)
         let data = Data(repeating: 77, count: 327689)
-        async let sending: Void = sendFrame(data, over: host)
+        async let sending: Void = sendFrame(data, over: DesktopPath(host))
         let received = try await remote.nextFrame()
         try await sending
         precondition(received == data)
@@ -302,10 +302,12 @@ public final class NativeDesktop: Sendable {
         guard grant.hostID == session.deviceID, AXIsProcessTrusted(), CGPreflightScreenCaptureAccess()
         else { throw URLError(.noPermissionsToReadFile) }
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
-        defer { channel.close() }
+        let path = DesktopPath(channel)
+        defer { path.close() }
         let hello = try await channel.read()
         guard let preset = NativeQuality.allCases.first(where: { $0.greeting == hello }) else { throw URLError(.badServerResponse) }
         try await channel.write(hello)
+        try await path.host()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
         else { throw URLError(.resourceUnavailable) }
@@ -326,12 +328,12 @@ public final class NativeDesktop: Sendable {
         defer { capture.stopCapture(completionHandler: nil) }
         let flow = DesktopFlow()
         try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try await flow.pump(output.frames.stream, over: channel) }
+            group.addTask { try await flow.pump(output.frames.stream, over: path) }
             group.addTask {
                 var events = DesktopEvents(display: id)
                 defer { events.release() }
                 while !Task.isCancelled {
-                    let data = try await channel.read()
+                    let data = try await path.read()
                     try Task.checkCancellation()
                     guard data.count < 1024 else { throw URLError(.badServerResponse) }
                     let input = try JSONDecoder().decode(DesktopInput.self, from: data)
