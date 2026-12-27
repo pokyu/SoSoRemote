@@ -1,4 +1,7 @@
-SoSoRemote 互联网测试版 · Apple 芯片 · macOS 15 及以上
+SoSoRemote 互联网测试版 · Intel 与 Apple 芯片通用 · macOS 15 及以上
+
+客户端通用版构建命令（仅开发者需要）
+bash scripts/build-internet-universal.sh ../SoSoRemote-builds/SoSoRemote-Universal
 
 服务器
 本机已安装服务。保持当前用户登录、Mac 唤醒、隧道在线。

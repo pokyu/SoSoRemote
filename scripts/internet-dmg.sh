@@ -10,6 +10,16 @@ app="$work/SoSoRemote Internet.app"
 ditto "$source_app" "$app"
 info="$app/Contents/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw "$info") == dev.pokyu.sosoremote.internet ]]
+# Reject single-architecture executables, dynamic libraries and nested helpers.
+xcrun lipo "$app/Contents/MacOS/OpenScreens" -verify_arch arm64 x86_64
+while IFS= read -r -d '' binary; do
+    if [[ $(file -b "$binary") == *Mach-O* ]]; then
+        xcrun lipo "$binary" -verify_arch arm64 x86_64 || {
+            echo "Missing required architecture in $binary" >&2
+            exit 1
+        }
+    fi
+done < <(find "$app" -type f -print0)
 plutil -replace CFBundleDisplayName -string 'SoSoRemote Internet' "$info"
 plutil -replace SUEnableAutomaticChecks -bool NO "$info"
 plutil -replace SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$info"
@@ -26,7 +36,7 @@ node=$(plutil -extract ProgramArguments.0 raw "$HOME/Library/LaunchAgents/dev.po
 DIRECTORY_DB=accounts.sqlite "$node" directory.mjs invite
 SCRIPT
 chmod 700 "$out/生成注册邀请码.command"
-hdiutil create -quiet -volname "SoSoRemote Internet" -srcfolder "$work" -format UDZO "$out/SoSoRemote-Internet.dmg"
+hdiutil create -quiet -volname "SoSoRemote Internet" -srcfolder "$work" -format UDZO "$out/SoSoRemote-Universal.dmg"
 cd "$out"
-hdiutil verify -quiet SoSoRemote-Internet.dmg
-shasum -a 256 SoSoRemote-Internet.dmg >SHA256SUMS
+hdiutil verify -quiet SoSoRemote-Universal.dmg
+shasum -a 256 SoSoRemote-Universal.dmg >SHA256SUMS
