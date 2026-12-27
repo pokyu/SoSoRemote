@@ -11,6 +11,7 @@ struct MediaCongestion {
     }
     private var flight = [Sample]()
     private var serial: UInt64 = 0
+    private var routeBoundary: UInt64 = 0
     private var previous: (send:Double, receive:Double)?
     private var trend = [(time: Double, delay: Double)]()
     private var history = [(time:Double, rtt:Double)]()
@@ -37,6 +38,7 @@ struct MediaCongestion {
     mutating func route(direct: Bool) {
         guard self.direct != direct else { return }
         self.direct = direct
+        routeBoundary = serial
         target = direct ? maximum : min(6000000,maximum)
         baseline = direct ? 0.03 : 0.25
         history.removeAll()
@@ -85,6 +87,8 @@ struct MediaCongestion {
         let sample = flight[index]
         let bytes = flight.prefix(index+1).reduce(0) { $0 + $1.size }
         flight.removeFirst(index+1)
+        // Release old flight credit, but never train the new route on its predecessor.
+        guard sample.id > routeBoundary else { return }
         let rtt = max(0.001,min(5,now-sample.time))
         history.append((now,rtt))
         history.removeAll { now-$0.time > 15 }

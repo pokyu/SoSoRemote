@@ -30,8 +30,14 @@ import Foundation
         precondition(model.canSend(now:11))
         model.route(direct:true)
         precondition(model.target == 20000000)
+        model.sent(bytes:300,now:12)
         model.route(direct:false)
         precondition(model.target == 6000000)
+        model.feedback(id:id+1,arrival:9012,now:12.01)
+        precondition(model.baseline == 0.25, "Old ACK changed relay baseline")
+        model.sent(bytes:300,now:12.02)
+        model.feedback(id:nil,arrival:nil,now:12.77)
+        precondition(abs(model.baseline-0.75) < 0.001)
         print("Bounded window, interactive credit, duplicate receipts and route switch passed")
     }
 }
