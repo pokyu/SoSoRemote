@@ -1,5 +1,67 @@
 import Foundation
 import Network
+import Security
+import CryptoKit
+
+#if os(macOS)
+enum LocalRelayOrigin {
+    static func configuration(root: URL) -> (NWEndpoint.Port,Data)? {
+        func read(_ file: String) -> Data? {
+            let url = root.appendingPathComponent(file)
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath:url.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+                  let mode = attributes[.posixPermissions] as? NSNumber, mode.intValue & 0o077 == 0,
+                  let size = attributes[.size] as? NSNumber, size.intValue < 16384 else { return nil }
+            return try? Data(contentsOf:url)
+        }
+        guard let bytes = read("origin-port"), let text = String(data:bytes,encoding:.utf8),
+              let number = UInt16(text), number > 1023, let port = NWEndpoint.Port(rawValue:number),
+              let pem = read("origin-cert.pem"), let string = String(data:pem,encoding:.utf8),
+              let cert = Data(base64Encoded:string.split(separator:"\n").filter { !$0.hasPrefix("---") }.joined()),
+              SecCertificateCreateWithData(nil,cert as CFData) != nil else { return nil }
+        return (port,cert)
+    }
+
+    static func connect(port: NWEndpoint.Port, certificate: Data) async throws -> NWConnection {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions,"localhost")
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions,{ _,ref,finish in
+            let trust = sec_trust_copy_ref(ref).takeRetainedValue()
+            guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+                  SecCertificateCopyData(leaf) as Data == certificate,
+                  SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,"localhost" as CFString)) == errSecSuccess,
+                  SecTrustSetAnchorCertificates(trust,[leaf] as CFArray) == errSecSuccess,
+                  SecTrustSetAnchorCertificatesOnly(trust,true) == errSecSuccess else { finish(false); return }
+            finish(SecTrustEvaluateWithError(trust,nil))
+        },.global())
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let connection = NWConnection(host:"127.0.0.1",port:port,using:NWParameters(tls:tls,tcp:tcp))
+        let (events,sender) = AsyncStream<Bool>.makeStream()
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: sender.yield(true)
+            case .failed,.cancelled,.waiting: sender.yield(false)
+            default: return
+            }
+            sender.finish()
+        }
+        connection.start(queue:.global(qos:.userInitiated))
+        let timeout = Task {
+            try await Task.sleep(for:.milliseconds(900))
+            sender.finish()
+        }
+        defer { timeout.cancel(); connection.stateUpdateHandler = nil }
+        var states = events.makeAsyncIterator()
+        guard await states.next() == true, !Task.isCancelled else {
+            connection.cancel()
+            throw URLError(.cannotConnectToHost)
+        }
+        return connection
+    }
+}
+#endif
 
 extension DirectoryClient {
     func openRelay(_ grant: AcceptedConnection, session: DirectorySession) async throws -> RelayStream {
@@ -12,6 +74,26 @@ extension DirectoryClient {
               let port = NWEndpoint.Port(rawValue: number)
         else { throw URLError(.badURL) }
 
+        #if os(macOS)
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SoSoRemoteServer")
+        #if SOSO_DESKTOP_LAB
+        // Only one side of the fixture may take the short path.
+        let useOrigin = grant.controllerID == session.deviceID && ProcessInfo.processInfo.environment["LAB_PUBLIC_ONLY"] != "1"
+        #else
+        let useOrigin = true
+        #endif
+        if Self.internetOnly, useOrigin, host == "remote.sosobase.com", number == 443,
+           let digest = grant.originCertificateSHA256,
+           let (localPort, cert) = LocalRelayOrigin.configuration(root:root),
+           Data(SHA256.hash(data:cert)).base64EncodedString() == digest,
+           let connected = try? await LocalRelayOrigin.connect(port:localPort,certificate:cert) {
+            #if SOSO_DESKTOP_LAB
+            print("Controller connected to authenticated local relay origin")
+            #endif
+            return try await upgradeRelay(connected,authority:"localhost",token:session.token,id:id)
+        }
+        #endif
+        try Task.checkCancellation()
         if Self.internetOnly {
             var request = URLRequest(url: URL(string: "wss://" + host + "/v1/relay")!)
             request.setValue("Bearer " + session.token, forHTTPHeaderField: "Authorization")
@@ -40,12 +122,16 @@ extension DirectoryClient {
         RelayFixture.configure(tls)
         #endif
         let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: NWParameters(tls: tls, tcp: tcp))
-        let stream = RelayStream(connection)
-        let authority = number == 443 ? host : "\(host):\(number)"
-        let request = ["GET /v1/relay HTTP/1.1", "Host: \(authority)", "Connection: Upgrade",
-                       "Upgrade: sosoremote-v1", "X-Relay-Keepalive: 1", "Authorization: Bearer \(session.token)",
-                       "X-Relay-ID: \(id.uuidString.lowercased())", "", ""].joined(separator: "\r\n")
         connection.start(queue: .global(qos: .userInitiated))
+        let authority = number == 443 ? host : "\(host):\(number)"
+        return try await upgradeRelay(connection,authority:authority,token:session.token,id:id)
+    }
+
+    private func upgradeRelay(_ connection: NWConnection, authority: String, token: String, id: UUID) async throws -> RelayStream {
+        let stream = RelayStream(connection)
+        let request = ["GET /v1/relay HTTP/1.1", "Host: \(authority)", "Connection: Upgrade",
+                       "Upgrade: sosoremote-v1", "X-Relay-Keepalive: 1", "Authorization: Bearer \(token)",
+                       "X-Relay-ID: \(id.uuidString.lowercased())", "", ""].joined(separator: "\r\n")
         let timer = Task {
             try await Task.sleep(for: .seconds(14))
             try Task.checkCancellation()
@@ -72,7 +158,7 @@ actor RelayStream {
     private var pending = Data()
     private var reading = false
 
-    fileprivate init(_ connection: NWConnection) {
+    init(_ connection: NWConnection) {
         self.connection = connection
         socket = nil
     }
@@ -84,7 +170,7 @@ actor RelayStream {
     deinit { connection?.cancel(); socket?.cancel() }
     public nonisolated func close() { connection?.cancel(); socket?.cancel() }
 
-    fileprivate func upgrade() async throws {
+    func upgrade() async throws {
         var data = Data()
         while true {
             data.append(try await read())

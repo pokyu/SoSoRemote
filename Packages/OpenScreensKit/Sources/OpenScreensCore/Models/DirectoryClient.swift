@@ -295,6 +295,7 @@ public struct DirectoryClient: Sendable {
     }
 
     public struct AcceptedConnection: Decodable, Sendable {
+        let originCertificateSHA256: String?
         public let relayID: UUID?
         public let hostID: UUID
         public let controllerID: UUID

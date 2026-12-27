@@ -1,6 +1,9 @@
+import {execFileSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
+import {X509Certificate,createHash} from 'node:crypto'
 import {createServer} from 'node:http'
 import {request} from 'node:https'
-import {readFileSync} from 'node:fs'
+import {readFileSync, writeFileSync, renameSync} from 'node:fs'
 import {once} from 'node:events'
 import {isIP} from 'node:net'
 import {WebSocketServer, createWebSocketStream} from 'ws'
@@ -9,12 +12,35 @@ import {relay} from '../relay.mjs'
 
 process.umask(0o077)
 const host = '127.0.0.1'
-const cert = readFileSync('cert.pem')
-const backend = directory('accounts.sqlite', Date.now, {cert,key:readFileSync('key.pem')},
-  'invite',host,relay())
+const renew = () => execFileSync('/bin/bash',[fileURLToPath(new URL('./origin-cert.sh',import.meta.url))])
+renew()
+const cert = readFileSync('origin-cert.pem')
+const transport = relay()
+transport.originCertificateSHA256 = createHash('sha256').update(new X509Certificate(cert).raw).digest('base64')
+const backend = directory('accounts.sqlite', Date.now, {cert,key:readFileSync('origin-key.pem')},
+  'invite',host,transport)
 backend.listen(0,host)
 await once(backend,'listening')
+// Same-user local clients may use the existing TLS listener. Never expose
+// this hint over HTTP. Network clients still go through the public gateway.
+const hint = 'origin-port.'+process.pid
+writeFileSync(hint, String(backend.address().port), {mode:0o600,flag:'wx'})
+renameSync(hint,'origin-port')
 const options = {host,port:backend.address().port,ca:cert,servername:'localhost',agent:false}
+// Rotate before expiry without interrupting active relay streams.
+setInterval(() => {
+  try {
+    renew()
+    const next = readFileSync('origin-cert.pem')
+    if (next.equals(options.ca)) return
+    const fingerprint = createHash('sha256').update(new X509Certificate(next).raw).digest('base64')
+    backend.setSecureContext({cert:next,key:readFileSync('origin-key.pem')})
+    options.ca = next
+    transport.originCertificateSHA256 = fingerprint
+  } catch {
+    console.error('Origin certificate renewal failed, retrying tomorrow')
+  }
+},86400000).unref()
 const headers = req => {
   const ip = req.headers['cf-connecting-ip']
   const filtered = {'x-forwarded-for':isIP(ip) ? ip : host}

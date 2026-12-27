@@ -1,3 +1,4 @@
+import {spawn} from 'node:child_process'
 import {WebSocket} from 'ws'
 import {once} from 'node:events'
 import {readFileSync} from 'node:fs'
@@ -10,7 +11,7 @@ async function send(path,user,body,headers={}) {
   assert.equal(r.status,200,path)
   return r.json()
 }
-const form={email:'测试',password:'a',platform:'mac',name:'A'}
+const form={email:process.env.CHECK_ORIGIN?'原点测试':'测试',password:'a',platform:'mac',name:'A'}
 const a=await send('register',null,{...form,invitation:readFileSync(0,'utf8').trim()})
 const b=await send('login',null,{...form,name:'B'})
 const rename = await fetch(base+'devices/'+b.deviceID,{
@@ -26,6 +27,26 @@ await new Promise(r=>setTimeout(r,150))
 const confirm=send('tickets/confirm',b,{deviceID:a.deviceID,generation:target.generation,relay:true})
 const grant=await send('tickets/redeem',a,{ticket:(await inbox).ticket,relay:true})
 assert.deepEqual(await confirm,grant)
+if (process.env.CHECK_ORIGIN) {
+  const child=spawn(process.env.CHECK_ORIGIN,[],{stdio:['pipe','inherit','inherit']})
+  const exit=once(child,'exit')
+  child.stdin.end(JSON.stringify({token:b.token,id:grant.relayID,fingerprint:grant.originCertificateSHA256})+'\n')
+  const viewer=new WebSocket(base.replace('http','ws')+'relay',{headers:{authorization:'Bearer '+a.token,'x-relay-id':grant.relayID}})
+  let received=Buffer.alloc(0)
+  setTimeout(()=>process.exit(2),7000).unref()
+  await new Promise((resolve,reject)=>{
+      viewer.on('error',reject)
+      viewer.on('message',bytes=>{
+        received=Buffer.concat([received,bytes])
+        if (received.length>=7) resolve()
+      })
+    })
+  assert.deepEqual(received, Buffer.concat([Buffer.from([1]),Buffer.from('origin')]))
+  viewer.send('return')
+  assert.equal((await exit)[0],0)
+  viewer.terminate()
+  process.exit(0)
+}
 const [left,right]=await Promise.all([a,b].map(async user=>{
   const ws=new WebSocket(base.replace('http','ws')+'relay',{headers:{authorization:'Bearer '+user.token,'x-relay-id':grant.relayID}})
   assert.deepEqual((await once(ws,'message'))[0],Buffer.from([1]))

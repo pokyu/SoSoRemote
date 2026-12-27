@@ -52,3 +52,16 @@ LAB_LOSE_ACK=1 bash scripts/desktop-lab.sh --test
 ### 视频与传输回归
 
 从仓库根目录运行 bash scripts/check-video.sh 检查硬件编码和移动图块逐帧解码。测试需要支持相应规格的 Mac。使用 LAB_H264=1、LAB_JPEG=1 或 LAB_REORDER=1 分别运行 bash scripts/desktop-lab.sh --test，可强制 H.264、JPEG 或模拟缺片与乱序。日志中的 video 2 表示 HEVC，video 1 表示 H.264。缺片测试中检查 selective retry 及最后的文件、点击、像素和撤销验证。仅在两端都协商直连时才会触发 UDP 故障注入。
+
+### 对照中继交互延迟
+
+在运行更新后中继的 Mac 上依次执行，避免多个测试窗口抢焦点。
+
+```sh
+LAB_PUBLIC_ONLY=1 LAB_RELAY_ONLY=1 bash scripts/desktop-lab.sh --test
+LAB_RELAY_ONLY=1 bash scripts/desktop-lab.sh --test
+```
+
+第一组两端走公网，第二组只允许控制端从本机接入，模拟被控端仍通过公网。确认第二组打印 “Controller connected to authenticated local relay origin”，且两组都没有启用 UDP 直连。比较 First key to visible text（首次按键到控制端视图更新），与 Updated text reached viewer after typing（输入后画面更新）。这些时间包含虚拟机和编解码开销，不测量物理屏幕刷新。
+
+运行 `bash scripts/check-congestion.sh` 检查帧级反馈、排队和码率恢复。中继使用有序加密流，按帧到达间隔估算排队，无法直接测量 RTP 包丢失。

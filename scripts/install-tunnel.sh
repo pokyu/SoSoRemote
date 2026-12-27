@@ -7,12 +7,10 @@ label=dev.pokyu.sosoremote.server
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mkdir -p "$root/tunnel" "$HOME/Library/LaunchAgents"
 cp Service/{directory,relay}.mjs "$root/"
-cp Service/tunnel/{package*.json,server.mjs} "$root/tunnel/"
+cp Service/tunnel/{package*.json,server.mjs,origin-cert.sh} "$root/tunnel/"
 cd "$root"
 npm ci --prefix tunnel --ignore-scripts --no-audit --no-fund
-if [[ ! -f cert.pem || ! -f key.pem ]]; then
-  /opt/homebrew/opt/openssl/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem
-fi
+bash tunnel/origin-cert.sh
 python3 - "$plist" "$label" "$root" "$(command -v node)" <<'PY'
 import plistlib,sys
 _,path,label,root,node=sys.argv

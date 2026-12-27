@@ -362,6 +362,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       const pending = receipts.get(digest(body.ticket))
       if (pending?.relay) {
         if (body.relay !== true) { pending.finish({denied:403}); throw 403 }
+        if (relay.originCertificateSHA256) accepted.originCertificateSHA256 = relay.originCertificateSHA256
         try { accepted.relayID = relay.issue(owner, accepted) }
         catch (error) { pending.finish({denied:Number.isInteger(error) ? error : 500}); throw error }
       } else if (body.relay) throw 409
