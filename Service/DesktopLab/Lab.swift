@@ -1,3 +1,4 @@
+import CoreImage
 import CryptoKit
 import AppKit
 import Foundation
@@ -62,17 +63,23 @@ final class LabVM: Sendable {
         try await path.host()
         let flow = DesktopFlow()
         try await withThrowingTaskGroup(of:Void.self) { group in
-            let (frames, sink) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let (frames, sink) = AsyncStream<DesktopCapture>.makeStream(bufferingPolicy: .bufferingNewest(1))
             group.addTask {
+                let context = CIContext()
                 defer { sink.finish() }
                 while !Task.isCancelled {
                     let header = try self.bytes(4).reduce(0) { ($0 << 8) | Int($1) }
                     let length = header & 0x7fffffff
                     guard (1...4194304).contains(length) else { throw URLError(.badServerResponse) }
                     let jpeg = try self.bytes(length)
-                    if header & 0x80000000 != 0 { await Lab.expect(jpeg) }
+                    guard let image = CIImage(data:jpeg) else { throw URLError(.badServerResponse) }
+                    var buffer: CVPixelBuffer?
+                    guard CVPixelBufferCreate(nil,1040,650,kCVPixelFormatType_32BGRA,
+                        [kCVPixelBufferIOSurfacePropertiesKey:[:] as [String:Int]] as CFDictionary,&buffer) == 0,
+                          let buffer else { throw URLError(.cannotDecodeContentData) }
+                    context.render(image,to:buffer)
                     Lab.trace("capture \(jpeg.count)")
-                    sink.yield(jpeg)
+                    sink.yield(DesktopCapture(surface:DesktopSurface(buffer),verified:header & 0x80000000 != 0))
                 }
             }
             group.addTask {

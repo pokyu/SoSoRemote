@@ -83,6 +83,13 @@ public actor DesktopVideoDecoder {
     private var format: CMVideoFormatDescription?
     private var config = Data()
 
+    static var capabilities: Int {
+        #if SOSO_DESKTOP_LAB
+        if ProcessInfo.processInfo.environment["LAB_JPEG"] == "1" { return 0 }
+        if ProcessInfo.processInfo.environment["LAB_H264"] == "1" { return 1 }
+        #endif
+        return VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) ? 3 : 1
+    }
     public init() {}
     private func prepare(_ data: Data) throws -> Int {
         guard let tag = data.first, tag == 1 || tag == 2, data.count <= 4194304 else { throw VideoError.format }

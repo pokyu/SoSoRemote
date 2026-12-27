@@ -1,5 +1,8 @@
 #if os(macOS)
 import AppKit
+import CoreImage
+import Metal
+import QuartzCore
 import SwiftUI
 #if !SOSO_DESKTOP_LAB
 import OpenScreensCore
@@ -95,20 +98,78 @@ final class NativeDesktopCanvas: NSView {
     #if SOSO_DESKTOP_LAB
     var lastJPEG: Data?
     #endif
+    private let gpu = MTLCreateSystemDefaultDevice()
+    private lazy var commands = gpu?.makeCommandQueue()
+    private lazy var context = gpu.map { CIContext(mtlDevice:$0,options:[.cacheIntermediates:false]) } ?? CIContext()
+    private let videoLayer = CAMetalLayer()
+    private var lastSurface: DesktopSurface?
+    private var videoSize = CGSize.zero
+    var hasFrame: Bool { lastSurface != nil || frameImage != nil }
+
+    func displayVideo(_ surface: DesktopSurface, preview: Bool) -> CGImage? {
+        lastSurface = surface
+        let image = CIImage(cvPixelBuffer:surface.buffer)
+        videoSize = image.extent.size
+        if videoLayer.superlayer == nil, let gpu {
+            wantsLayer = true
+            videoLayer.device = gpu
+            videoLayer.pixelFormat = .bgra8Unorm
+            videoLayer.framebufferOnly = false
+            videoLayer.displaySyncEnabled = true
+            videoLayer.isOpaque = true
+            layer?.addSublayer(videoLayer)
+            needsDisplay = true
+        }
+        layoutVideo()
+        if let command = commands?.makeCommandBuffer(), let drawable = videoLayer.nextDrawable() {
+            context.render(image,to:drawable.texture,commandBuffer:command,bounds:image.extent,
+                           colorSpace:CGColorSpaceCreateDeviceRGB())
+            command.present(drawable)
+            command.commit()
+            videoLayer.isHidden = false
+            #if SOSO_DESKTOP_LAB
+            frameImage = context.createCGImage(image,from:image.extent)
+            #endif
+        } else {
+            videoLayer.isHidden = true
+            frameImage = context.createCGImage(image,from:image.extent)
+        }
+        guard preview else { return nil }
+        let scale = min(1,600/max(image.extent.width,image.extent.height))
+        let small = image.transformed(by:CGAffineTransform(scaleX:scale,y:scale))
+        return context.createCGImage(small,from:small.extent)
+    }
+
+    func displayJPEG(_ image: CGImage) {
+        lastSurface = nil
+        videoLayer.isHidden = true
+        frameImage = image
+    }
+
+    private func layoutVideo() {
+        guard lastSurface != nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoLayer.frame = area
+        if videoLayer.drawableSize != videoSize { videoLayer.drawableSize = videoSize }
+        CATransaction.commit()
+    }
+    override func layout() { super.layout(); layoutVideo() }
     var frameImage: CGImage? { didSet { needsDisplay = true } }
     let inputs = AsyncStream<DesktopInput>.makeStream(bufferingPolicy: .bufferingOldest(256))
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
     private var area: CGRect {
-        guard let image = frameImage else { return .zero }
-        let scale = min(bounds.width / CGFloat(image.width), bounds.height / CGFloat(image.height))
-        let w = CGFloat(image.width)*scale, h = CGFloat(image.height)*scale
+        let size = lastSurface != nil ? videoSize : frameImage.map { CGSize(width:$0.width,height:$0.height) } ?? .zero
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let w = size.width*scale, h = size.height*scale
         return CGRect(x: (bounds.width-w)/2, y: (bounds.height-h)/2, width: w, height: h)
     }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.black.setFill()
         bounds.fill()
-        if let frameImage {
+        if let frameImage, lastSurface == nil || videoLayer.isHidden {
             NSImage(cgImage: frameImage, size: area.size).draw(in: area, from: .zero, operation: .copy,
                                                               fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         }
@@ -211,26 +272,37 @@ final class NativeDesktopCanvas: NSView {
                 }
                 defer { sender.cancel() }
                 var nextPreview = Date.distantPast
+                let decoder = DesktopVideoDecoder()
                 while !Task.isCancelled {
-                    let data = try await connection.nextFrame()
+                    let (data,video) = try await connection.nextMedia()
                     let refresh = Date.now >= nextPreview
-                    let (image, preview) = try await DesktopImageDecoder.decode(data, quality: quality, preview: refresh)
-                    try Task.checkCancellation()
-                    if remote.canvas.frameImage == nil { library.connected(hostID) }
+                    let first = !remote.canvas.hasFrame
+                    let preview: CGImage?
+                    let codec: String
+                    if video {
+                        let surface = try await decoder.decode(data)
+                        try Task.checkCancellation()
+                        preview = remote.canvas.displayVideo(surface,preview:refresh)
+                        codec = data.first == 2 ? "HEVC" : "H.264"
+                    } else {
+                        let (image, thumb) = try await DesktopImageDecoder.decode(data, quality: quality, preview: refresh)
+                        try Task.checkCancellation()
+                        remote.canvas.displayJPEG(image)
+                        preview = thumb
+                        codec = "JPEG"
+                    }
+                    if first { library.connected(hostID) }
                     if let preview {
                         library.previews[hostID] = preview
                         nextPreview = Date.now.addingTimeInterval(2)
                     }
                     #if SOSO_DESKTOP_LAB
                     remote.canvas.lastJPEG = data
-                    Lab.trace("decoded \(data.count)")
-                    #endif
-                    remote.canvas.frameImage = image
-                    #if SOSO_DESKTOP_LAB
-                    Lab.measureFirstText(remote.canvas, image)
+                    Lab.trace("decoded \(codec) \(data.count)")
+                    if let image = remote.canvas.frameImage { Lab.measureFirstText(remote.canvas, image) }
                     #endif
                     let route = await connection.usingDirectPath ? "公网直连" : "加密中继"
-                    let title = target.name + " · " + route
+                    let title = target.name + " · " + route + " · " + codec
                     if remote.window.title != title { remote.window.title = title }
                 }
             } catch {

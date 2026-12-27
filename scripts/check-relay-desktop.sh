@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/Sources"
 cp Packages/OpenScreensKit/Sources/RFBTestServer/RFBTestServer.swift "$work/Sources/"
-cp Packages/OpenScreensKit/Sources/OpenScreensCore/Store/SecretStorage.swift Packages/OpenScreensKit/Sources/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,RelayStream,SecureRelay,DesktopPath,NativeDesktop,RelayDesktopConnection}.swift Service/{CheckRelay,CheckDesktop}.swift "$work/Sources/"
+cp Packages/OpenScreensKit/Sources/OpenScreensCore/Store/SecretStorage.swift Packages/OpenScreensKit/Sources/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,RelayStream,SecureRelay,DesktopPath,DesktopVideo,NativeDesktop,RelayDesktopConnection}.swift Service/{CheckRelay,CheckDesktop}.swift "$work/Sources/"
 if [ -z "${RELAY_CHECKOUTS:-}" ]; then cp Packages/OpenScreensKit/Package.resolved "$work/"; fi
 ln -s "$PWD/Vendor/rootshell-vnc" "$work/rootshell-vnc"
 cat >"$work/Package.swift" <<'SWIFT'

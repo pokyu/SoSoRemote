@@ -158,6 +158,7 @@ actor DesktopPath {
     func viewer(_ hello: Data) async throws {
         try await relay.write(hello)
         var welcome = DesktopInput.control("compact1")
+        welcome.videoCodecs = DesktopVideoDecoder.capabilities
         let local = await discover()
         welcome.route = local?.offer
         try await relay.write(JSONEncoder().encode(welcome))

@@ -11,6 +11,7 @@ public struct DesktopInput: Codable, Sendable {
     public let code, count: Int
     public let flags: UInt64
     var route: DesktopOffer?
+    var videoCodecs: Int?
     fileprivate var frameControl: String?
     static func control(_ name: String) -> DesktopInput {
         var input = DesktopInput(.release)
@@ -41,25 +42,20 @@ public enum NativeQuality: String, CaseIterable, Codable, Sendable {
 }
 
 private final class DisplayFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
-    let frames = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let context = CIContext()
-    let quality: Double
-    init(_ quality: Double) { self.quality = quality; super.init() }
+    let frames = AsyncStream<DesktopCapture>.makeStream(bufferingPolicy:.bufferingNewest(1))
     func stream(_ stream: SCStream, didStopWithError error: Error) { frames.continuation.finish() }
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sample.isValid, let buffer = sample.imageBuffer,
               let metadata = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                               as? [[SCStreamFrameInfo: Any]])?.first,
               metadata[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
-        let image = CIImage(cvPixelBuffer: buffer)
-        for level in [quality, 0.72, 0.48] where level <= quality {
-            if let data = context.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(),
-              options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): level]), data.count <= 4194304 {
-                frames.continuation.yield(data)
-                break
-            }
-        }
+        frames.continuation.yield(DesktopCapture(surface: DesktopSurface(buffer)))
     }
+}
+
+struct DesktopCapture: Sendable {
+    let surface: DesktopSurface
+    var verified = false
 }
 
 private struct DesktopEvents {
@@ -117,20 +113,70 @@ private struct DesktopEvents {
 // the extra JSON field and continue sending ordinary JPEG records.
 actor DesktopFlow {
     private var enabled = false
+    private var codecs = 0
+    private let preset: NativeQuality
+    private let context = CIContext(options:[.cacheIntermediates:false])
+    private var encoder: DesktopVideoEncoder?
+    private var bitrate = 0
+    private var sentAt = [ContinuousClock.Instant]()
+    private var adjusted = ContinuousClock.now
+    init(_ preset: NativeQuality = .balanced) { self.preset = preset }
+
+    private var ceiling: Int {
+        switch preset { case .sharp: 40000000; case .balanced: 20000000; case .saver: 5000000 }
+    }
+
+    private func compress(_ surface: DesktopSurface, direct: Bool) -> Data? {
+        if encoder == nil {
+            bitrate = direct ? ceiling : min(ceiling,6000000)
+            for mask in [2,1] where codecs & mask != 0 {
+                if let candidate = try? DesktopVideoEncoder(width:CVPixelBufferGetWidth(surface.buffer),
+                    height:CVPixelBufferGetHeight(surface.buffer),hevc:mask == 2,bitrate:bitrate) {
+                    encoder = candidate
+                    break
+                }
+            }
+        }
+        guard let encoder, let packet = try? encoder.encode(surface) else {
+            self.encoder = nil
+            codecs = 0
+            return nil
+        }
+        return packet
+    }
+
+    private func jpeg(_ surface: DesktopSurface) -> Data? {
+        let image = CIImage(cvPixelBuffer:surface.buffer)
+        for level in [preset.quality, 0.72, 0.48] where level <= preset.quality {
+            if let bytes = context.jpegRepresentation(of:image,colorSpace:CGColorSpaceCreateDeviceRGB(),
+                options:[CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String):level]),
+                bytes.count <= 4194304 { return bytes }
+        }
+        return nil
+    }
     private var outstanding: [Int] = []
     private let credits = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     func consume(_ event: DesktopInput) -> Bool {
         guard event.kind == .release, let control = event.frameControl else { return false }
-        if control == "compact1" { enabled = true }
+        if control == "compact1", !enabled { enabled = true; codecs = event.videoCodecs ?? 0 }
         if control == "ack1", !outstanding.isEmpty {
             outstanding.removeFirst()
+            let now = ContinuousClock.now
+            let delay = now - sentAt.removeFirst()
+            if let encoder, now-adjusted > .milliseconds(600) {
+                let old = bitrate
+                if delay > .milliseconds(180) { bitrate = max(2000000,bitrate*3/4) }
+                if delay < .milliseconds(85) { bitrate = min(ceiling,bitrate+1000000) }
+                if old != bitrate { encoder.setRate(bitrate) }
+                adjusted = now
+            }
             credits.continuation.yield(())
         }
         return true
     }
 
-    func pump(_ frames: AsyncStream<Data>, over channel: DesktopPath) async throws {
+    func pump(_ frames: AsyncStream<DesktopCapture>, over channel: DesktopPath) async throws {
         // Avoid flooding the relay with legacy full frames during negotiation.
         // A legacy viewer still gets its first frame immediately.
         let deadline = ContinuousClock.now + .milliseconds(900)
@@ -142,8 +188,25 @@ actor DesktopFlow {
             while outstanding.count >= 4 || outstanding.reduce(0, +) >= 65536 {
                 guard await signals.next() != nil else { return }
             }
-            guard let jpeg = await source.next() else { return }
-            guard !jpeg.isEmpty, jpeg.count <= 4194304 else { continue }
+            guard let capture = await source.next() else { return }
+            if !enabled && previous.isEmpty {
+                let grace = ContinuousClock.now + .milliseconds(25)
+                while !enabled && ContinuousClock.now < grace { try await Task.sleep(for:.milliseconds(1)) }
+            }
+            if codecs != 0, let bytes = compress(capture.surface, direct:await channel.isDirect) {
+                #if SOSO_DESKTOP_LAB
+                if capture.verified { await Lab.expect(bytes) }
+                Lab.trace("video \(bytes[0]) size \(bytes.count)")
+                #endif
+                outstanding.append(bytes.count)
+                sentAt.append(.now)
+                try await NativeDesktop.sendFrame(bytes,over:channel,video:true)
+                continue
+            }
+            guard let jpeg = jpeg(capture.surface) else { continue }
+            #if SOSO_DESKTOP_LAB
+            if capture.verified { await Lab.expect(jpeg) }
+            #endif
             if enabled {
                 let packet = DesktopCodec.pack(jpeg, previous: previous)
                 #if SOSO_DESKTOP_LAB
@@ -151,6 +214,7 @@ actor DesktopFlow {
                 #endif
                 previous = jpeg
                 outstanding.append(packet.count)
+                sentAt.append(.now)
                 try await NativeDesktop.sendFrame(packet, over: channel, compact: true)
             } else {
                 try await NativeDesktop.sendFrame(jpeg, over: channel)
@@ -237,12 +301,14 @@ public final class NativeDesktop: Sendable {
         try await stream.write(JSONEncoder().encode(input))
     }
 
-    public func nextFrame() async throws -> Data {
+    public func nextMedia() async throws -> (data: Data, video: Bool) {
         let header = try await stream.read()
         guard header.count == 4 else { throw URLError(.badServerResponse) }
         let marker = header.reduce(0) { ($0 << 8) | Int($1) }
         let compact = marker & 0x80000000 != 0
-        let length = marker & 0x7fffffff
+        let video = marker & 0x40000000 != 0
+        guard !video || !compact else { throw URLError(.badServerResponse) }
+        let length = marker & 0x3fffffff
         guard (1...(compact ? 4194316 : 4194304)).contains(length) else { throw URLError(.dataLengthExceedsMaximum) }
         var frame = Data()
         while frame.count < length {
@@ -250,21 +316,20 @@ public final class NativeDesktop: Sendable {
             guard part.count <= length - frame.count else { throw URLError(.badServerResponse) }
             frame.append(part)
         }
-        if compact {
-            let jpeg = try await decoder.unpack(frame)
+        if compact || video {
+            if compact { frame = try await decoder.unpack(frame) }
             // At most four frames can be outstanding. Do not wait for the
             // network round trip of a delivery receipt before drawing this frame.
             Task { [stream] in
                 do { try await stream.write(JSONEncoder().encode(DesktopInput.control("ack1"))) }
                 catch { stream.close() }
             }
-            return jpeg
         }
-        return frame
+        return (frame,video)
     }
 
-    static func sendFrame(_ frame: Data, over channel: DesktopPath, compact: Bool = false) async throws {
-        let marker = UInt32(frame.count) | (compact ? 0x80000000 : 0)
+    static func sendFrame(_ frame: Data, over channel: DesktopPath, compact: Bool = false, video: Bool = false) async throws {
+        let marker = UInt32(frame.count) | (compact ? 0x80000000 : video ? 0x40000000 : 0)
         let header = withUnsafeBytes(of: marker.bigEndian) { Data($0) }
         let batch = 3 * 65536
         for offset in stride(from: 0, to: frame.count, by: batch) {
@@ -296,7 +361,7 @@ public final class NativeDesktop: Sendable {
         let remote = NativeDesktop(viewer)
         let data = Data(repeating: 77, count: 327689)
         async let sending: Void = sendFrame(data, over: DesktopPath(host))
-        let received = try await remote.nextFrame()
+        let received = try await remote.nextMedia().data
         try await sending
         precondition(received == data)
         try await remote.send(.init(.down, x: 0.4, y: 0.7))
@@ -333,14 +398,14 @@ public final class NativeDesktop: Sendable {
         config.minimumFrameInterval = CMTime(value: 1, timescale: preset == .saver ? 24 : 60)
         config.showsCursor = true
         config.queueDepth = 3
-        let output = DisplayFrames(preset.quality)
+        let output = DisplayFrames()
         let capture = SCStream(filter: SCContentFilter(display: display, excludingWindows: []),
                                configuration: config, delegate: output)
         try capture.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "SoSoRemote.frames"))
         try Task.checkCancellation()
         try await capture.startCapture()
         defer { capture.stopCapture(completionHandler: nil) }
-        let flow = DesktopFlow()
+        let flow = DesktopFlow(preset)
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { try await flow.pump(output.frames.stream, over: path) }
             group.addTask {
