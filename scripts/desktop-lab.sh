@@ -1,0 +1,52 @@
+#!/bin/bash
+# Launch a disposable X11 desktop through SoSoRemote's native Mac viewer.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+root="$HOME/Library/Application Support/SoSoRemoteServer"
+export DIRECTORY_DB="$root/accounts.sqlite"
+work=$(mktemp -d)
+export PROBE="lab$(openssl rand -hex 16)" LAB_VM="soso-$(openssl rand -hex 8)"
+node=$(plutil -extract ProgramArguments.0 raw "$HOME/Library/LaunchAgents/dev.pokyu.sosoremote.server.plist")
+cleanup() {
+    if [[ -n ${monitor:-} ]]; then kill "$monitor" 2>/dev/null || true; fi
+    docker rm -f "$LAB_VM" >/dev/null 2>&1 || true
+    sqlite3 -cmd '.timeout 5000' "$DIRECTORY_DB" "PRAGMA foreign_keys=ON;BEGIN IMMEDIATE;
+      DELETE FROM devices WHERE owner=(SELECT id FROM accounts WHERE email='$PROBE');
+      DELETE FROM accounts WHERE email='$PROBE';COMMIT;"
+    rm -rf "$work"
+}
+trap cleanup EXIT
+export LAB_RESULT="${LAB_RESULT:-$work/frame.png}"
+plutil -create xml1 "$work/info.plist"
+plutil -insert CFBundleIdentifier -string dev.pokyu.sosoremote.internet "$work/info.plist"
+plutil -insert SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$work/info.plist"
+src=Packages/OpenScreensKit/Sources
+xcrun swiftc -swift-version 6 -D SOSO_DESKTOP_LAB \
+    "$src"/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,RelayStream,SecureRelay,NativeDesktop}.swift \
+    "$src"/OpenScreensCore/Store/SecretStorage.swift "$src"/OpenScreensUI/Library/NativeDesktopWindow.swift \
+    Service/DesktopLab/Lab.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+    -Xlinker "$work/info.plist" -o "$work/SoSoRemoteLab"
+if [[ ${1:-} == --compile-only ]]; then exit 0; fi
+docker build -t soso-desktop-lab Service/DesktopLab
+if [[ ${1:-} == --test ]]; then export LAB_TEST=1; fi
+if [[ ${LAB_TEST:-0} == 1 ]]; then
+    (
+        for i in {1..90}; do
+            if docker exec "$LAB_VM" grep -qx 'remote ready 123' /tmp/user/Remote-Test.txt 2>/dev/null &&
+               docker exec "$LAB_VM" grep -qx '416 260' /tmp/user/click 2>/dev/null; then
+                echo "PASS: X11 click at 416,260 and Mousepad saved the text inside the isolated VM"
+                touch "$work/passed"
+                exit 0
+            fi
+            sleep 1
+        done
+        echo "FAIL: no saved text" >&2
+        docker stop -t 1 "$LAB_VM" >/dev/null 2>&1 || true
+    ) &
+    monitor=$!
+fi
+"$node" "$root/directory.mjs" invite | "$work/SoSoRemoteLab"
+if [[ -n ${monitor:-} ]]; then wait "$monitor"; unset monitor; test -f "$work/passed"; fi

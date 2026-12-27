@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+#if !SOSO_DESKTOP_LAB
 import OpenScreensCore
 
 final class NativeHostIndicator: NSObject {
@@ -71,7 +72,12 @@ struct NativeAccess: View {
     }
 }
 
-private final class NativeDesktopCanvas: NSView {
+#endif
+
+final class NativeDesktopCanvas: NSView {
+    #if SOSO_DESKTOP_LAB
+    var lastJPEG: Data?
+    #endif
     var frameImage: CGImage? { didSet { needsDisplay = true } }
     let inputs = AsyncStream<DesktopInput>.makeStream(bufferingPolicy: .bufferingOldest(256))
     override var acceptsFirstResponder: Bool { true }
@@ -122,7 +128,7 @@ private final class NativeDesktopCanvas: NSView {
     }
 }
 
-final class NativeDesktopWindow: NSObject, NSWindowDelegate {
+@MainActor final class NativeDesktopWindow: NSObject, NSWindowDelegate {
     private static var active: [UUID:NativeDesktopWindow] = [:]
     private let canvas = NativeDesktopCanvas()
     private let window = NSWindow(contentRect: NSRect(x:0,y:0,width:1040,height:650),
@@ -183,6 +189,9 @@ final class NativeDesktopWindow: NSObject, NSWindowDelegate {
                         ] as CFDictionary)
                         nextPreview = Date.now.addingTimeInterval(2)
                     }
+                    #if SOSO_DESKTOP_LAB
+                    remote.canvas.lastJPEG = data
+                    #endif
                     remote.canvas.frameImage = image
                     remote.window.title = target.name + " · 加密远程控制"
                 }

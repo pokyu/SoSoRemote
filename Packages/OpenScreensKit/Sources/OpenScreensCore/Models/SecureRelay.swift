@@ -198,8 +198,12 @@ actor SecureRelay {
 /// Local pins are scoped to a service, account, and installation. Enrollment
 /// must be confirmed outside the relay channel. A changed key never replaces a pin.
 actor RelayTrust {
+    #if SOSO_DESKTOP_LAB
+    static let shared = RelayTrust(storage: InMemorySecretStorage())
+    #else
     static let shared = RelayTrust(storage: KeychainStorage(service: "dev.pokyu.sosoremote.relay.v1",
                                                           synchronizes: false, accessibility: .whenUnlocked))
+    #endif
     private let storage: any SecretStorage
     init(storage: any SecretStorage) { self.storage = storage }
 

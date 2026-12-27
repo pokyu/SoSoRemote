@@ -1,0 +1,219 @@
+import CryptoKit
+import AppKit
+import Foundation
+
+// Only the account sheet and library are replaced. The viewer window, canvas,
+// session handshake, transport and frame decoder come from the shipping client.
+@MainActor final class DeviceAccount {
+    struct Login { let server: URL; let session: DirectorySession }
+    struct Destination {
+        let deviceID: UUID
+        let publication: DirectoryClient.Publication
+        let relay = true
+        let name = "SoSoRemote · Desktop Lab"
+    }
+    static let shared = DeviceAccount()
+    var login: Login?
+    var message: String? { didSet { if let message { print(message) } } }
+    let accountSessions = AccountSessionRegistry()
+    static func client(_ url: URL) throws -> DirectoryClient { try DirectoryClient(endpoint:url) }
+}
+
+@MainActor final class InternetCollection {
+    var previews = [UUID:CGImage]()
+    func connected(_ id: UUID) { print("Viewer decoded first desktop frame") }
+    func quality(_ id: UUID) -> NativeQuality { .balanced }
+}
+
+struct LabFailure: Error { let reason: String }
+
+final class LabVM: Sendable {
+    let process = Process()
+    let reader = Pipe()
+    let writer = Pipe()
+    init() throws {
+        process.executableURL = URL(fileURLWithPath:"/usr/bin/env")
+        process.arguments = ["docker","run","--rm","-i","--name",ProcessInfo.processInfo.environment["LAB_VM"]!,
+          "--network=none","--cap-drop=ALL","--security-opt=no-new-privileges","--memory=512m",
+          "--pids-limit=128","--read-only","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=128m","soso-desktop-lab"]
+        process.standardInput = writer
+        process.standardOutput = reader
+        try process.run()
+    }
+    func stop() {
+        try? writer.fileHandleForWriting.close()
+        if process.isRunning { process.terminate() }
+    }
+    func bytes(_ length:Int) throws -> Data {
+        var data=Data()
+        while data.count < length {
+            guard let chunk=try reader.fileHandleForReading.read(upToCount:length-data.count), !chunk.isEmpty
+            else { throw LabFailure(reason:"X11 desktop stopped") }
+            data.append(chunk)
+        }
+        return data
+    }
+    func serve(_ channel: SecureRelay) async throws {
+        defer { channel.close(); stop() }
+        let hello=try await channel.read()
+        guard hello == Data("SoSoDesktop/1".utf8) else { throw URLError(.badServerResponse) }
+        try await channel.write(hello)
+        try await withThrowingTaskGroup(of:Void.self) { group in
+            let (frames, sink) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            group.addTask {
+                defer { sink.finish() }
+                while !Task.isCancelled {
+                    let header = try self.bytes(4).reduce(0) { ($0 << 8) | Int($1) }
+                    let length = header & 0x7fffffff
+                    guard (1...4194304).contains(length) else { throw URLError(.badServerResponse) }
+                    let jpeg = try self.bytes(length)
+                    if header & 0x80000000 != 0 { await Lab.expect(jpeg) }
+                    sink.yield(jpeg)
+                }
+            }
+            group.addTask {
+                for await jpeg in frames {
+                    try await NativeDesktop.sendFrame(jpeg,over:channel)
+                }
+            }
+            group.addTask {
+                while !Task.isCancelled {
+                    let packet = try await channel.read()
+                    _ = try JSONDecoder().decode(DesktopInput.self,from:packet)
+                    try self.writer.fileHandleForWriting.write(contentsOf:packet+Data([10]))
+                }
+            }
+            defer { channel.close(); self.stop(); group.cancelAll() }
+            try await group.next()
+        }
+    }
+}
+
+@main struct Lab {
+    @MainActor static var expected = Set<Data>()
+    @MainActor static func expect(_ jpeg: Data) {
+        expected.insert(Data(SHA256.hash(data: jpeg)))
+    }
+    @MainActor static func main() {
+        setbuf(stdout,nil)
+        let app=NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let menu=NSMenu()
+        let item=NSMenuItem()
+        menu.addItem(item)
+        let commands=NSMenu()
+        commands.addItem(withTitle:"退出模拟桌面",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        item.submenu=commands
+        app.mainMenu=menu
+        Task {
+            do { try await run(); exit(0) }
+            catch { print("Desktop lab failed:",error); exit(1) }
+        }
+        app.run()
+    }
+
+    @MainActor static func run() async throws {
+        let env=ProcessInfo.processInfo.environment
+        let url=URL(string:"https://remote.sosobase.com")!
+        let client=try DirectoryClient(endpoint:url)
+        let password=UUID().uuidString
+        let name=env["PROBE"]!
+        let host=try await client.signIn(email:name,password:password,name:"Lab-Desktop",platform:.mac,register:true,invitation:readLine()!)
+        let viewer=try await client.signIn(email:name,password:password,name:"Lab-Viewer",platform:.mac)
+        try await client.publishIdentity(session:host)
+        try await client.publishIdentity(session:viewer)
+        guard let a=try await client.verifyDevice(viewer.deviceID,session:host),
+              let b=try await client.verifyDevice(host.deviceID,session:viewer),a.code == b.code
+        else { throw LabFailure(reason:"Device identity mismatch") }
+        try await client.trustDevice(a,session:host)
+        try await client.trustDevice(b,session:viewer)
+        print("Two temporary devices verified")
+        let address=host.deviceID.uuidString.lowercased()+".relay.invalid"
+        _ = try await client.snapshot(host,heartbeat:true,hostname:address,responds:true)
+        let lease=MacPublicationHeartbeat()
+        lease.start {
+            _ = try? await client.snapshot(host,heartbeat:true,hostname:address,responds:true)
+            _ = try? await client.snapshot(viewer,heartbeat:false)
+        }
+        defer { lease.stop() }
+        let vm=try LabVM()
+        defer { vm.stop() }
+        let listener=Task {
+            guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ $0==viewer.deviceID })
+            else { throw LabFailure(reason:"No ticket") }
+            let stream=try await RelayTrust.shared.open(client,grant:grant,session:host)
+            try await vm.serve(stream)
+        }
+        defer { listener.cancel() }
+        let target=try await client.resolve(host.deviceID,session:viewer)
+        DeviceAccount.shared.login = .init(server:url,session:viewer)
+        NSApp.activate(ignoringOtherApps:true)
+        NativeDesktopWindow.open(.init(deviceID:viewer.deviceID,publication:target),library:InternetCollection())
+        guard let canvas=NSApp.windows.compactMap({$0.contentView as? NativeDesktopCanvas}).first,
+              let window=canvas.window else { throw LabFailure(reason:"Missing native window") }
+        for _ in 0..<400 {
+            if canvas.frameImage != nil { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard canvas.frameImage != nil else { throw LabFailure(reason:"Missing first frame") }
+        if env["LAB_TEST"] == "1" {
+            try await test(canvas,window)
+        }
+        while window.isVisible || window.isMiniaturized {
+            try await Task.sleep(for:.milliseconds(500))
+        }
+    }
+
+    @MainActor static func test(_ canvas: NativeDesktopCanvas,_ window:NSWindow) async throws {
+        try await Task.sleep(for:.seconds(1))
+        let point=canvas.convert(NSPoint(x:canvas.bounds.width*0.4,y:canvas.bounds.height*0.4),to:nil)
+        if !window.isKeyWindow { NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil) }
+        for _ in 0..<40 where !window.isKeyWindow { try await Task.sleep(for:.milliseconds(100)) }
+        guard window.isKeyWindow else {throw LabFailure(reason:"Lab window did not receive focus")}
+        for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+            let event=NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+            window.sendEvent(event)
+        }
+        let mapping:[Character:UInt16]=["r":15,"e":14,"m":46,"o":31,"t":17," ":49,"a":0,"d":2,"y":16,"s":1,"1":18,"2":19,"3":20]
+        for char in "remote ready 123s" {
+            let flags:NSEvent.ModifierFlags = char == "s" ? .command : []
+            for type in [NSEvent.EventType.keyDown,.keyUp] {
+                let event=NSEvent.keyEvent(with:type,location:point,modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:window.windowNumber,context:nil,characters:String(char),charactersIgnoringModifiers:String(char),
+                    isARepeat:false,keyCode:mapping[char]!)!
+                if type == .keyDown {canvas.keyDown(with:event)} else {canvas.keyUp(with:event)}
+            }
+            try await Task.sleep(for:.milliseconds(80))
+        }
+        // Verify returned pixels in the editor's first line, excluding the blinking caret.
+        // A successful save by itself does not prove that the window updated.
+        var frame: CGImage?
+        let start = ContinuousClock.now
+        for _ in 0..<300 {
+            try await Task.sleep(for:.milliseconds(100))
+            guard let decoded=canvas.frameImage, let jpeg=canvas.lastJPEG, expected.contains(Data(SHA256.hash(data:jpeg))) else { continue }
+            let pixels=NSBitmapImageRep(cgImage:decoded)
+            var columns = 0
+            for x in stride(from: 212, to: 400, by: 2) {
+                for y in 119..<149 {
+                    if let color=pixels.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB),
+                       color.redComponent < 0.42 && color.greenComponent < 0.42 {
+                        columns += 1
+                        break
+                    }
+                }
+            }
+            if columns > 32 {
+                frame = decoded
+                print("Updated text reached viewer after typing:", ContinuousClock.now - start)
+                break
+            }
+        }
+        guard let frame else { throw LabFailure(reason:"No returned text pixels") }
+        let image=NSBitmapImageRep(cgImage:frame)
+        try image.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:ProcessInfo.processInfo.environment["LAB_RESULT"]!))
+        print("Saved returned frame")
+        if ProcessInfo.processInfo.environment["LAB_KEEP_OPEN"] != "1" { window.close() }
+    }
+}
