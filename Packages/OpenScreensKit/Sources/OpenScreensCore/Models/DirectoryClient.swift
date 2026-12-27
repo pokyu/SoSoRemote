@@ -132,7 +132,13 @@ public struct DirectoryClient: Sendable {
 
     private let beforeRequest: (@Sendable () async throws -> Void)?
 
-    public static var internetOnly: Bool { Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.internet" }
+    public static var internetOnly: Bool {
+        #if os(iOS)
+        Bundle.main.object(forInfoDictionaryKey:"SoSoRemoteDirectoryURL") as? String == "https://remote.sosobase.com"
+        #else
+        Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.internet"
+        #endif
+    }
 
     public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {
         #if os(macOS)

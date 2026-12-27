@@ -1,6 +1,9 @@
+#if os(macOS) || os(iOS)
+import Foundation
 #if os(macOS)
 import AppKit
 import ScreenCaptureKit
+#endif
 import CoreImage
 import Compression
 
@@ -10,6 +13,7 @@ public struct DesktopInput: Codable, Sendable {
     public let x, y: Double
     public let code, count: Int
     public let flags: UInt64
+    public var characters: String?
     var route: DesktopOffer?
     var videoCodecs: Int?
     fileprivate var frameID: UInt64?
@@ -43,6 +47,7 @@ public enum NativeQuality: String, CaseIterable, Codable, Sendable {
     }
 }
 
+#if os(macOS)
 private final class DisplayFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     let frames = AsyncStream<DesktopCapture>.makeStream(bufferingPolicy:.bufferingNewest(1))
     func stream(_ stream: SCStream, didStopWithError error: Error) { frames.continuation.finish() }
@@ -89,6 +94,17 @@ private struct DesktopEvents {
         switch input.kind {
         case .release: release(); return
         case .keyDown, .keyUp:
+            if let text = input.characters {
+                guard input.kind == .keyDown, input.code == 255, !text.isEmpty, text.utf16.count <= 20 else { return }
+                let units = Array(text.utf16)
+                for pressed in [true,false] {
+                    let unicode = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:pressed)
+                    unicode?.flags = []
+                    unicode?.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
+                    unicode?.post(tap:.cghidEventTap)
+                }
+                return
+            }
             guard (0...127).contains(input.code) else { return }
             let key = CGKeyCode(input.code)
             if input.kind == .keyDown { keys.insert(key) } else { keys.remove(key) }
@@ -243,6 +259,7 @@ actor DesktopFlow {
     }
 }
 
+#endif
 actor DesktopCodec {
     private var previous = Data()
     static func pack(_ jpeg: Data, previous: Data) -> Data {
@@ -357,6 +374,7 @@ public final class NativeDesktop: Sendable {
         return (frame,video)
     }
 
+    #if os(macOS)
     static func sendFrame(_ frame: Data, over channel: DesktopPath, compact: Bool = false, video: Bool = false, pacing: Int = 0) async throws {
         let marker = UInt32(frame.count) | (compact ? 0x80000000 : video ? 0x40000000 : 0)
         let header = withUnsafeBytes(of: marker.bigEndian) { Data($0) }
@@ -459,5 +477,6 @@ public final class NativeDesktop: Sendable {
             try await group.next()
         }
     }
+    #endif
 }
 #endif

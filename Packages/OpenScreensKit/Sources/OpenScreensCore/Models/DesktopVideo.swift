@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(iOS)
 import Foundation
 import VideoToolbox
 import CoreImage
@@ -16,6 +16,7 @@ private func checkVideo(_ status: OSStatus) throws {
     if status != noErr { throw VideoError.codec(status) }
 }
 
+#if os(macOS)
 final class DesktopVideoEncoder {
     private let session: VTCompressionSession
     let hevc: Bool
@@ -78,6 +79,7 @@ final class DesktopVideoEncoder {
     }
 }
 
+#endif
 public actor DesktopVideoDecoder {
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
