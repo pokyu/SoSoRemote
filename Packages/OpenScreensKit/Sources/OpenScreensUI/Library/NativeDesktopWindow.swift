@@ -54,10 +54,10 @@ struct NativeAccess: View {
                 Label("正在接受控制 · " + (account.directory?.devices.first { $0.id == id }?.name ?? "已信任设备"),
                       systemImage: "record.circle.fill").foregroundStyle(.red)
             } else if account.publishing {
-                Label("已启用 · 等待已信任设备连接", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+                Label("已启用 · 等待同账号设备连接", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
             }
         } footer: {
-            Text("无需开启系统屏幕共享。首次连接请在两台 Mac 的设备菜单中核对身份。启用后，已信任设备可在应用运行时直接控制主屏幕，重开应用会恢复授权。")
+            Text("启用后，登录同一账号的设备（包括新登录设备）可直接控制本机，无需手动对码。应用重开后会恢复。可在设备菜单中取消信任。")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in check() }
     }
@@ -73,6 +73,23 @@ struct NativeAccess: View {
 }
 
 #endif
+
+enum DesktopImageDecoder {
+    static func decode(_ data: Data, quality: NativeQuality, preview: Bool) async throws -> (CGImage, CGImage?) {
+        try await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData,nil) else { throw URLError(.cannotDecodeContentData) }
+            func thumbnail(_ limit: Int) -> CGImage? {
+                CGImageSourceCreateThumbnailAtIndex(source,0,[
+                    kCGImageSourceCreateThumbnailFromImageAlways:true,
+                    kCGImageSourceShouldCacheImmediately:true,
+                    kCGImageSourceThumbnailMaxPixelSize:limit
+                ] as CFDictionary)
+            }
+            guard let image = thumbnail(quality.maxPixels) else { throw URLError(.cannotDecodeContentData) }
+            return (image, preview ? thumbnail(600) : nil)
+        }.value
+    }
+}
 
 final class NativeDesktopCanvas: NSView {
     #if SOSO_DESKTOP_LAB
@@ -93,7 +110,7 @@ final class NativeDesktopCanvas: NSView {
         bounds.fill()
         if let frameImage {
             NSImage(cgImage: frameImage, size: area.size).draw(in: area, from: .zero, operation: .copy,
-                                                              fraction: 1, respectFlipped: true, hints: nil)
+                                                              fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         }
     }
     private var pendingMove: DesktopInput?
@@ -196,17 +213,12 @@ final class NativeDesktopCanvas: NSView {
                 var nextPreview = Date.distantPast
                 while !Task.isCancelled {
                     let data = try await connection.nextFrame()
-                    guard let source = CGImageSourceCreateWithData(data as CFData,nil),
-                          let image = CGImageSourceCreateThumbnailAtIndex(source,0,[
-                            kCGImageSourceCreateThumbnailFromImageAlways:true,
-                            kCGImageSourceThumbnailMaxPixelSize:1920
-                          ] as CFDictionary) else { throw URLError(.cannotDecodeContentData) }
+                    let refresh = Date.now >= nextPreview
+                    let (image, preview) = try await DesktopImageDecoder.decode(data, quality: quality, preview: refresh)
                     try Task.checkCancellation()
                     if remote.canvas.frameImage == nil { library.connected(hostID) }
-                    if Date.now >= nextPreview {
-                        library.previews[hostID] = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                            kCGImageSourceCreateThumbnailFromImageAlways:true, kCGImageSourceThumbnailMaxPixelSize:600
-                        ] as CFDictionary)
+                    if let preview {
+                        library.previews[hostID] = preview
                         nextPreview = Date.now.addingTimeInterval(2)
                     }
                     #if SOSO_DESKTOP_LAB
@@ -223,7 +235,7 @@ final class NativeDesktopCanvas: NSView {
                 }
             } catch {
                 if !Task.isCancelled {
-                    owner.message = "连接已结束。请确认双方均已安装新版、互相信任，且被控端已授权并启用远程控制。"
+                    owner.message = "连接已结束。请确认双方已更新并登录同一账号、被控端已授权远控，且设备未被取消信任。"
                     remote.window.close()
                 }
             }

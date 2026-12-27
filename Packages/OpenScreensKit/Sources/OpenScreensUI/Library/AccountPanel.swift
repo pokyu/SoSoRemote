@@ -125,8 +125,8 @@ final class DeviceAccount {
                 do {
                     if self?.relayEnabled == true, self?.relayController == nil {
                         let grant = try await client.answerNextTicket(session: session) { controller in
-                            let verified = try? await client.verifyDevice(controller, session: session)
-                            return verified?.trusted == true && !Task.isCancelled
+                            let verified = try? await client.allowDesktop(controller, session: session)
+                            return verified == true && !Task.isCancelled
                         }
                         if let grant, grant.relayID != nil, !Task.isCancelled {
                             self?.beginRelay(grant, client: client, session: session)
@@ -254,7 +254,7 @@ final class DeviceAccount {
             let host = try await client.resolve(device.id, session: login.session)
             guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
             let relay = relay || DirectoryClient.internetOnly || host.hostname.hasSuffix(".relay.invalid")
-            if relay {
+            if relay && !DirectoryClient.internetOnly {
                 guard host.responds == true, try await client.verifyDevice(device.id, session: login.session)?.trusted == true else {
                     message = "首次连接请在两台 Mac 的对方设备菜单中选择「核对设备身份」并互相信任。"
                     return nil
@@ -1444,7 +1444,7 @@ struct DeviceTrustSheet: View {
                 if busy {
                     ProgressView("正在核对设备身份")
                 } else if let check {
-                    Text(check.trusted ? "本机已信任此设备" : "请在另一台设备上打开本机的「核对设备身份」，逐组比较下方号码。")
+                    Text(check.trusted ? "本机已信任此设备" : (DirectoryClient.internetOnly ? "同账号设备首次连接时自动验证。若已取消信任，可在此恢复。" : "请在另一台设备上打开本机的「核对设备身份」，逐组比较下方号码。"))
                         .foregroundStyle(.secondary)
                     Text(check.code).font(.system(.title3, design: .monospaced).bold())
                         .lineLimit(1).minimumScaleFactor(0.65).padding(14)
@@ -1454,7 +1454,7 @@ struct DeviceTrustSheet: View {
                     } else {
                         Button("号码完全一致，信任此设备") { run(.approve) }
                             .buttonStyle(.borderedProminent)
-                        Text("请在两台设备上分别确认。号码不同请关闭窗口。信任不会开启屏幕共享。")
+                        Text(DirectoryClient.internetOnly ? "号码用于可选的人工核对。取消信任后将阻止自动连接。" : "请在两台设备上分别确认。号码不同请关闭窗口。信任不会开启屏幕共享。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else if let message {
@@ -1485,7 +1485,7 @@ struct DeviceTrustSheet: View {
             do {
                 let client = try DeviceAccount.client(login.server)
                 if action == .forget {
-                    try await client.forgetDeviceTrust(device.id, session: login.session)
+                    try await client.blockDesktop(device.id, session: login.session)
                     account.accountSessions.revoke(host: device.id)
                     #if os(macOS)
                     if account.relayController == device.id { await account.setPublishing(false) }

@@ -163,12 +163,12 @@ private struct InternetGrid: View {
             Button("本机设置",systemImage:"gearshape") { settings = true }
         } else if d.platform == .mac {
             Button("远程控制",systemImage:"desktopcomputer") { connect(d) }
-            Button("核对设备身份",systemImage:"checkmark.shield") { verify = d }
+            Button("设备信任管理",systemImage:"checkmark.shield") { verify = d }
             Menu("下次连接画质",systemImage:"display") {
                 Picker("画质",selection:Binding(get:{ library.quality(d.id) },set:{ library.prefs.quality[d.id] = $0 })) {
                     Text("省流量").tag(NativeQuality.saver)
-                    Text("均衡").tag(NativeQuality.balanced)
-                    Text("清晰").tag(NativeQuality.sharp)
+                    Text("均衡 · 最高 2560 像素").tag(NativeQuality.balanced)
+                    Text("高清 · 最高 3840 像素").tag(NativeQuality.sharp)
                 }.pickerStyle(.inline)
             }
         }

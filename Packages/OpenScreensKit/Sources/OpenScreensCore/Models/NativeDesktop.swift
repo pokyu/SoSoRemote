@@ -30,7 +30,10 @@ public struct DesktopInput: Codable, Sendable {
 public enum NativeQuality: String, CaseIterable, Codable, Sendable {
     case balanced, saver, sharp
     fileprivate var quality: Double {
-        switch self { case .balanced: 0.78; case .saver: 0.58; case .sharp: 0.90 }
+        switch self { case .balanced: 0.88; case .saver: 0.64; case .sharp: 0.95 }
+    }
+    public var maxPixels: Int {
+        switch self { case .saver: 1280; case .balanced: 2560; case .sharp: 3840 }
     }
     fileprivate var greeting: Data {
         Data((self == .balanced ? "SoSoDesktop/1" : "SoSoDesktop/1/" + rawValue).utf8)
@@ -49,9 +52,12 @@ private final class DisplayFrames: NSObject, SCStreamOutput, SCStreamDelegate, S
                               as? [[SCStreamFrameInfo: Any]])?.first,
               metadata[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
         let image = CIImage(cvPixelBuffer: buffer)
-        if let data = context.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(),
-              options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]) {
-            frames.continuation.yield(data)
+        for level in [quality, 0.72, 0.48] where level <= quality {
+            if let data = context.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(),
+              options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): level]), data.count <= 4194304 {
+                frames.continuation.yield(data)
+                break
+            }
         }
     }
 }
@@ -219,7 +225,7 @@ public final class NativeDesktop: Sendable {
     public static func connect(_ client: DirectoryClient, host: DirectoryClient.Publication,
                                session: DirectorySession, quality: NativeQuality = .balanced) async throws -> NativeDesktop {
         let hello = quality.greeting
-        guard try await client.verifyDevice(host.id, session: session)?.trusted == true else { throw URLError(.userAuthenticationRequired) }
+        guard try await client.allowDesktop(host.id, session: session) else { throw URLError(.userAuthenticationRequired) }
         let grant = try await client.requestRelay(host, session: session)
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
         let desktop = NativeDesktop(channel)
@@ -246,7 +252,12 @@ public final class NativeDesktop: Sendable {
         }
         if compact {
             let jpeg = try await decoder.unpack(frame)
-            try await send(.control("ack1"))
+            // At most four frames can be outstanding. Do not wait for the
+            // network round trip of a delivery receipt before drawing this frame.
+            Task { [stream] in
+                do { try await stream.write(JSONEncoder().encode(DesktopInput.control("ack1"))) }
+                catch { stream.close() }
+            }
             return jpeg
         }
         return frame
@@ -313,10 +324,13 @@ public final class NativeDesktop: Sendable {
         else { throw URLError(.resourceUnavailable) }
         let id = display.displayID
         let config = SCStreamConfiguration()
-        let scale = min(1, (preset == .saver ? 1280.0 : 1920.0) / Double(max(display.width,display.height)))
-        config.width = Int(Double(display.width) * scale)
-        config.height = Int(Double(display.height) * scale)
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 24)
+        let mode = CGDisplayCopyDisplayMode(id)
+        let width = mode?.pixelWidth ?? display.width
+        let height = mode?.pixelHeight ?? display.height
+        let scale = min(1, Double(preset.maxPixels) / Double(max(width,height)))
+        config.width = max(2,Int(Double(width) * scale) & ~1)
+        config.height = max(2,Int(Double(height) * scale) & ~1)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: preset == .saver ? 24 : 60)
         config.showsCursor = true
         config.queueDepth = 3
         let output = DisplayFrames(preset.quality)

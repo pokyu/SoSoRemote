@@ -143,6 +143,34 @@ final class LabVM: Sendable {
 
     @MainActor static func run() async throws {
         let env=ProcessInfo.processInfo.environment
+        if env["LAB_TEST"] == "1" {
+            let surface = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:3840,pixelsHigh:2160,
+                bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep:surface)
+            NSColor.white.setFill()
+            NSRect(x:0,y:0,width:3840,height:2160).fill()
+            ("SoSoRemote 高清文字 123" as NSString).draw(at:NSPoint(x:60,y:80),
+                withAttributes:[.font:NSFont.systemFont(ofSize:16),.foregroundColor:NSColor.black])
+            NSGraphicsContext.restoreGraphicsState()
+            let jpeg = surface.representation(using:.jpeg,properties:[.compressionFactor:0.95])!
+            for quality in NativeQuality.allCases {
+                let (image,small) = try await DesktopImageDecoder.decode(jpeg,quality:quality,preview:true)
+                guard image.width == quality.maxPixels, small?.width == 600 else { throw LabFailure(reason:"Unexpected decoder limit") }
+                if quality == .sharp {
+                    let pixels = NSBitmapImageRep(cgImage:image)
+                    var dark = 0
+                    for y in (image.height-110)..<(image.height-78) {
+                        for x in 60..<260 {
+                            if let c = pixels.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB), c.redComponent < 0.4 { dark += 1 }
+                        }
+                    }
+                    guard dark > 100 else { throw LabFailure(reason:"Missing 4K text pixels") }
+                    print("4K glyph pixels", dark)
+                }
+                print("Decoder pixels",image.width,image.height)
+            }
+        }
         let url=URL(string:"https://remote.sosobase.com")!
         let client=try DirectoryClient(endpoint:url)
         let password=UUID().uuidString
@@ -151,12 +179,7 @@ final class LabVM: Sendable {
         let viewer=try await client.signIn(email:name,password:password,name:"Lab-Viewer",platform:.mac)
         try await client.publishIdentity(session:host)
         try await client.publishIdentity(session:viewer)
-        guard let a=try await client.verifyDevice(viewer.deviceID,session:host),
-              let b=try await client.verifyDevice(host.deviceID,session:viewer),a.code == b.code
-        else { throw LabFailure(reason:"Device identity mismatch") }
-        try await client.trustDevice(a,session:host)
-        try await client.trustDevice(b,session:viewer)
-        print("Two temporary devices verified")
+        print("Fresh same-account devices, no manual approval")
         let address=host.deviceID.uuidString.lowercased()+".relay.invalid"
         _ = try await client.snapshot(host,heartbeat:true,hostname:address,responds:true)
         let lease=MacPublicationHeartbeat()
@@ -168,7 +191,10 @@ final class LabVM: Sendable {
         let vm=try LabVM()
         defer { vm.stop() }
         let listener=Task {
-            guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ $0==viewer.deviceID })
+            guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ id in
+                guard id == viewer.deviceID else { return false }
+                return (try? await client.allowDesktop(id,session:host)) == true
+            })
             else { throw LabFailure(reason:"No ticket") }
             let stream=try await RelayTrust.shared.open(client,grant:grant,session:host)
             try await vm.serve(stream)
@@ -187,6 +213,13 @@ final class LabVM: Sendable {
         guard canvas.frameImage != nil else { throw LabFailure(reason:"Missing first frame") }
         if env["LAB_TEST"] == "1" {
             try await test(canvas,window)
+            if env["LAB_KEEP_OPEN"] != "1" {
+                try await client.blockDesktop(viewer.deviceID,session:host)
+                guard try await !client.allowDesktop(viewer.deviceID,session:host) else {
+                    throw LabFailure(reason:"Revoked device was readmitted")
+                }
+                print("PASS: revoked device denied automatic enrollment")
+            }
         }
         while window.isVisible || window.isMiniaturized {
             try await Task.sleep(for:.milliseconds(500))

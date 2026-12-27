@@ -199,8 +199,7 @@ actor SecureRelay {
     }
 }
 
-/// Local pins are scoped to a service, account, and installation. Enrollment
-/// must be confirmed outside the relay channel. A changed key never replaces a pin.
+/// Local pins are scoped to a service, account and installation. Never replace a changed key.
 actor RelayTrust {
     #if SOSO_DESKTOP_LAB
     static let shared = RelayTrust(storage: InMemorySecretStorage())
@@ -239,6 +238,24 @@ actor RelayTrust {
             return
         }
         try storage.set(verifiedKey, account: pin)
+    }
+
+    // The account service only returns active device keys owned by this account.
+    // Pin on first use for the Internet app. A user block survives reconnects.
+    func allowDesktop(_ client: DirectoryClient, device: UUID, session: DirectorySession) async throws -> Bool {
+        guard let check = try await verification(client, device:device, session:session) else { return false }
+        if check.trusted { return true }
+        guard DirectoryClient.internetOnly else { return false }
+        try Task.checkCancellation()
+        let name = scope(check.service, session)
+        guard try storage.data(account: "\(name)/blocked/\(device)") == nil else { return false }
+        try confirm(check.key, device:device, service:check.service, session:session)
+        return true
+    }
+
+    func block(device: UUID, service: URL, session: DirectorySession) throws {
+        try storage.set(Data([1]), account: "\(scope(service,session))/blocked/\(device)")
+        try forget(device:device, service:service, session:session)
     }
 
     func forget(device: UUID, service: URL, session: DirectorySession) throws {
@@ -306,6 +323,7 @@ extension RelayTrust {
         else { throw SecureRelay.Failure.identity }
         try Task.checkCancellation()
         try confirm(check.key, device: check.peer, service: check.service, session: session)
+        try storage.set(nil, account: "\(scope(check.service,session))/blocked/\(check.peer)")
     }
 }
 
@@ -314,6 +332,14 @@ extension DirectoryClient {
         let local = try await RelayTrust.shared.publicKey(service: relayEndpoint(), session: session)
         guard try await identity(local, for: session.deviceID, session: session) == local
         else { throw SecureRelay.Failure.identity }
+    }
+
+    public func allowDesktop(_ device: UUID, session: DirectorySession) async throws -> Bool {
+        try await RelayTrust.shared.allowDesktop(self, device:device, session:session)
+    }
+
+    public func blockDesktop(_ device: UUID, session: DirectorySession) async throws {
+        try await RelayTrust.shared.block(device:device, service:relayEndpoint(), session:session)
     }
 
     public func verifyDevice(_ device: UUID, session: DirectorySession) async throws -> DeviceVerification? {
