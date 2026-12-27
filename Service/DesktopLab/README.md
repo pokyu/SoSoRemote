@@ -65,3 +65,14 @@ LAB_RELAY_ONLY=1 bash scripts/desktop-lab.sh --test
 第一组两端走公网，第二组只允许控制端从本机接入，模拟被控端仍通过公网。确认第二组打印 “Controller connected to authenticated local relay origin”，且两组都没有启用 UDP 直连。比较 First key to visible text（首次按键到控制端视图更新），与 Updated text reached viewer after typing（输入后画面更新）。这些时间包含虚拟机和编解码开销，不测量物理屏幕刷新。
 
 运行 `bash scripts/check-congestion.sh` 检查帧级反馈、排队和码率恢复。中继使用有序加密流，按帧到达间隔估算排队，无法直接测量 RTP 包丢失。
+
+### iPhone 与 iPad 原生中继测试
+
+在配置了上述桌面实验环境的 Mac 上运行，指定已启动的模拟器 UDID 和构建出的 OpenScreens.app。保留 Xcode 模拟器默认签名，测试需要访问钥匙串。
+
+```sh
+xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Debug -destination 'generic/platform=iOS Simulator' OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote.mobilelab CODE_SIGN_ENTITLEMENTS= build
+bash scripts/mobile-lab.sh "$UDID" "$APP" "$PWD/mobile.png"
+```
+
+脚本卸载并重装专用 mobilelab 测试包，创建一次性账号，经公网中继进入隔离桌面，使用画布的坐标映射和输入法接口注入点击与文本，检查编辑器保存的全文及坐标，结束时移除测试包和账号。测试钩子仅适用于专用 Debug 模拟器包。截图用于检查显示结果，自动输入不覆盖手势识别或中文选词。

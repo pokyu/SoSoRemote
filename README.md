@@ -1,8 +1,8 @@
 # SoSoRemote 开发版
 
-本分支以 OpenScreens 为基础。在 Mac、iPhone 或 iPad 打开“账号与设备”，使用同一账号服务登录，本机会自动加入“我的设备”，无需扫码。同一次安装重复登录同一账号只保留一条记录。
+本分支以 OpenScreens 为基础。互联网版默认连接 https://remote.sosobase.com 。在 Mac、iPhone 或 iPad 登录同一账号后，本机会自动加入设备列表，无需扫码。
 
-要远控 Mac，请在 Mac 上开启屏幕共享并在应用中开启发现。连接时仍需通过 Mac 的身份验证。iPhone 和 iPad 作为控制端，账号连接默认点按画面对应位置，也可以切换到触控板模式。
+在被控 Mac 中启用本机远控，并授权屏幕录制和辅助功能。使用配套的 [iPhone 和 iPad 安装工程](真机安装说明.md)，轻点可连接的 Mac 即可进入原生桌面。支持公网直连和加密中继。下方历史演示使用早期版本。
 
 [启动本地账号服务及运行联调](Service/README.md) · [观看双端模拟器共享测试桌面演示](docs/SoSoRemote-Touch.mp4)
 

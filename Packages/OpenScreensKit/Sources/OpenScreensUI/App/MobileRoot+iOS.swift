@@ -24,7 +24,10 @@ public struct OpenScreensMobileRoot: View {
     }
 
     public var body: some View {
-        LibraryView()
+        Group {
+            if DirectoryClient.internetOnly { MobileInternet() }
+            else { LibraryView() }
+        }
             // Finds out whether this is a phone that folds, before anything
             // that is only for one is shown.
             .background {

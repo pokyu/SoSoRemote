@@ -320,6 +320,14 @@ final class DeviceAccount {
         }
         if MacLANProfile.enabled && MacLANService.shared.host { MacLANService.shared.launch() }
         #endif
+        #if DEBUG && targetEnvironment(simulator)
+        // Simulator uninstall retains the keychain. Only this disposable test
+        // target gets a fresh account on every launch.
+        if Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.mobilelab" {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        #endif
         guard !ephemeralDemo else { return }
         var request = query
         request[kSecReturnData as String] = true

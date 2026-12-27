@@ -199,7 +199,7 @@ final class LabVM: Sendable {
         defer { vm.stop() }
         let listener=Task {
             guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ id in
-                guard id == viewer.deviceID else { return false }
+                guard id == viewer.deviceID || env["LAB_MOBILE"] != nil else { return false }
                 return (try? await client.allowDesktop(id,session:host)) == true
             })
             else { throw LabFailure(reason:"No ticket") }
@@ -207,6 +207,16 @@ final class LabVM: Sendable {
             try await vm.serve(stream)
         }
         defer { listener.cancel() }
+        if let folder = env["LAB_MOBILE"] {
+            let file = URL(fileURLWithPath:folder).appendingPathComponent("lab.json")
+            try JSONEncoder().encode([name,password]).write(to:file,options:.atomic)
+            defer { try? FileManager.default.removeItem(at:file) }
+            for _ in 0..<650 {
+                if FileManager.default.fileExists(atPath:folder+"/verified") { return }
+                try await Task.sleep(for:.milliseconds(100))
+            }
+            throw LabFailure(reason:"Mobile validation timed out")
+        }
         let target=try await client.resolve(host.deviceID,session:viewer)
         DeviceAccount.shared.login = .init(server:url,session:viewer)
         NSApp.activate(ignoringOtherApps:true)
