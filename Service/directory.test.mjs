@@ -396,7 +396,7 @@ test('password changes require current credentials, revoke siblings and isolate 
   const unrelated = await call('register',{...form,email:'other@example.org'})
   const change = {current:form.password, replacement:'replacement-secret'}
   await call('password',change,null,401)
-  await call('password',{...change,replacement:'short'},owner.token,400)
+  await call('password',{...change,replacement:''},owner.token,400)
   await call('password',{...change,replacement:change.current},owner.token,400)
   await call('password',{...change,current:'wrong-secret'},owner.token,403)
   assert.equal((await call('devices',null,phone.token)).devices.length,2)

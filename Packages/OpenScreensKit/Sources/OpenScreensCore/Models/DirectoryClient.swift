@@ -132,6 +132,8 @@ public struct DirectoryClient: Sendable {
 
     private let beforeRequest: (@Sendable () async throws -> Void)?
 
+    public static var internetOnly: Bool { Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.internet" }
+
     public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {
         #if os(macOS)
         if MacLANProfile.enabled {
@@ -139,6 +141,9 @@ public struct DirectoryClient: Sendable {
             else { throw Failure.invalidEndpoint }
         }
         #endif
+        if Self.internetOnly {
+            guard endpoint.absoluteString == "https://sosoremote.tmuly.com" else { throw Failure.invalidEndpoint }
+        }
         self.beforeRequest = beforeRequest
         guard let host = endpoint.host, !host.isEmpty, endpoint.user == nil, endpoint.password == nil,
               endpoint.query == nil, endpoint.fragment == nil,
@@ -253,6 +258,9 @@ public struct DirectoryClient: Sendable {
     }
 
     public static func validPublicationHost(_ host: String) -> Bool {
+        if host.hasSuffix(".relay.invalid") {
+            return UUID(uuidString: String(host.dropLast(".relay.invalid".count))) != nil
+        }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         let labels: Int
         if parts.count == 2 && parts[1] == "local" { labels = 1 }

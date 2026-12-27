@@ -25,7 +25,16 @@ public struct OpenScreensScenes: Scene {
 
     public var body: some Scene {
         Window("SoSoRemote", id: WindowID.library) {
-            LibraryView()
+            Group {
+                if DirectoryClient.internetOnly {
+                    AccountPanel(account: DeviceAccount.shared) { target in
+                        guard !model.isLocked, let session = model.sessions.openAccount(target) else { return }
+                        openWindow(id: WindowID.session, value: session.id)
+                    }
+                } else {
+                    LibraryView()
+                }
+            }
                 .disallowsWindowTabbing()
                 .updateNotices()
                 .appLock()

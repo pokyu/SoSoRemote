@@ -315,7 +315,7 @@ public final class AppModel {
 
     private func applyDiscoverySettings() {
         // Sample data stands in for the network.
-        guard sampleDiscovery == nil else { return }
+        guard !DirectoryClient.internetOnly, sampleDiscovery == nil else { return }
         if settings.showsNearbyComputers {
             nearby.start()
         } else {
@@ -576,6 +576,7 @@ public final class SessionManager {
               }),
               let client = try? DeviceAccount.client(login.server) else { return nil }
         let publication = destination.publication
+        if !destination.relay && (DirectoryClient.internetOnly || publication.hostname.hasSuffix(".relay.invalid")) { return nil }
         var target = ConnectionTarget(host: publication.hostname, name: destination.name)
         #if DEBUG && targetEnvironment(simulator)
         let bundle = Bundle.main.bundleIdentifier ?? ""

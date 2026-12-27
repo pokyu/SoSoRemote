@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 
 const options = {hostname:'127.0.0.1', servername:process.env.SERVICE_NAME, port:process.env.SERVICE_PORT, agent:false}
-const form = {email:'relay@example.invalid',password:randomUUID(),name:'Studio',platform:'mac'}
+const form = {email:'工作室',password:randomUUID().slice(0,8),name:'Studio',platform:'mac'}
 function send(path, user, body, extra={}, expected=200) {
   return new Promise((resolve,reject) => {
     const req = request({...options,path:'/v1/'+path,method:body?'POST':'GET',signal:AbortSignal.timeout(10000),
@@ -35,7 +35,7 @@ const [invitation, ...loadInvites] = readFileSync(0,'utf8').trim().split(/\s+/)
 const mac = await send('register',null,{...form,invitation})
 const phone = await send('login',null,{...form,platform:'iPhone'})
 const pad = await send('login',null,{...form,platform:'iPad'})
-await send('heartbeat',mac,{canHost:true,hostname:'studio.local',responds:true})
+await send('heartbeat',mac,{canHost:true,hostname:mac.deviceID+'.relay.invalid',responds:true})
 const target = await send('resolve',phone,{deviceID:mac.deviceID})
 const state = async () => (await send('devices',pad)).devices.find(d => d.id === mac.deviceID).relayStatus
 assert.equal(await state(), 'off')
@@ -105,7 +105,7 @@ await send('heartbeat',mac,{canHost:false})
 await closed
 assert.equal(await state(), 'off')
 await join(mac,id,403)
-await send('heartbeat',mac,{canHost:true,hostname:'studio.local',responds:true})
+await send('heartbeat',mac,{canHost:true,hostname:mac.deviceID+'.relay.invalid',responds:true})
 Object.assign(target,await send('resolve',phone,{deviceID:mac.deviceID}))
 const another = await grant()
 const [a,b] = await Promise.all([join(mac,another),join(phone,another,101,false)])

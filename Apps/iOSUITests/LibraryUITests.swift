@@ -228,7 +228,7 @@ extension LibraryUITests {
         shot.lifetime = .keepAlways
         add(shot)
         login.tap()
-        XCTAssertTrue(app.textFields["邮箱"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.textFields["用户名"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["创建账号"].firstMatch.exists)
     }
 
@@ -246,7 +246,7 @@ extension LibraryUITests {
         XCTAssertTrue(app.staticTexts["登录已失效，请重新登录。"].firstMatch.waitForExistence(timeout: 8))
         app.terminate()
         openAccountPanel()
-        let email = app.textFields["邮箱"].firstMatch
+        let email = app.textFields["用户名"].firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["登录已失效，请重新登录。"].firstMatch.exists)
         email.tap()
@@ -291,7 +291,7 @@ extension LibraryUITests {
         XCTAssertTrue(local.waitForExistence(timeout: 8))
         local.tap()
         app.buttons["清除本机登录"].firstMatch.tap()
-        let email = app.textFields["邮箱"].firstMatch
+        let email = app.textFields["用户名"].firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 6))
         app.terminate()
         openAccountPanel()
@@ -402,7 +402,7 @@ extension LibraryUITests {
             _ = try await directoryRequest("register", ["email": "preset@example.org", "password": "TemporaryTest123",
                                                         "platform": "mac", "name": "PresetStudio"])
         }
-        let email = app.textFields["邮箱"].firstMatch
+        let email = app.textFields["用户名"].firstMatch
         email.tap()
         email.typeText("preset@example.org")
         password.tap()
@@ -434,7 +434,7 @@ extension LibraryUITests {
             button.tap()
         }
         panel()
-        let email = app.textFields["邮箱"].firstMatch
+        let email = app.textFields["用户名"].firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 6))
         app.buttons["检查账号服务"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["账号服务可用"].firstMatch.waitForExistence(timeout: 6))

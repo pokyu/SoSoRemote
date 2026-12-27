@@ -10,7 +10,7 @@ const leaseMs = 45000
 const timestamp = ms => new Date(ms).toISOString().split('.')[0] + 'Z'
 const derive = promisify(scrypt)
 const passwordKey = (password, salt) => derive(password, salt, 32, { N: 32768, maxmem: 67108864 })
-const validPassword = value => typeof value === 'string' && value.length >= 12 && value.length <= 256
+const validPassword = value => typeof value === 'string' && value.length > 0 && value.length <= 256
 const digest = token => createHash('sha256').update(token).digest('hex')
 const requireValue = (ok, status = 400) => { if (!ok) throw status }
 
@@ -213,7 +213,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       if (installation !== undefined) requireValue(typeof installation === 'string' &&
         /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(installation))
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
-      requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+      requireValue(email.length <= 254 && email.length > 0 && !/[\s\p{Cc}]/u.test(email))
       requireValue(validPassword(password))
       requireValue(typeof name === 'string' && name.trim() && name.length <= 80)
       requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
@@ -287,7 +287,8 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       })
     } else if (route === 'POST /v1/heartbeat') {
       requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
-      if (body.canHost) requireValue(validHost(body.hostname))
+      if (body.canHost) requireValue(validHost(body.hostname) ||
+        (relay && tls && body.responds === true && body.hostname === me.id + '.relay.invalid'))
       change(owner, () => {
         query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
           .run(Number(body.canHost), Math.min(now + leaseMs, me.expires), me.id)
@@ -440,7 +441,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
            relayStatus: platform === 'mac' ? relayStatus(id, generation) : undefined,
            // The device list describes the selected network, not the address.
-           network: hosting && hostname ? (hostname.endsWith('.ts.net') ? 'tailscale' : 'lan') : undefined,
+           network: hosting && hostname && !hostname.endsWith('.relay.invalid') ? (hostname.endsWith('.ts.net') ? 'tailscale' : 'lan') : undefined,
            // Local picture settings only. Never accept this as a connection or device ID.
            pictureKey: platform === 'mac' && installation ? digest('picture/' + owner + '/' + installation) : undefined,
            // A lease capped by session expiry has no recoverable start time.

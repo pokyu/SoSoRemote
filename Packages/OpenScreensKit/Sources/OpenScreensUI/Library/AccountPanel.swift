@@ -155,7 +155,7 @@ final class DeviceAccount {
 
     private func resumeDiscovery(_ saved: Login) {
         guard let mode = MacDiscoveryPreference.load(server: saved.server, session: saved.session) else { return }
-        useTailscale = mode == .tailscale
+        useTailscale = !DirectoryClient.internetOnly && mode == .tailscale
         restoreDiscovery = true
         publishing = true
         Task { [weak self] in
@@ -166,6 +166,10 @@ final class DeviceAccount {
 
     var useTailscale = false
     private var hostname: String? {
+        if DirectoryClient.internetOnly {
+            guard publishing, let login else { return nil }
+            return login.session.deviceID.uuidString.lowercased() + ".relay.invalid"
+        }
         guard publishing, let label = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
         return label + ".local"
     }
@@ -208,6 +212,7 @@ final class DeviceAccount {
             let client = try Self.client(login.server)
             let host = try await client.resolve(device.id, session: login.session)
             guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
+            let relay = relay || DirectoryClient.internetOnly || host.hostname.hasSuffix(".relay.invalid")
             if relay {
                 guard host.responds == true, try await client.verifyDevice(device.id, session: login.session)?.trusted == true else {
                     message = "请先在双方设备菜单中核对身份，并在 Mac 开启加密中继。"
@@ -329,11 +334,11 @@ final class DeviceAccount {
         #endif
         case DirectoryClient.Failure.status(401):
             if login != nil { clear(); if storageAvailable { message = "登录已失效，请重新登录。" } }
-            else { message = "邮箱或密码不正确。" }
+            else { message = "用户名或密码不正确。" }
         case DirectoryClient.Failure.status(403): message = "注册未开放或邀请码无效，请联系管理员。"
-        case DirectoryClient.Failure.status(409): message = "邮箱已注册，请登录。"
+        case DirectoryClient.Failure.status(409): message = "用户名已注册，请登录。"
         case DirectoryClient.Failure.status(429): message = "操作频繁，请稍后重试。"
-        case DirectoryClient.Failure.status(400): message = "请检查邮箱和密码。"
+        case DirectoryClient.Failure.status(400): message = "请检查用户名和密码。"
         case DirectoryClient.Failure.invalidEndpoint: message = "请使用 HTTPS 服务地址。"
         default: message = "无法同步设备，请检查账号服务和网络。"
         }
@@ -649,7 +654,7 @@ private struct AccountPasswordSheet: View {
                         SecureField("新密码", text: $replacement)
                         SecureField("确认新密码", text: $confirmation)
                     } footer: {
-                        Text("新密码需为 12 至 256 个字符。修改后仅保留本机登录，其他设备需使用新密码重新登录。")
+                        Text("新密码不能为空。修改后仅保留本机登录，其他设备需使用新密码重新登录。")
                     }
                     if !confirmation.isEmpty && confirmation != replacement {
                         Text("两次输入的新密码不一致。").foregroundStyle(.red)
@@ -669,7 +674,7 @@ private struct AccountPasswordSheet: View {
                         }
                     }
                     .disabled(account.busy || current.isEmpty || replacement == current ||
-                              !(12...256).contains(replacement.utf16.count) || confirmation != replacement)
+                              !(1...256).contains(replacement.utf16.count) || confirmation != replacement)
                 }
             }
             .formStyle(.grouped)
@@ -879,11 +884,13 @@ struct AccountPanel: View {
                     #if os(macOS)
                     Section {
                         SharingReadinessView(account: account)
+                        if !DirectoryClient.internetOnly {
                         Picker("连接网络", selection: Bindable(account).useTailscale) {
                             Text("局域网").tag(false)
                             Text("Tailscale 私有网络").tag(true)
                         }
                         .disabled(account.publishing)
+                        }
                         Toggle("允许同账号设备发现这台 Mac", isOn: Binding(
                             get: { account.publishing },
                             set: { enabled in Task { await account.setPublishing(enabled) } }
@@ -908,9 +915,13 @@ struct AccountPanel: View {
                         ))
                         .disabled(!account.publishing)
                     } footer: {
+                        if DirectoryClient.internetOnly {
+                            Text("仅通过互联网加密中继连接。两台 Mac 需互相信任并保持应用运行。")
+                        } else {
                         Text(account.useTailscale
                             ? "请开启屏幕共享，确保两端已加入同一 Tailscale 网络。开启发现后向账号服务提供本机 MagicDNS 名称。"
                             : "请先在系统设置中开启屏幕共享。打开后会向账号服务提供本机 .local 地址。")
+                        }
                         Text("关闭窗口后仍可发现这台 Mac。退出应用后停止续期。恢复发现仅对当前登录和所选网络方式生效，关闭发现会取消恢复。")
                     }
                     #endif
@@ -941,7 +952,7 @@ struct AccountPanel: View {
                                                      : "仅控制端")
                                                     .foregroundStyle(.secondary).font(.caption2)
                                             }
-                                            if online && !account.statusUnconfirmed, let network = device.network {
+                                            if !DirectoryClient.internetOnly && online && !account.statusUnconfirmed, let network = device.network {
                                                 Label(network.label, systemImage: network == .lan ? "network" : "lock.shield")
                                                     .font(.caption2).foregroundStyle(.secondary)
                                             }
@@ -959,7 +970,7 @@ struct AccountPanel: View {
                                         if device.id == login.session.deviceID { Text("本机") }
                                         else {
                                             if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
-                                                Button("连接") {
+                                                Button(DirectoryClient.internetOnly ? "互联网连接" : "连接") {
                                                     lookup.start(device, account: account) { target in
                                                         if let target { connect(target) }
                                                     }
@@ -976,7 +987,7 @@ struct AccountPanel: View {
                                             }
                                             if device.id != login.session.deviceID {
                                                 if login.server.scheme == "https", device.relayStatus != .unsupported {
-                                                    if device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
+                                                    if !DirectoryClient.internetOnly, device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
                                                        device.relayStatus == .ready || device.relayHint == nil {
                                                         Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
                                                             lookup.start(device, account: account, relay: true) { target in
@@ -1029,12 +1040,12 @@ struct AccountPanel: View {
                     }
                 } else if !lanEdition || !server.isEmpty {
                     Section {
-                        TextField("邮箱", text: $email)
+                        TextField("用户名", text: $email)
                             .autocorrectionDisabled()
                             #if os(iOS)
-                            .keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                            .textInputAutocapitalization(.never)
                             #endif
-                        SecureField("密码（至少 12 个字符）", text: $password)
+                        SecureField("密码", text: $password)
                         if lanEdition {
                             Text(server).foregroundStyle(.secondary)
                         } else if Self.defaultServer.hasPrefix("https://") && !editingServer && server == Self.defaultServer {
@@ -1043,7 +1054,7 @@ struct AccountPanel: View {
                                     .font(.callout)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
-                                Button("更改") { editingServer = true }
+                                Button("更改") { editingServer = true }.disabled(DirectoryClient.internetOnly)
                                     .accessibilityIdentifier("account.editServer")
                             }
                             .buttonStyle(.borderless)
@@ -1062,7 +1073,7 @@ struct AccountPanel: View {
                             }
                         }
                         #if os(macOS)
-                        if local.available && server != "http://127.0.0.1:8787" {
+                        if !DirectoryClient.internetOnly && local.available && server != "http://127.0.0.1:8787" {
                             Button("使用本机服务") { server = "http://127.0.0.1:8787" }
                                 .accessibilityIdentifier("account.useLocal")
                                 .buttonStyle(.bordered)
@@ -1104,7 +1115,7 @@ struct AccountPanel: View {
                         Task { await account.signIn(server: server, email: email, password: secret,
                                                      register: register, invitation: code.isEmpty ? nil : code) }
                     }
-                    .disabled(server.isEmpty || email.isEmpty || password.count < 12 || !account.storageAvailable)
+                    .disabled(server.isEmpty || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty || password.utf16.count > 256 || !account.storageAvailable)
                     Group {
                         if !lanEdition {
                             Button(register ? "已有账号，去登录" : "创建账号") { invitation = ""; register.toggle() }
@@ -1134,7 +1145,7 @@ struct AccountPanel: View {
                 await account.watchDevices()
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { lookup.cancel(); dismiss() } }
+                if !DirectoryClient.internetOnly { ToolbarItem(placement: .confirmationAction) { Button("完成") { lookup.cancel(); dismiss() } } }
             }
             .sheet(item: $verifying) { device in
                 if let login = account.login {
