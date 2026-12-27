@@ -12,6 +12,8 @@ public struct DesktopInput: Codable, Sendable {
     public let flags: UInt64
     var route: DesktopOffer?
     var videoCodecs: Int?
+    fileprivate var frameID: UInt64?
+    fileprivate var arrival: Double?
     fileprivate var frameControl: String?
     static func control(_ name: String) -> DesktopInput {
         var input = DesktopInput(.release)
@@ -117,18 +119,19 @@ actor DesktopFlow {
     private let preset: NativeQuality
     private let context = CIContext(options:[.cacheIntermediates:false])
     private var encoder: DesktopVideoEncoder?
-    private var bitrate = 0
-    private var sentAt = [ContinuousClock.Instant]()
-    private var adjusted = ContinuousClock.now
-    init(_ preset: NativeQuality = .balanced) { self.preset = preset }
-
-    private var ceiling: Int {
-        switch preset { case .sharp: 40000000; case .balanced: 20000000; case .saver: 5000000 }
+    private var control: MediaCongestion
+    private var nextSend = 0.0
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    init(_ preset: NativeQuality = .balanced) {
+        self.preset = preset
+        let ceiling: Int
+        switch preset { case .sharp: ceiling = 40000000; case .balanced: ceiling = 20000000; case .saver: ceiling = 5000000 }
+        control = MediaCongestion(maximum:ceiling)
     }
 
-    private func compress(_ surface: DesktopSurface, direct: Bool) -> Data? {
+    private func compress(_ surface: DesktopSurface) -> Data? {
         if encoder == nil {
-            bitrate = direct ? ceiling : min(ceiling,6000000)
+            let bitrate = control.target
             for mask in [2,1] where codecs & mask != 0 {
                 if let candidate = try? DesktopVideoEncoder(width:CVPixelBufferGetWidth(surface.buffer),
                     height:CVPixelBufferGetHeight(surface.buffer),hevc:mask == 2,bitrate:bitrate) {
@@ -154,26 +157,36 @@ actor DesktopFlow {
         }
         return nil
     }
-    private var outstanding: [Int] = []
     private let credits = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     func consume(_ event: DesktopInput) -> Bool {
-        guard event.kind == .release, let control = event.frameControl else { return false }
-        if control == "compact1", !enabled { enabled = true; codecs = event.videoCodecs ?? 0 }
-        if control == "ack1", !outstanding.isEmpty {
-            outstanding.removeFirst()
-            let now = ContinuousClock.now
-            let delay = now - sentAt.removeFirst()
-            if let encoder, now-adjusted > .milliseconds(600) {
-                let old = bitrate
-                if delay > .milliseconds(180) { bitrate = max(2000000,bitrate*3/4) }
-                if delay < .milliseconds(85) { bitrate = min(ceiling,bitrate+1000000) }
-                if old != bitrate { encoder.setRate(bitrate) }
-                adjusted = now
-            }
+        if event.kind == .keyDown || event.kind == .down || event.kind == .scroll {
+            control.interaction(now:now)
+            nextSend = min(nextSend,now)
+            credits.continuation.yield(())
+        }
+        guard event.kind == .release, let command = event.frameControl else { return false }
+        if command == "compact1", !enabled { enabled = true; codecs = event.videoCodecs ?? 0 }
+        if command == "ack1" {
+            let old = control.target
+            control.feedback(id:event.frameID,arrival:event.arrival,now:now)
+            if old != control.target { encoder?.setRate(control.target) }
+            #if SOSO_DESKTOP_LAB
+            Lab.trace("feedback base=\(Int(control.baseline*1000)) queue=\(Int(control.queue*1000)) kbps=\(control.target/1000)")
+            #endif
             credits.continuation.yield(())
         }
         return true
+    }
+
+    private func send(_ bytes: Data, over channel: DesktopPath, video: Bool, direct: Bool) async throws {
+        let started = now
+        control.sent(bytes:bytes.count,now:started)
+        let pacing = direct ? 0 : control.target * 5 / 4
+        if pacing > 0 {
+            nextSend = started + min(0.1,Double(bytes.count)*8/Double(pacing))
+        }
+        try await NativeDesktop.sendFrame(bytes,over:channel,compact:!video,video:video,pacing:pacing)
     }
 
     func pump(_ frames: AsyncStream<DesktopCapture>, over channel: DesktopPath) async throws {
@@ -185,22 +198,28 @@ actor DesktopFlow {
         var source = frames.makeAsyncIterator()
         while !Task.isCancelled {
             // Wait before pulling the newest frame, never queue old screenshots.
-            while outstanding.count >= 4 || outstanding.reduce(0, +) >= 65536 {
+            let direct = await channel.isDirect
+            let old = control.target
+            control.route(direct:direct)
+            if old != control.target { encoder?.setRate(control.target) }
+            while !control.canSend(now:now) {
                 guard await signals.next() != nil else { return }
+            }
+            // Delay before sampling, never queue encoded dependent pictures.
+            while nextSend > now {
+                try await Task.sleep(for:.milliseconds(3))
             }
             guard let capture = await source.next() else { return }
             if !enabled && previous.isEmpty {
                 let grace = ContinuousClock.now + .milliseconds(25)
                 while !enabled && ContinuousClock.now < grace { try await Task.sleep(for:.milliseconds(1)) }
             }
-            if codecs != 0, let bytes = compress(capture.surface, direct:await channel.isDirect) {
+            if codecs != 0, let bytes = compress(capture.surface) {
                 #if SOSO_DESKTOP_LAB
                 if capture.verified { await Lab.expect(bytes) }
                 Lab.trace("video \(bytes[0]) size \(bytes.count)")
                 #endif
-                outstanding.append(bytes.count)
-                sentAt.append(.now)
-                try await NativeDesktop.sendFrame(bytes,over:channel,video:true)
+                try await send(bytes,over:channel,video:true,direct:direct)
                 continue
             }
             guard let jpeg = jpeg(capture.surface) else { continue }
@@ -213,9 +232,7 @@ actor DesktopFlow {
                 Lab.trace("compact \(packet.count)/\(jpeg.count)")
                 #endif
                 previous = jpeg
-                outstanding.append(packet.count)
-                sentAt.append(.now)
-                try await NativeDesktop.sendFrame(packet, over: channel, compact: true)
+                try await send(packet,over:channel,video:false,direct:direct)
             } else {
                 try await NativeDesktop.sendFrame(jpeg, over: channel)
                 while !enabled && ContinuousClock.now < deadline {
@@ -278,7 +295,19 @@ actor DesktopCodec {
     }
 }
 
+private actor FrameReceipts {
+    private var serial: UInt64 = 0
+    func issue() -> DesktopInput {
+        serial += 1
+        var ack = DesktopInput.control("ack1")
+        ack.frameID = serial
+        ack.arrival = ProcessInfo.processInfo.systemUptime
+        return ack
+    }
+}
+
 public final class NativeDesktop: Sendable {
+    private let receipts = FrameReceipts()
     private let decoder = DesktopCodec()
     private let stream: DesktopPath
     private init(_ stream: SecureRelay) { self.stream = DesktopPath(stream) }
@@ -318,21 +347,27 @@ public final class NativeDesktop: Sendable {
         }
         if compact || video {
             if compact { frame = try await decoder.unpack(frame) }
-            // At most four frames can be outstanding. Do not wait for the
-            // network round trip of a delivery receipt before drawing this frame.
+            // Send arrival feedback without waiting for the reverse path.
+            let ack = await receipts.issue()
             Task { [stream] in
-                do { try await stream.write(JSONEncoder().encode(DesktopInput.control("ack1"))) }
+                do { try await stream.write(JSONEncoder().encode(ack)) }
                 catch { stream.close() }
             }
         }
         return (frame,video)
     }
 
-    static func sendFrame(_ frame: Data, over channel: DesktopPath, compact: Bool = false, video: Bool = false) async throws {
+    static func sendFrame(_ frame: Data, over channel: DesktopPath, compact: Bool = false, video: Bool = false, pacing: Int = 0) async throws {
         let marker = UInt32(frame.count) | (compact ? 0x80000000 : video ? 0x40000000 : 0)
         let header = withUnsafeBytes(of: marker.bigEndian) { Data($0) }
-        let batch = 3 * 65536
+        let batch = pacing > 0 ? 16384 : 3 * 65536
+        let start = ContinuousClock.now
         for offset in stride(from: 0, to: frame.count, by: batch) {
+            if pacing > 0 && offset > batch {
+                // Two chunks of burst credit keep small updates immediate.
+                let seconds = Double(offset-batch)*8/Double(pacing)
+                try await Task.sleep(until:start + .seconds(seconds),clock:.continuous)
+            }
             try await channel.write(frame.subdata(in: offset..<min(frame.count,offset+batch)),
                                     prefix: offset == 0 ? header : nil)
         }
