@@ -53,6 +53,20 @@ struct NativeAccess: View {
                     Button("重新检查") { check() }
                 }
             }
+            Toggle("合盖远控（接电并连接外屏时）",isOn:Binding(
+                get:{ account.closedDisplay },set:{ account.setClosedDisplay($0) }))
+                .disabled(!account.publishing)
+            if account.closedDisplay && account.publishing {
+                switch account.hostPower.state {
+                case .needsPower: Label("已暂停，请连接电源",systemImage:"powerplug")
+                case .needsDisplay: Label("已暂停，请连接外接显示器",systemImage:"display")
+                case .ready, .connected:
+                    Label("已阻止系统空闲休眠",systemImage:"checkmark.circle").foregroundStyle(.green)
+                case .off: EmptyView()
+                }
+                Text("合盖前请接好外接键盘和鼠标，确认合盖后外屏仍能显示桌面。系统睡眠期间无法连接，唤醒后将恢复接收连接。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let id = account.relayController {
                 Label("正在接受控制 · " + (account.directory?.devices.first { $0.id == id }?.name ?? "已信任设备"),
                       systemImage: "record.circle.fill").foregroundStyle(.red)

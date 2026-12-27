@@ -16,6 +16,20 @@ sed -e '/^struct AccountPanel: View/,$d' -e '/^import OpenScreensCore/d' \
     -e 's/SCDynamicStoreCopyLocalHostName(nil) as String?/Optional("testmac")/' \
     "$src/OpenScreensUI/Library/AccountPanel.swift" > "$work/Coordinator.swift"
 cat >> "$work/Coordinator.swift" <<'SWIFT'
+// The local HTTP fixture must never start a real desktop or LAN server.
+struct NativeHostIndicator {
+    static let shared = Self()
+    func show(_ enabled:Bool) { precondition(!enabled) }
+}
+struct MacLANService {
+    static let shared = Self()
+    func didLogin() { fatalError("Unexpected LAN login") }
+}
+extension DirectoryClient {
+    func shareLocalScreen(_ grant:AcceptedConnection, session:DirectorySession) async throws {
+        fatalError("Unexpected sharing request")
+    }
+}
 struct TailscaleLocalSource {
     let timeout: Duration
     struct Node { let isSelf: Bool; let isOnline: Bool; let dnsName: String }
@@ -69,9 +83,9 @@ extension DeviceAccount {
 }
 SWIFT
 swiftc -swift-version 6 -I "$work" -L "$work" -lRFBProtocol \
-    "$src"/OpenScreensCore/Models/{AccountDirectory,DirectoryClient}.swift \
+    "$src"/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,NativeDesktop,DesktopVideo,DesktopPath,MediaCongestion,RelayStream,SecureRelay}.swift "$src/OpenScreensCore/Store/SecretStorage.swift" \
     "$src"/OpenScreensUI/Library/{LocalDirectory,LocalSharingCheck}.swift \
-    "$work/Coordinator.swift" -o "$work/GateTest"
+    "$src/OpenScreensUI/Library/HostWakefulness.swift" "$work/Coordinator.swift" -o "$work/GateTest"
 PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!
 for i in {1..100}; do [[ -s "$work/address" ]] && break; sleep .05; done

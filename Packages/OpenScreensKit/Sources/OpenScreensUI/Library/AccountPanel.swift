@@ -57,6 +57,31 @@ final class DeviceAccount {
     var message: String?
     #if os(macOS)
     private let heartbeat = MacPublicationHeartbeat()
+    let hostPower = HostWakefulness()
+    private(set) var closedDisplay = false
+    func setClosedDisplay(_ enabled: Bool) {
+        guard DirectoryClient.internetOnly, let login, publishing || !enabled else { return }
+        UserDefaults.standard.set(enabled,forKey:"closedDisplay." + login.session.deviceID.uuidString)
+        closedDisplay = enabled
+        updateHostPower()
+    }
+
+    private func updateHostPower() {
+        hostPower.update(enabled:publishing && closedDisplay && DirectoryClient.internetOnly,
+                         connected:relayController != nil)
+    }
+
+    private func wokeUp() async {
+        guard publishing, let id = directory?.sessionID else { return }
+        updateHostPower()
+        for delay in [0,2,5] {
+            if delay > 0 { try? await Task.sleep(for:.seconds(delay)) }
+            guard publishing, directory?.sessionID == id else { return }
+            if busy { continue }
+            await refresh(force:true)
+            if !statusUnconfirmed && inbox != nil { return }
+        }
+    }
 
     private static var macName: String? {
         guard DirectoryClient.internetOnly else { return nil }
@@ -75,6 +100,7 @@ final class DeviceAccount {
     private(set) var relayEnabled = false
     private(set) var relayController: UUID? {
         didSet {
+            updateHostPower()
             if DirectoryClient.internetOnly { NativeHostIndicator.shared.show(relayController != nil) }
         }
     }
@@ -161,6 +187,7 @@ final class DeviceAccount {
     // an active desktop or produce recurring connection notifications.
     private(set) var publishing = false {
         didSet {
+            updateHostPower()
             if publishing {
                 sharingStatus = nil
                 startPresence()
@@ -188,6 +215,7 @@ final class DeviceAccount {
 
     private func resumeDiscovery(_ saved: Login) {
         if DirectoryClient.internetOnly {
+            closedDisplay = UserDefaults.standard.bool(forKey:"closedDisplay." + saved.session.deviceID.uuidString)
             if UserDefaults.standard.bool(forKey: "nativeHost." + saved.session.deviceID.uuidString),
                CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() {
                 publishing = true
@@ -311,6 +339,17 @@ final class DeviceAccount {
     init() {
         #if os(macOS)
         if DirectoryClient.internetOnly {
+            let center = NSWorkspace.shared.notificationCenter
+            _ = center.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.inbox?.cancel()
+                    self?.inbox = nil
+                    self?.stopRelay()
+                }
+            }
+            _ = center.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
+                Task { @MainActor in await self?.wokeUp() }
+            }
             // DeviceAccount owns presence even with the library window closed.
             for notification in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
                 _ = NSWorkspace.shared.notificationCenter.addObserver(forName: notification, object:nil, queue:.main) { _ in
@@ -370,6 +409,8 @@ final class DeviceAccount {
         }
         #if os(macOS)
         if let login { UserDefaults.standard.removeObject(forKey: "nativeHost." + login.session.deviceID.uuidString) }
+        if let login { UserDefaults.standard.removeObject(forKey:"closedDisplay." + login.session.deviceID.uuidString) }
+        closedDisplay = false
         heartbeat.stop()
         publishing = false
         useTailscale = false
