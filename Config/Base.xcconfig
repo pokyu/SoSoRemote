@@ -8,6 +8,9 @@ MARKETING_VERSION = 1.10.0
 CURRENT_PROJECT_VERSION = 24
 
 OPENSCREENS_BUNDLE_ID = dev.pokyu.sosoremote
+// Mac launches the Internet library by default. Dedicated builds override the ID.
+OPENSCREENS_BUNDLE_ID[sdk=macosx*] = dev.pokyu.sosoremote.internet
+SOSOREMOTE_DIRECTORY_URL[sdk=macosx*] = https:/$()/remote.sosobase.com
 OPENSCREENS_APP_GROUP = group.$(OPENSCREENS_BUNDLE_ID)
 
 SWIFT_VERSION = 6.0

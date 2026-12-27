@@ -1176,11 +1176,11 @@ struct AccountPanel: View {
             .onChange(of: account.directory?.sessionID) { lookup.cancel(); verifying = nil }
             .navigationTitle("账号与设备")
             .task(id: phase == .active ? account.directory?.sessionID : nil) {
-                guard phase == .active, account.login != nil else { return }
+                guard !DirectoryClient.internetOnly, phase == .active, account.login != nil else { return }
                 await account.watchDevices()
             }
             .toolbar {
-                if !DirectoryClient.internetOnly { ToolbarItem(placement: .confirmationAction) { Button("完成") { lookup.cancel(); dismiss() } } }
+                if !DirectoryClient.internetOnly || account.login != nil { ToolbarItem(placement: .confirmationAction) { Button("完成") { lookup.cancel(); dismiss() } } }
             }
             .sheet(item: $verifying) { device in
                 if let login = account.login {
@@ -1253,7 +1253,7 @@ private struct SharingReadinessView: View {
 }
 #endif
 
-private struct RenameAccountDevice: View {
+struct RenameAccountDevice: View {
     @Environment(\.dismiss) private var dismiss
     let account: DeviceAccount
     let device: AccountDevice
@@ -1391,7 +1391,7 @@ private struct DirectoryProbe: View {
     }
 }
 
-private struct DeviceTrustSheet: View {
+struct DeviceTrustSheet: View {
     let account: DeviceAccount
     let login: DeviceAccount.Login
     let device: AccountDevice

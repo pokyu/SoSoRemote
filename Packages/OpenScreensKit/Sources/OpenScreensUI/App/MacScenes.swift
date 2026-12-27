@@ -27,10 +27,10 @@ public struct OpenScreensScenes: Scene {
         Window("SoSoRemote", id: WindowID.library) {
             Group {
                 if DirectoryClient.internetOnly {
-                    AccountPanel(account: DeviceAccount.shared) { target in
-                        guard !model.isLocked else { return }
-                        NativeDesktopWindow.open(target)
-                    }
+                    InternetLibrary(account: DeviceAccount.shared)
+                        .onChange(of: model.isLocked) {
+                            if model.isLocked { DeviceAccount.shared.accountSessions.revokeAll() }
+                        }
                 } else {
                     LibraryView()
                 }
@@ -52,7 +52,7 @@ public struct OpenScreensScenes: Scene {
                 }
                 .onWindowVisibilityChange { model.isLibraryVisible = $0 }
         }
-        .defaultSize(width: 980, height: 640)
+        .defaultSize(width: DirectoryClient.internetOnly ? 1120 : 980, height: 680)
         // Always start with the library on screen, whichever windows were
         // open when the app last quit.
         .defaultLaunchBehavior(.presented)

@@ -19,9 +19,21 @@ public struct DesktopInput: Codable, Sendable {
     }
 }
 
+public enum NativeQuality: String, CaseIterable, Codable, Sendable {
+    case balanced, saver, sharp
+    fileprivate var quality: Double {
+        switch self { case .balanced: 0.78; case .saver: 0.58; case .sharp: 0.90 }
+    }
+    fileprivate var greeting: Data {
+        Data((self == .balanced ? "SoSoDesktop/1" : "SoSoDesktop/1/" + rawValue).utf8)
+    }
+}
+
 private final class DisplayFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     let frames = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let context = CIContext()
+    let quality: Double
+    init(_ quality: Double) { self.quality = quality; super.init() }
     func stream(_ stream: SCStream, didStopWithError error: Error) { frames.continuation.finish() }
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sample.isValid, let buffer = sample.imageBuffer,
@@ -30,7 +42,7 @@ private final class DisplayFrames: NSObject, SCStreamOutput, SCStreamDelegate, S
               metadata[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
         let image = CIImage(cvPixelBuffer: buffer)
         if let data = context.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(),
-              options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.78]) {
+              options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]) {
             frames.continuation.yield(data)
         }
     }
@@ -89,13 +101,13 @@ private struct DesktopEvents {
 
 public final class NativeDesktop: Sendable {
     private let stream: SecureRelay
-    private static let hello = Data("SoSoDesktop/1".utf8)
     private init(_ stream: SecureRelay) { self.stream = stream }
     public func close() { stream.close() }
     deinit { stream.close() }
 
     public static func connect(_ client: DirectoryClient, host: DirectoryClient.Publication,
-                               session: DirectorySession) async throws -> NativeDesktop {
+                               session: DirectorySession, quality: NativeQuality = .balanced) async throws -> NativeDesktop {
+        let hello = quality.greeting
         guard try await client.verifyDevice(host.id, session: session)?.trusted == true else { throw URLError(.userAuthenticationRequired) }
         let grant = try await client.requestRelay(host, session: session)
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
@@ -153,20 +165,21 @@ public final class NativeDesktop: Sendable {
         else { throw URLError(.noPermissionsToReadFile) }
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
         defer { channel.close() }
-        guard try await channel.read() == hello else { throw URLError(.badServerResponse) }
+        let hello = try await channel.read()
+        guard let preset = NativeQuality.allCases.first(where: { $0.greeting == hello }) else { throw URLError(.badServerResponse) }
         try await channel.write(hello)
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
         else { throw URLError(.resourceUnavailable) }
         let id = display.displayID
         let config = SCStreamConfiguration()
-        let scale = min(1, 1920 / Double(max(display.width,display.height)))
+        let scale = min(1, (preset == .saver ? 1280.0 : 1920.0) / Double(max(display.width,display.height)))
         config.width = Int(Double(display.width) * scale)
         config.height = Int(Double(display.height) * scale)
         config.minimumFrameInterval = CMTime(value: 1, timescale: 24)
         config.showsCursor = true
         config.queueDepth = 3
-        let output = DisplayFrames()
+        let output = DisplayFrames(preset.quality)
         let capture = SCStream(filter: SCContentFilter(display: display, excludingWindows: []),
                                configuration: config, delegate: output)
         try capture.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "SoSoRemote.frames"))

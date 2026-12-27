@@ -130,11 +130,21 @@ final class NativeDesktopWindow: NSObject, NSWindowDelegate {
     private var task: Task<Void,Never>?
     private let id = UUID()
     private var channel: NativeDesktop?
-    static func open(_ target: DeviceAccount.Destination) {
+    private var library: InternetCollection?
+    private var hostID: UUID?
+    static func open(_ target: DeviceAccount.Destination, library: InternetCollection) {
         let owner = DeviceAccount.shared
         guard let login = owner.login, login.session.deviceID == target.deviceID, target.relay,
               let client = try? DeviceAccount.client(login.server) else { return }
+        if let existing = active.values.first(where: { $0.hostID == target.publication.id }) {
+            existing.window.makeKeyAndOrderFront(nil)
+            return
+        }
         let remote = NativeDesktopWindow()
+        let hostID = target.publication.id
+        remote.hostID = hostID
+        remote.library = library
+        let quality = library.quality(hostID)
         active[remote.id] = remote
         owner.accountSessions.register(remote.id, host: target.publication.id) { [weak remote] in remote?.window.close() }
         remote.window.isReleasedWhenClosed = false
@@ -147,7 +157,7 @@ final class NativeDesktopWindow: NSObject, NSWindowDelegate {
         remote.window.makeFirstResponder(remote.canvas)
         remote.task = Task {
             do {
-                let connection = try await NativeDesktop.connect(client,host:target.publication,session:login.session)
+                let connection = try await NativeDesktop.connect(client,host:target.publication,session:login.session,quality:quality)
                 defer { connection.close() }
                 try Task.checkCancellation()
                 remote.channel = connection
@@ -157,6 +167,7 @@ final class NativeDesktopWindow: NSObject, NSWindowDelegate {
                     for await input in queue { try await connection.send(input) }
                 }
                 defer { sender.cancel() }
+                var nextPreview = Date.distantPast
                 while !Task.isCancelled {
                     let data = try await connection.nextFrame()
                     guard let source = CGImageSourceCreateWithData(data as CFData,nil),
@@ -164,6 +175,14 @@ final class NativeDesktopWindow: NSObject, NSWindowDelegate {
                             kCGImageSourceCreateThumbnailFromImageAlways:true,
                             kCGImageSourceThumbnailMaxPixelSize:1920
                           ] as CFDictionary) else { throw URLError(.cannotDecodeContentData) }
+                    try Task.checkCancellation()
+                    if remote.canvas.frameImage == nil { library.connected(hostID) }
+                    if Date.now >= nextPreview {
+                        library.previews[hostID] = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                            kCGImageSourceCreateThumbnailFromImageAlways:true, kCGImageSourceThumbnailMaxPixelSize:600
+                        ] as CFDictionary)
+                        nextPreview = Date.now.addingTimeInterval(2)
+                    }
                     remote.canvas.frameImage = image
                     remote.window.title = target.name + " · 加密远程控制"
                 }
@@ -177,6 +196,7 @@ final class NativeDesktopWindow: NSObject, NSWindowDelegate {
     }
     func windowDidResignKey(_ notification: Notification) { canvas.emit(.init(.release)) }
     func windowWillClose(_ notification: Notification) {
+        if let hostID { library?.previews[hostID] = nil }
         task?.cancel()
         channel?.close()
         canvas.inputs.continuation.finish()
