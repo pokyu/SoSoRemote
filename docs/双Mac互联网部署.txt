@@ -1,0 +1,24 @@
+SoSoRemote 互联网测试版 · Apple 芯片 · macOS 15 及以上
+
+服务器
+本机已安装服务。保持当前用户登录、Mac 唤醒、隧道在线。
+首次安装或更新服务可在仓库运行 bash scripts/install-tunnel.sh，依赖 Node 24.12、npm、Homebrew OpenSSL 和 Python 3。
+服务和私有数据位于 ~/Library/Application Support/SoSoRemoteServer 。请勿分享该目录。
+停止服务可执行 launchctl bootout gui/$(id -u)/dev.pokyu.sosoremote.server
+恢复服务可执行 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.pokyu.sosoremote.server.plist
+
+Cloudflare
+在本机所连接的 Tunnel 下添加 Published application route。
+选 remote 和 sosobase.com，路径留空，服务 HTTP，填 127.0.0.1:47880。
+不要开放 5900 或把地址改为本机局域网 IP。不要为这个路由设置浏览器登录跳转。
+访问 https://remote.sosobase.com/v1/status 应显示 SoSoRemote-Directory、invite、relay 为 true。
+若没有解析或显示错误，暂时无法登录。请先修复域名或隧道路由。
+
+两台 Mac
+1. 分别打开 DMG，将 SoSoRemote Internet 拖入应用程序。测试包仅本地签名，未公证。
+2. 在服务器上双击“生成注册邀请码.command”。首次注册使用该一次性邀请码，有效期 24 小时。
+3. 两台 Mac 登录同一账号，自动加入设备列表。用户名可用中文，密码非空，请使用独立强密码。
+4. 在被控 Mac 的系统设置 > 通用 > 共享中开启屏幕共享，仅允许指定用户。
+5. 在应用内开启同账号发现，通过两端设备菜单核对并信任对方，再开启被控端加密中继。应用重启后需重新开启中继。
+6. 控制端切换至手机热点，点击互联网连接，按提示使用被控 Mac 的系统账号验证。
+7. 测试画面、鼠标和键盘输入。关闭被控端中继确认连接断开。

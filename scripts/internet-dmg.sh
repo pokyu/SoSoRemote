@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:?output directory}
+source_app=${2:?Release app}
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+app="$work/SoSoRemote Internet.app"
+ditto "$source_app" "$app"
+info="$app/Contents/Info.plist"
+[[ $(plutil -extract CFBundleIdentifier raw "$info") == dev.pokyu.sosoremote.internet ]]
+plutil -replace CFBundleDisplayName -string 'SoSoRemote Internet' "$info"
+plutil -replace SUEnableAutomaticChecks -bool NO "$info"
+plutil -replace SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$info"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+ln -s /Applications "$work/Applications"
+cp docs/双Mac互联网部署.txt "$work/"
+cp docs/双Mac互联网部署.txt "$out/"
+cat >"$out/生成注册邀请码.command" <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+cd "$HOME/Library/Application Support/SoSoRemoteServer"
+node=$(plutil -extract ProgramArguments.0 raw "$HOME/Library/LaunchAgents/dev.pokyu.sosoremote.server.plist")
+DIRECTORY_DB=accounts.sqlite "$node" directory.mjs invite
+SCRIPT
+chmod 700 "$out/生成注册邀请码.command"
+hdiutil create -quiet -volname "SoSoRemote Internet" -srcfolder "$work" -format UDZO "$out/SoSoRemote-Internet.dmg"
+cd "$out"
+hdiutil verify -quiet SoSoRemote-Internet.dmg
+shasum -a 256 SoSoRemote-Internet.dmg >SHA256SUMS

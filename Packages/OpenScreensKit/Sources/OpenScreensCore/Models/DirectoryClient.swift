@@ -142,7 +142,8 @@ public struct DirectoryClient: Sendable {
         }
         #endif
         if Self.internetOnly {
-            guard endpoint.absoluteString == "https://sosoremote.tmuly.com" else { throw Failure.invalidEndpoint }
+            guard let preset = Bundle.main.object(forInfoDictionaryKey: "SoSoRemoteDirectoryURL") as? String,
+                  endpoint.absoluteString == preset, endpoint.scheme == "https", endpoint.path.isEmpty else { throw Failure.invalidEndpoint }
         }
         self.beforeRequest = beforeRequest
         guard let host = endpoint.host, !host.isEmpty, endpoint.user == nil, endpoint.password == nil,
@@ -153,9 +154,9 @@ public struct DirectoryClient: Sendable {
     }
 
     #if SOSO_RELAY_TEST
-    private static let transport = RelayFixture.session
+    static let transport = RelayFixture.session
     #else
-    private static let transport: URLSession = {
+    static let transport: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil

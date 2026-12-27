@@ -12,6 +12,27 @@ extension DirectoryClient {
               let port = NWEndpoint.Port(rawValue: number)
         else { throw URLError(.badURL) }
 
+        if Self.internetOnly {
+            var request = URLRequest(url: URL(string: "wss://" + host + "/v1/relay")!)
+            request.setValue("Bearer " + session.token, forHTTPHeaderField: "Authorization")
+            request.setValue(id.uuidString.lowercased(), forHTTPHeaderField: "X-Relay-ID")
+            let socket = Self.transport.webSocketTask(with: request)
+            socket.maximumMessageSize = 262144
+            socket.resume()
+            let stream = RelayStream(socket)
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(14))
+                stream.close()
+            }
+            defer { timeout.cancel() }
+            do {
+                guard try await stream.read() == Data([1]) else { throw URLError(.badServerResponse) }
+                return stream
+            } catch {
+                stream.close()
+                throw error
+            }
+        }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let tls = NWProtocolTLS.Options()
@@ -45,14 +66,23 @@ extension DirectoryClient {
 
 /// Ordered bytes with one reader. Network.framework queues sends in submission order. Cancellation closes both directions.
 actor RelayStream {
-    private let connection: NWConnection
+    private let connection: NWConnection?
+    private let socket: URLSessionWebSocketTask?
     private(set) var supportsKeepalive = false
     private var pending = Data()
     private var reading = false
 
-    fileprivate init(_ connection: NWConnection) { self.connection = connection }
-    deinit { connection.cancel() }
-    public nonisolated func close() { connection.cancel() }
+    fileprivate init(_ connection: NWConnection) {
+        self.connection = connection
+        socket = nil
+    }
+    fileprivate init(_ socket: URLSessionWebSocketTask) {
+        self.socket = socket
+        connection = nil
+        supportsKeepalive = true
+    }
+    deinit { connection?.cancel(); socket?.cancel() }
+    public nonisolated func close() { connection?.cancel(); socket?.cancel() }
 
     fileprivate func upgrade() async throws {
         var data = Data()
@@ -90,6 +120,12 @@ actor RelayStream {
         defer { reading = false }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
+            if let socket {
+                guard case let .data(bytes) = try await socket.receive(), !bytes.isEmpty
+                else { throw URLError(.badServerResponse) }
+                return bytes
+            }
+            guard let connection else { throw URLError(.networkConnectionLost) }
             if !pending.isEmpty {
                 defer { pending = Data() }
                 return pending
@@ -113,6 +149,11 @@ actor RelayStream {
     public func write(_ data: Data) async throws {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
+            if let socket {
+                try await socket.send(.data(data))
+                return
+            }
+            guard let connection else { throw URLError(.networkConnectionLost) }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 connection.send(content: data, completion: .contentProcessed { error in
                     if let error { continuation.resume(throwing: error) }

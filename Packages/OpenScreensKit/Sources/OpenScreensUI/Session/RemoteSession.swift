@@ -992,6 +992,8 @@ public final class RemoteSession: Identifiable {
         if let accountRelay {
             configuration.transportProvider = accountRelay
             configuration.securityPolicy = .appleSRP
+        } else if DirectoryClient.internetOnly {
+            configuration.transportProvider = { _, _ in throw URLError(.unsupportedURL) }
         }
         configuration.certificateValidationHandler = { [weak self] request in
             guard let self, let certificate = request.certificateChainDER.first else { return .reject }

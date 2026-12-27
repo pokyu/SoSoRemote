@@ -57,7 +57,7 @@ public struct OpenScreensScenes: Scene {
         // open when the app last quit.
         .defaultLaunchBehavior(.presented)
         .commands {
-            LibraryCommands(model: model)
+            if !DirectoryClient.internetOnly { LibraryCommands(model: model) }
         }
         .onChange(of: model.pendingLink) {
             // The library takes a link in as soon as it sees it. One that is
@@ -65,7 +65,7 @@ public struct OpenScreensScenes: Scene {
             // app locked.
             Task {
                 try? await Task.sleep(for: .milliseconds(50))
-                openWaitingLink()
+                if !DirectoryClient.internetOnly { openWaitingLink() }
             }
         }
 
@@ -103,7 +103,7 @@ public struct OpenScreensScenes: Scene {
             "SoSoRemote",
             systemImage: "macbook.and.iphone",
             isInserted: Binding(
-                get: { model.settings.showsMenuBarItem },
+                get: { !DirectoryClient.internetOnly && model.settings.showsMenuBarItem },
                 set: { model.settings.showsMenuBarItem = $0 })
         ) {
             MenuBarContent()
