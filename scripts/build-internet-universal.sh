@@ -5,7 +5,7 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 out=${1:?output directory}
 config=(-project OpenScreens.xcodeproj -scheme OpenScreens -configuration Release
     -destination 'generic/platform=macOS' 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO
-    -jobs 6 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM=
+    -jobs 6 "CODE_SIGN_IDENTITY=${SOSO_SIGN_IDENTITY:--}" CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM=
     OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote.internet)
 xcodebuild "${config[@]}" build
 app=$(xcodebuild "${config[@]}" -showBuildSettings -json | python3 -c '

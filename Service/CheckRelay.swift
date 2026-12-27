@@ -2,6 +2,19 @@ import CryptoKit
 import Foundation
 import Security
 import Network
+import Synchronization
+
+private final class CountingSecrets: SecretStorage {
+    private let backing = InMemorySecretStorage()
+    private let reads = Mutex(0)
+    var count: Int { reads.withLock { $0 } }
+    func data(account: String) throws -> Data? {
+        reads.withLock { $0 += 1 }
+        return backing.data(account: account)
+    }
+    func set(_ data: Data?, account: String) throws { try backing.set(data, account:account) }
+    func accounts() throws -> [String] { backing.accounts() }
+}
 
 enum RelayFixture {
     static let session = URLSession(configuration: .ephemeral, delegate: Trust(), delegateQueue: nil)
@@ -87,6 +100,25 @@ enum RelayFixture {
         let phoneKey = try await trust.publicKey(service: service, session: phone)
         let restored = try await RelayTrust(storage: storage).publicKey(service: service, session: mac)
         precondition(macKey == restored && macKey != phoneKey)
+        let counter = CountingSecrets()
+        let cached = RelayTrust(storage:counter, reuse:true)
+        let id = try await cached.publicKey(service:service, session:mac)
+        try await cached.confirm(phoneKey,device:phone.deviceID,service:service,session:mac)
+        let baselineReads = counter.count
+        for _ in 0..<10 {
+            let same = try await cached.publicKey(service:service, session:mac)
+            precondition(id == same)
+            try await cached.confirm(phoneKey,device:phone.deviceID,service:service,session:mac)
+        }
+        precondition(counter.count == baselineReads)
+        await cached.clearSession()
+        let reloaded = try await cached.publicKey(service:service, session:mac)
+        try await cached.confirm(phoneKey,device:phone.deviceID,service:service,session:mac)
+        precondition(reloaded == id && counter.count == baselineReads + 2)
+        try await cached.retire(service:service, session:mac)
+        let fresh = try await cached.publicKey(service:service, session:mac)
+        precondition(fresh != id)
+        print("Session cache passed: ten repeat checks, zero extra reads, reset and logout verified")
         let wrongKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
         let missing = try await trust.verification(client, device: phone.deviceID, session: mac)
         precondition(missing == nil)

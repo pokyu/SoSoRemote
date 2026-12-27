@@ -265,7 +265,7 @@ private struct InternetGrid: View {
             ToolbarItemGroup {
                 Label(account.statusUnconfirmed ? "重新连接中" : "互联网",systemImage:"globe")
                     .labelStyle(.titleAndIcon).foregroundStyle(.secondary).help(login.server.absoluteString)
-                Button { Task { await account.refresh(force:true) } } label: { Image(systemName:"arrow.clockwise") }
+                Button { Task { await account.retryDeviceAccess() } } label: { Image(systemName:"arrow.clockwise") }
                     .disabled(account.busy).help("刷新设备")
                 Button { compact.toggle() } label: { Image(systemName:compact ? "square.grid.2x2" : "square.grid.3x3") }
                     .help("切换卡片大小")

@@ -5,6 +5,11 @@ SoSoRemote 互联网测试版 · Intel 与 Apple 芯片通用 · macOS 15 及以
 客户端通用版构建命令（仅开发者需要）
 bash scripts/build-internet-universal.sh ../SoSoRemote-builds/SoSoRemote-Library
 
+如有固定签名证书，构建前将 SOSO_SIGN_IDENTITY 设置为该证书的名称或 SHA-1 指纹，后续版本沿用同一团队的签名。默认测试包仍使用临时签名。
+
+减少重复授权
+在“应用程序”中只保留使用中的版本，日常从这里打开。仅用于控制其他设备的 Mac 无需开启本机远控。被控端按首次提示允许屏幕录制和辅助功能。应用运行期间复用已读取的设备身份。若后台提示钥匙串访问已暂停，解锁后点设备库右上角的刷新按钮重试。无需为此重新注册或退出账号。
+
 服务器
 本机已安装服务。保持当前用户登录、Mac 唤醒、隧道在线。
 首次安装或更新服务可在仓库运行 bash scripts/install-tunnel.sh，依赖 Node 24.12、npm、Homebrew OpenSSL 和 Python 3。

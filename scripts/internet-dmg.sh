@@ -23,7 +23,9 @@ done < <(find "$app" -type f -print0)
 plutil -replace CFBundleDisplayName -string 'SoSoRemote Internet' "$info"
 plutil -replace SUEnableAutomaticChecks -bool NO "$info"
 plutil -replace SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$info"
-codesign --force --sign - "$app"
+# Keep the configured signing identity when packaging subsequent updates.
+# A missing requested certificate must fail rather than silently use ad hoc.
+codesign --force --sign "${SOSO_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 ln -s /Applications "$work/Applications"
 cp docs/双Mac互联网部署.txt "$work/"

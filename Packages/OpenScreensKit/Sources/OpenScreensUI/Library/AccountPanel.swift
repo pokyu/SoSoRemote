@@ -15,6 +15,16 @@ final class DeviceAccount {
     }
     private(set) var login: Login?
     private var publishedIdentity: UUID?
+    private var identityAccessPaused = false
+
+    func retryDeviceAccess() async {
+        if identityAccessPaused {
+            publishedIdentity = nil
+            identityAccessPaused = false
+            message = nil
+        }
+        await refresh(force:true)
+    }
     let accountSessions = AccountSessionRegistry()
     private(set) var directory: AccountDirectory?
 
@@ -123,7 +133,7 @@ final class DeviceAccount {
         inbox = Task { [weak self] in
             while !Task.isCancelled, self?.publishing == true, self?.login?.session.deviceID == session.deviceID {
                 do {
-                    if self?.relayEnabled == true, self?.relayController == nil {
+                    if self?.relayEnabled == true, self?.relayController == nil, self?.identityAccessPaused != true {
                         let grant = try await client.answerNextTicket(session: session) { controller in
                             let verified = try? await client.allowDesktop(controller, session: session)
                             return verified == true && !Task.isCancelled
@@ -300,6 +310,14 @@ final class DeviceAccount {
 
     init() {
         #if os(macOS)
+        if DirectoryClient.internetOnly {
+            // DeviceAccount owns presence even with the library window closed.
+            for notification in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
+                _ = NSWorkspace.shared.notificationCenter.addObserver(forName: notification, object:nil, queue:.main) { _ in
+                    Task { await DirectoryClient.clearRelaySessionCache() }
+                }
+            }
+        }
         if MacLANProfile.enabled && MacLANService.shared.host { MacLANService.shared.launch() }
         #endif
         guard !ephemeralDemo else { return }
@@ -351,6 +369,7 @@ final class DeviceAccount {
         #endif
         login = nil
         publishedIdentity = nil
+        identityAccessPaused = false
         directory = nil
         lastSync = nil
         statusUnconfirmed = false
@@ -532,6 +551,12 @@ final class DeviceAccount {
             Task { [weak self] in
                 do { try await client.publishIdentity(session: saved.session) }
                 catch DirectoryClient.Failure.status(404) { /* Older directory or relay disabled. */ }
+                catch is SecretStorageError where DirectoryClient.internetOnly {
+                    guard self?.directory?.sessionID == id else { return }
+                    // Never let presence heartbeats trigger another password dialog.
+                    self?.identityAccessPaused = true
+                    self?.message = "钥匙串访问已暂停。解锁后点击右上角刷新可重试。"
+                }
                 catch {
                     if self?.directory?.sessionID == id { self?.publishedIdentity = nil }
                 }

@@ -208,18 +208,42 @@ actor RelayTrust {
                                                           synchronizes: false, accessibility: .whenUnlocked))
     #endif
     private let storage: any SecretStorage
-    init(storage: any SecretStorage) { self.storage = storage }
+    // This actor owns all mutations. Cache only successful reads for the
+    // Internet app. Account, installation and service are part of each name.
+    private let reuse: Bool
+    private var identities = [String: Curve25519.Signing.PrivateKey]()
+    private var pins = [String: Data]()
+    init(storage: any SecretStorage, reuse: Bool = DirectoryClient.internetOnly) {
+        self.storage = storage
+        self.reuse = reuse
+    }
+
+    func clearSession() {
+        identities.removeAll()
+        pins.removeAll()
+    }
+
+    private func savedPin(_ name: String) throws -> Data? {
+        if let value = pins[name] { return value }
+        let value = try storage.data(account: name)
+        if reuse, let value { pins[name] = value }
+        return value
+    }
 
     private func scope(_ service: URL, _ session: DirectorySession) -> String {
         "\(service.absoluteString)/\(session.accountID)/\(session.deviceID)"
     }
 
     private func key(_ scope: String) throws -> Curve25519.Signing.PrivateKey {
+        if let cached = identities[scope] { return cached }
         if let saved = try storage.data(account: scope) {
-            return try .init(rawRepresentation: saved)
+            let loaded = try Curve25519.Signing.PrivateKey(rawRepresentation: saved)
+            if reuse { identities[scope] = loaded }
+            return loaded
         }
         let created = Curve25519.Signing.PrivateKey()
         try storage.set(created.rawRepresentation, account: scope)
+        if reuse { identities[scope] = created }
         return created
     }
 
@@ -233,11 +257,12 @@ actor RelayTrust {
         guard device != session.deviceID, try key(name).publicKey.rawRepresentation != verifiedKey
         else { throw SecureRelay.Failure.identity }
         let pin = "\(name)/\(device)"
-        if let saved = try storage.data(account: pin) {
+        if let saved = try savedPin(pin) {
             guard saved == verifiedKey else { throw SecureRelay.Failure.identity }
             return
         }
         try storage.set(verifiedKey, account: pin)
+        if reuse { pins[pin] = verifiedKey }
     }
 
     // The account service only returns active device keys owned by this account.
@@ -259,11 +284,15 @@ actor RelayTrust {
     }
 
     func forget(device: UUID, service: URL, session: DirectorySession) throws {
-        try storage.set(nil, account: "\(scope(service, session))/\(device)")
+        let pin = "\(scope(service, session))/\(device)"
+        pins[pin] = nil
+        try storage.set(nil, account: pin)
     }
 
     func retire(service: URL, session: DirectorySession) throws {
         let name = scope(service, session)
+        identities[name] = nil
+        pins = pins.filter { !$0.key.hasPrefix(name + "/") }
         try storage.set(nil, account: name)
         for item in try storage.accounts() where item.hasPrefix(name + "/") {
             try storage.set(nil, account: item)
@@ -275,11 +304,11 @@ actor RelayTrust {
         let name = scope(try await client.relayEndpoint(), session)
         let device = grant.hostID == session.deviceID ? grant.controllerID : grant.hostID
         let pin = "\(name)/\(device)"
-        guard let saved = try storage.data(account: pin) else { throw SecureRelay.Failure.identity }
+        guard let saved = try savedPin(pin) else { throw SecureRelay.Failure.identity }
         let stream = try await client.openSecureRelay(grant, session: session, identity: key(name),
                                                       trustedPeer: .init(rawRepresentation: saved))
         do {
-            guard try storage.data(account: pin) == saved else { throw SecureRelay.Failure.identity }
+            guard try savedPin(pin) == saved else { throw SecureRelay.Failure.identity }
             return stream
         } catch {
             stream.close()
@@ -304,7 +333,7 @@ extension RelayTrust {
         let local = try publicKey(service: service, session: session)
         guard let remote = try await client.identity(local, for: device, session: session) else { return nil }
         guard local != remote, session.deviceID != device else { throw SecureRelay.Failure.identity }
-        let pin = try storage.data(account: "\(scope(service, session))/\(device)")
+        let pin = try savedPin("\(scope(service, session))/\(device)")
         guard pin == nil || pin == remote else { throw SecureRelay.Failure.identity }
         var input = Data("SoSoRemote/verify/1/\(session.accountID)".utf8)
         for (id, bytes) in [(session.deviceID, local), (device, remote)].sorted(by: { $0.0.uuidString < $1.0.uuidString }) {
@@ -328,6 +357,10 @@ extension RelayTrust {
 }
 
 extension DirectoryClient {
+    public static func clearRelaySessionCache() async {
+        await RelayTrust.shared.clearSession()
+    }
+
     public func publishIdentity(session: DirectorySession) async throws {
         let local = try await RelayTrust.shared.publicKey(service: relayEndpoint(), session: session)
         guard try await identity(local, for: session.deviceID, session: session) == local
