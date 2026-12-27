@@ -265,7 +265,7 @@ final class LabVM: Sendable {
         let start = ContinuousClock.now
         for _ in 0..<1500 {
             try await Task.sleep(for:.milliseconds(20))
-            guard let decoded=canvas.frameImage, let jpeg=canvas.lastJPEG, expected.contains(Data(SHA256.hash(data:jpeg))) else { continue }
+            guard let decoded=canvas.frameImage, let jpeg=canvas.lastPayload, expected.contains(Data(SHA256.hash(data:jpeg))) else { continue }
             let pixels=NSBitmapImageRep(cgImage:decoded)
             var columns = 0
             for x in stride(from: 212, to: 400, by: 2) {

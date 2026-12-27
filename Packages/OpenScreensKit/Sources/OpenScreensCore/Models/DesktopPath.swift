@@ -126,6 +126,7 @@ actor DesktopPath {
     }
     private var assembling = [UInt32:Assembly]()
     private var pending = [UInt32:Data]()
+    private var missing = [UInt32:Set<Int>]()
     private var replay: Task<Void,Error>?
     private var pipelined: Bool { peer?.pipeline == 1 }
     private var parts = [UInt32:Data]()
@@ -144,6 +145,7 @@ actor DesktopPath {
         replay?.cancel()
         assembling.removeAll()
         pending.removeAll()
+        missing.removeAll()
         source?.cancel()
         source = nil
         mapping = nil
@@ -263,9 +265,13 @@ actor DesktopPath {
             case 2 where data.count == 5:
                 let upto = data.word(1)
                 if pipelined, upto > ack, upto <= sent, directOut {
-                    for id in (ack+1)...upto { pending[id] = nil }
+                    for id in (ack+1)...upto { pending[id] = nil; missing[id] = nil }
                     ack = upto
                 } else if !pipelined && upto == sent { ack = sent }
+            case 4 where pipelined && directOut && (6...185).contains(data.count):
+                let id = data.word(1)
+                guard pending[id] != nil else { continue }
+                missing[id] = Set(data.dropFirst(5).map(Int.init))
             case 3 where directIn && data.count > 13 && data.count <= 1113:
                 let id = data.word(1), index = data.word(5), total = data.word(9)
                 guard total > 0, total <= 180, index < total else { continue }
@@ -378,7 +384,17 @@ actor DesktopPath {
             if assembling[id] == nil { assembling[id] = Assembly(total:total) }
             guard assembling[id]?.total == total else { return }
             assembling[id]?.chunks[index] = Data(data.dropFirst(13))
-            guard assembling[id]?.chunks.count == Int(total) else { return }
+            guard assembling[id]?.chunks.count == Int(total) else {
+                // Feedback describes holes only. A lost tail or lost feedback
+                // still recovers through the ordinary retry timer.
+                if index+1 == total {
+                    var holes = Data([4])
+                    holes.put(id)
+                    for i in 0..<total where assembling[id]?.chunks[i] == nil { holes.append(UInt8(i)) }
+                    emit(holes)
+                }
+                return
+            }
             while let next = assembling[received+1], next.chunks.count == Int(next.total) {
                 var bytes = Data()
                 for n in 0..<next.total {
@@ -404,6 +420,7 @@ actor DesktopPath {
         directOut = false
         let start = ack+1, end = sent, backlog = pending
         pending.removeAll()
+        missing.removeAll()
         var marker = Self.magic
         marker.put(end)
         marker.put(UInt32.max)
@@ -432,10 +449,15 @@ actor DesktopPath {
         if env["LAB_DROP_UDP"] == "1" && id >= 5 { return }
         #endif
         let total = (packet.count + 1099)/1100
+        let holes = retry ? missing.removeValue(forKey:id) : nil
+        #if SOSO_DESKTOP_LAB
+        if let holes { Lab.trace("selective retry \(holes.count)/\(total)") }
+        #endif
         for index in 0..<total {
+            if let holes, !holes.contains(index) { continue }
             guard directOut, !closed, ack < id else { return }
             #if SOSO_DESKTOP_LAB
-            if env["LAB_REORDER"] == "1", !retry, id == 5, index == 0 { continue }
+            if env["LAB_REORDER"] == "1", !retry, (id == 5 || (id == 1 && total > 1)), index == 0 { continue }
             #endif
             var part = Data([3])
             part.put(id)

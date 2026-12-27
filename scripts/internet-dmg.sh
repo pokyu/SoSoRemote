@@ -38,7 +38,7 @@ node=$(plutil -extract ProgramArguments.0 raw "$HOME/Library/LaunchAgents/dev.po
 DIRECTORY_DB=accounts.sqlite "$node" directory.mjs invite
 SCRIPT
 chmod 700 "$out/生成注册邀请码.command"
-hdiutil create -quiet -volname "SoSoRemote Presence" -srcfolder "$work" -format UDZO "$out/SoSoRemote-Presence.dmg"
+hdiutil create -quiet -volname "SoSoRemote Video" -srcfolder "$work" -format UDZO "$out/SoSoRemote-Video.dmg"
 cd "$out"
-hdiutil verify -quiet SoSoRemote-Presence.dmg
-shasum -a 256 SoSoRemote-Presence.dmg >SHA256SUMS
+hdiutil verify -quiet SoSoRemote-Video.dmg
+shasum -a 256 SoSoRemote-Video.dmg >SHA256SUMS

@@ -96,7 +96,7 @@ enum DesktopImageDecoder {
 
 final class NativeDesktopCanvas: NSView {
     #if SOSO_DESKTOP_LAB
-    var lastJPEG: Data?
+    var lastPayload: Data?
     #endif
     private let gpu = MTLCreateSystemDefaultDevice()
     private lazy var commands = gpu?.makeCommandQueue()
@@ -104,6 +104,10 @@ final class NativeDesktopCanvas: NSView {
     private let videoLayer = CAMetalLayer()
     private var lastSurface: DesktopSurface?
     private var videoSize = CGSize.zero
+    var resolution: String {
+        if lastSurface != nil { return "\(Int(videoSize.width))×\(Int(videoSize.height))" }
+        return frameImage.map { "\($0.width)×\($0.height)" } ?? ""
+    }
     var hasFrame: Bool { lastSurface != nil || frameImage != nil }
 
     func displayVideo(_ surface: DesktopSurface, preview: Bool) -> CGImage? {
@@ -297,12 +301,12 @@ final class NativeDesktopCanvas: NSView {
                         nextPreview = Date.now.addingTimeInterval(2)
                     }
                     #if SOSO_DESKTOP_LAB
-                    remote.canvas.lastJPEG = data
+                    remote.canvas.lastPayload = data
                     Lab.trace("decoded \(codec) \(data.count)")
                     if let image = remote.canvas.frameImage { Lab.measureFirstText(remote.canvas, image) }
                     #endif
                     let route = await connection.usingDirectPath ? "公网直连" : "加密中继"
-                    let title = target.name + " · " + route + " · " + codec
+                    let title = target.name + " · " + route + " · " + codec + " · " + remote.canvas.resolution
                     if remote.window.title != title { remote.window.title = title }
                 }
             } catch {
