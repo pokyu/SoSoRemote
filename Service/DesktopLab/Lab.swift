@@ -58,6 +58,7 @@ final class LabVM: Sendable {
         let hello=try await channel.read()
         guard hello == Data("SoSoDesktop/1".utf8) else { throw URLError(.badServerResponse) }
         try await channel.write(hello)
+        let flow = DesktopFlow()
         try await withThrowingTaskGroup(of:Void.self) { group in
             let (frames, sink) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
             group.addTask {
@@ -68,18 +69,19 @@ final class LabVM: Sendable {
                     guard (1...4194304).contains(length) else { throw URLError(.badServerResponse) }
                     let jpeg = try self.bytes(length)
                     if header & 0x80000000 != 0 { await Lab.expect(jpeg) }
+                    Lab.trace("capture \(jpeg.count)")
                     sink.yield(jpeg)
                 }
             }
             group.addTask {
-                for await jpeg in frames {
-                    try await NativeDesktop.sendFrame(jpeg,over:channel)
-                }
+                try await flow.pump(frames,over:channel)
             }
             group.addTask {
                 while !Task.isCancelled {
                     let packet = try await channel.read()
-                    _ = try JSONDecoder().decode(DesktopInput.self,from:packet)
+                    let input = try JSONDecoder().decode(DesktopInput.self,from:packet)
+                    if await flow.consume(input) { continue }
+                    Lab.trace("input arrived")
                     try self.writer.fileHandleForWriting.write(contentsOf:packet+Data([10]))
                 }
             }
@@ -90,6 +92,31 @@ final class LabVM: Sendable {
 }
 
 @main struct Lab {
+    static func trace(_ stage:String) {
+        if ProcessInfo.processInfo.environment["LAB_TEST"] == "1" {
+            print(Int(ProcessInfo.processInfo.systemUptime * 1000),stage)
+        }
+    }
+    @MainActor static var firstKey: ContinuousClock.Instant?
+    @MainActor static func measureFirstText(_ canvas: NativeDesktopCanvas, _ image: CGImage) {
+        guard let start = firstKey else { return }
+        let pixels = NSBitmapImageRep(cgImage: image)
+        var ink = 0
+        for x in 204..<240 {
+            for y in 121..<137 {
+                if let color = pixels.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB),
+                   color.redComponent < 0.42 && color.greenComponent < 0.42 {
+                    ink += 1
+                    break
+                }
+            }
+        }
+        if ink >= 4 {
+            canvas.displayIfNeeded()
+            print("First key to visible text:", ContinuousClock.now - start)
+            firstKey = nil
+        }
+    }
     @MainActor static var expected = Set<Data>()
     @MainActor static func expect(_ jpeg: Data) {
         expected.insert(Data(SHA256.hash(data: jpeg)))
@@ -176,7 +203,11 @@ final class LabVM: Sendable {
             window.sendEvent(event)
         }
         let mapping:[Character:UInt16]=["r":15,"e":14,"m":46,"o":31,"t":17," ":49,"a":0,"d":2,"y":16,"s":1,"1":18,"2":19,"3":20]
+        var lastKey = ContinuousClock.now
+        firstKey = .now
         for char in "remote ready 123s" {
+            trace("key")
+            if char == "3" { lastKey = .now }
             let flags:NSEvent.ModifierFlags = char == "s" ? .command : []
             for type in [NSEvent.EventType.keyDown,.keyUp] {
                 let event=NSEvent.keyEvent(with:type,location:point,modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,
@@ -190,8 +221,8 @@ final class LabVM: Sendable {
         // A successful save by itself does not prove that the window updated.
         var frame: CGImage?
         let start = ContinuousClock.now
-        for _ in 0..<300 {
-            try await Task.sleep(for:.milliseconds(100))
+        for _ in 0..<1500 {
+            try await Task.sleep(for:.milliseconds(20))
             guard let decoded=canvas.frameImage, let jpeg=canvas.lastJPEG, expected.contains(Data(SHA256.hash(data:jpeg))) else { continue }
             let pixels=NSBitmapImageRep(cgImage:decoded)
             var columns = 0
@@ -205,6 +236,8 @@ final class LabVM: Sendable {
                 }
             }
             if columns > 32 {
+                canvas.displayIfNeeded()
+                print("Last character to confirmed display:", ContinuousClock.now - lastKey)
                 frame = decoded
                 print("Updated text reached viewer after typing:", ContinuousClock.now - start)
                 break

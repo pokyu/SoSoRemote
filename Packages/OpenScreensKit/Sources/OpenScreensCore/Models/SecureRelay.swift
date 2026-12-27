@@ -128,26 +128,30 @@ actor SecureRelay {
         return try ChaChaPoly.Nonce(data: bytes)
     }
 
-    func write(_ data: Data) async throws {
+    func write(_ data: Data, prefix: Data? = nil) async throws {
         guard !data.isEmpty else { return }
-        try await transmit(data)
+        try await transmit(data, prefix: prefix)
     }
 
-    private func transmit(_ data: Data) async throws {
+    private func transmit(_ data: Data, prefix: Data? = nil) async throws {
         guard !failed else { throw Failure.closed }
         do {
             // Four length bytes and a 16-byte tag per record, including idle records.
             let records = max(1, (data.count + Self.maxPayload - 1) / Self.maxPayload)
             var packet = Data(capacity: data.count + records * 20)
-            var rest = data[...]
-            repeat {
-                let part = rest.prefix(Self.maxPayload)
+            func appendRecord(_ part: Data) throws {
                 let header = withUnsafeBytes(of: UInt32(part.count).bigEndian) { Data($0) }
                 let sealed = try ChaChaPoly.seal(part, using: outbound, nonce: nonce(sent), authenticating: header)
                 sent += 1
                 packet.append(header)
                 // The receiver derives the 12-byte nonce from its record counter.
                 packet.append(sealed.combined.dropFirst(12))
+            }
+            if let prefix { try appendRecord(prefix) }
+            var rest = data[...]
+            repeat {
+                let part = rest.prefix(Self.maxPayload)
+                try appendRecord(part)
                 rest = rest.dropFirst(part.count)
             } while !rest.isEmpty
             lastWrite = .now

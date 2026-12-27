@@ -1,5 +1,7 @@
 SoSoRemote 互联网测试版 · Intel 与 Apple 芯片通用 · macOS 15 及以上
 
+建议两台 Mac 同时更新。新版会自动协商增量画面和拥塞控制，任一端使用旧版时保留整帧传输。无需更换公网服务。
+
 客户端通用版构建命令（仅开发者需要）
 bash scripts/build-internet-universal.sh ../SoSoRemote-builds/SoSoRemote-Library
 

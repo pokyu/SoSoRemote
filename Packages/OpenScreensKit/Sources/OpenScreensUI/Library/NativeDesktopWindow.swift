@@ -191,8 +191,12 @@ final class NativeDesktopCanvas: NSView {
                     }
                     #if SOSO_DESKTOP_LAB
                     remote.canvas.lastJPEG = data
+                    Lab.trace("decoded \(data.count)")
                     #endif
                     remote.canvas.frameImage = image
+                    #if SOSO_DESKTOP_LAB
+                    Lab.measureFirstText(remote.canvas, image)
+                    #endif
                     remote.window.title = target.name + " · 加密远程控制"
                 }
             } catch {

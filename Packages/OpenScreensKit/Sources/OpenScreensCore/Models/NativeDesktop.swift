@@ -2,6 +2,7 @@
 import AppKit
 import ScreenCaptureKit
 import CoreImage
+import Compression
 
 public struct DesktopInput: Codable, Sendable {
     public enum Kind: String, Codable, Sendable { case move, down, up, drag, scroll, keyDown, keyUp, release }
@@ -9,6 +10,12 @@ public struct DesktopInput: Codable, Sendable {
     public let x, y: Double
     public let code, count: Int
     public let flags: UInt64
+    fileprivate var frameControl: String?
+    static func control(_ name: String) -> DesktopInput {
+        var input = DesktopInput(.release)
+        input.frameControl = name
+        return input
+    }
     public init(_ kind: Kind, x: Double = 0, y: Double = 0, code: Int = 0, count: Int = 1, flags: UInt64 = 0) {
         self.kind = kind
         self.x = x
@@ -99,7 +106,109 @@ private struct DesktopEvents {
     }
 }
 
+// The viewer advertises support in a benign release event. Older hosts ignore
+// the extra JSON field and continue sending ordinary JPEG records.
+actor DesktopFlow {
+    private var enabled = false
+    private var outstanding: [Int] = []
+    private let credits = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+    func consume(_ event: DesktopInput) -> Bool {
+        guard event.kind == .release, let control = event.frameControl else { return false }
+        if control == "compact1" { enabled = true }
+        if control == "ack1", !outstanding.isEmpty {
+            outstanding.removeFirst()
+            credits.continuation.yield(())
+        }
+        return true
+    }
+
+    func pump(_ frames: AsyncStream<Data>, over channel: SecureRelay) async throws {
+        // Avoid flooding the relay with legacy full frames during negotiation.
+        // A legacy viewer still gets its first frame immediately.
+        let deadline = ContinuousClock.now + .milliseconds(900)
+        var previous = Data()
+        var signals = credits.stream.makeAsyncIterator()
+        var source = frames.makeAsyncIterator()
+        while !Task.isCancelled {
+            // Wait before pulling the newest frame, never queue old screenshots.
+            while outstanding.count >= 4 || outstanding.reduce(0, +) >= 65536 {
+                guard await signals.next() != nil else { return }
+            }
+            guard let jpeg = await source.next() else { return }
+            guard !jpeg.isEmpty, jpeg.count <= 4194304 else { continue }
+            if enabled {
+                let packet = DesktopCodec.pack(jpeg, previous: previous)
+                #if SOSO_DESKTOP_LAB
+                Lab.trace("compact \(packet.count)/\(jpeg.count)")
+                #endif
+                previous = jpeg
+                outstanding.append(packet.count)
+                try await NativeDesktop.sendFrame(packet, over: channel, compact: true)
+            } else {
+                try await NativeDesktop.sendFrame(jpeg, over: channel)
+                while !enabled && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(15))
+                }
+            }
+        }
+    }
+}
+
+actor DesktopCodec {
+    private var previous = Data()
+    static func pack(_ jpeg: Data, previous: Data) -> Data {
+        let limit = min(jpeg.count, previous.count)
+        var prefix = 0, suffix = 0
+        if limit > 0 {
+            jpeg.withUnsafeBytes { (a: UnsafeRawBufferPointer) in
+                previous.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+                    while prefix < limit && a[prefix] == b[prefix] { prefix += 1 }
+                    while suffix < limit-prefix && a[a.count-1-suffix] == b[b.count-1-suffix] { suffix += 1 }
+                }
+            }
+        }
+        let middle = jpeg.dropFirst(prefix).dropLast(suffix)
+        var result = Data()
+        for n in [prefix, suffix, middle.count] {
+            withUnsafeBytes(of: UInt32(n).bigEndian) { result.append(contentsOf: $0) }
+        }
+        if middle.count > 512, let compressed = try? (middle as NSData).compressed(using: .lzfse),
+           compressed.length < middle.count {
+            result.append(compressed as Data)
+        } else { result.append(middle) }
+        return result
+    }
+
+    func unpack(_ packet: Data) throws -> Data {
+        guard packet.count >= 12 else { throw URLError(.badServerResponse) }
+        func number(_ i: Int) -> Int { packet[i..<i+4].reduce(0) { ($0 << 8) | Int($1) } }
+        let prefix = number(0), suffix = number(4), length = number(8)
+        guard prefix + suffix <= previous.count, (1...4194304).contains(prefix+suffix+length),
+              packet.count-12 <= length else { throw URLError(.badServerResponse) }
+        var jpeg = Data(previous.prefix(prefix))
+        if packet.count-12 == length {
+            jpeg.append(packet.dropFirst(12))
+        } else {
+            guard packet.count > 12 else { throw URLError(.badServerResponse) }
+            var output = Data(count: length+1)
+            let size = output.withUnsafeMutableBytes { dst in
+                packet.withUnsafeBytes { src in
+                    compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, length+1,
+                        src.bindMemory(to: UInt8.self).baseAddress!+12, packet.count-12, nil, COMPRESSION_LZFSE)
+                }
+            }
+            guard size == length else { throw URLError(.badServerResponse) }
+            jpeg.append(output.prefix(size))
+        }
+        jpeg.append(previous.suffix(suffix))
+        previous = jpeg
+        return jpeg
+    }
+}
+
 public final class NativeDesktop: Sendable {
+    private let decoder = DesktopCodec()
     private let stream: SecureRelay
     private init(_ stream: SecureRelay) { self.stream = stream }
     public func close() { stream.close() }
@@ -113,6 +222,7 @@ public final class NativeDesktop: Sendable {
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
         let desktop = NativeDesktop(channel)
         try await channel.write(hello)
+        try await desktop.send(.control("compact1"))
         guard try await channel.read() == hello else { throw URLError(.badServerResponse) }
         return desktop
     }
@@ -124,26 +234,54 @@ public final class NativeDesktop: Sendable {
     public func nextFrame() async throws -> Data {
         let header = try await stream.read()
         guard header.count == 4 else { throw URLError(.badServerResponse) }
-        let length = header.reduce(0) { ($0 << 8) | Int($1) }
-        guard (1...4194304).contains(length) else { throw URLError(.dataLengthExceedsMaximum) }
+        let marker = header.reduce(0) { ($0 << 8) | Int($1) }
+        let compact = marker & 0x80000000 != 0
+        let length = marker & 0x7fffffff
+        guard (1...(compact ? 4194316 : 4194304)).contains(length) else { throw URLError(.dataLengthExceedsMaximum) }
         var frame = Data()
         while frame.count < length {
             let part = try await stream.read()
             guard part.count <= length - frame.count else { throw URLError(.badServerResponse) }
             frame.append(part)
         }
+        if compact {
+            let jpeg = try await decoder.unpack(frame)
+            try await send(.control("ack1"))
+            return jpeg
+        }
         return frame
     }
 
-    static func sendFrame(_ frame: Data, over channel: SecureRelay) async throws {
-        try await channel.write(withUnsafeBytes(of: UInt32(frame.count).bigEndian) { Data($0) })
-        for offset in stride(from: 0, to: frame.count, by: 65536) {
-            try await channel.write(frame.subdata(in: offset..<min(frame.count,offset+65536)))
+    static func sendFrame(_ frame: Data, over channel: SecureRelay, compact: Bool = false) async throws {
+        let marker = UInt32(frame.count) | (compact ? 0x80000000 : 0)
+        let header = withUnsafeBytes(of: marker.bigEndian) { Data($0) }
+        let batch = 3 * 65536
+        for offset in stride(from: 0, to: frame.count, by: batch) {
+            try await channel.write(frame.subdata(in: offset..<min(frame.count,offset+batch)),
+                                    prefix: offset == 0 ? header : nil)
         }
     }
 
     #if SOSO_DESKTOP_TEST
     static func checkFrames(_ host: SecureRelay, _ viewer: SecureRelay) async throws {
+        let codec = DesktopCodec()
+        let base = Data(repeating: 0xa1, count: 300000)
+        var edited = base
+        edited[20000] = 0xf0
+        var previous = Data()
+        for frame in [base, edited, edited, Data([1]), Data([1,2]), base] {
+            let payload = DesktopCodec.pack(frame, previous: previous)
+            let decoded = try await codec.unpack(payload)
+            precondition(decoded == frame)
+            previous = frame
+        }
+        for invalid in [Data(), Data(repeating: 255, count: 12), Data(repeating: 0, count: 12)] {
+            do {
+                _ = try await codec.unpack(invalid)
+                preconditionFailure("Invalid frame accepted")
+            } catch is URLError {}
+        }
+        print("Compact desktop roundtrip and invalid records passed")
         let remote = NativeDesktop(viewer)
         let data = Data(repeating: 77, count: 327689)
         async let sending: Void = sendFrame(data, over: host)
@@ -186,14 +324,9 @@ public final class NativeDesktop: Sendable {
         try Task.checkCancellation()
         try await capture.startCapture()
         defer { capture.stopCapture(completionHandler: nil) }
+        let flow = DesktopFlow()
         try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                for await frame in output.frames.stream {
-                    try Task.checkCancellation()
-                    guard frame.count <= 4194304 else { continue }
-                    try await sendFrame(frame, over: channel)
-                }
-            }
+            group.addTask { try await flow.pump(output.frames.stream, over: channel) }
             group.addTask {
                 var events = DesktopEvents(display: id)
                 defer { events.release() }
@@ -201,7 +334,9 @@ public final class NativeDesktop: Sendable {
                     let data = try await channel.read()
                     try Task.checkCancellation()
                     guard data.count < 1024 else { throw URLError(.badServerResponse) }
-                    try events.apply(JSONDecoder().decode(DesktopInput.self, from: data))
+                    let input = try JSONDecoder().decode(DesktopInput.self, from: data)
+                    if await flow.consume(input) { continue }
+                    try events.apply(input)
                 }
             }
             defer { channel.close(); group.cancelAll() }

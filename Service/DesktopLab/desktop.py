@@ -94,7 +94,6 @@ def inputs():
 threading.Thread(target=inputs,daemon=True).start()
 last=None
 saved=None
-doc=home/"Remote-Test.txt"
 while True:
     raw=root.get_image(0,0,W,H,X.ZPixmap,0xffffffff).data
     if saved is None and doc.is_file() and doc.stat().st_size < 128 and doc.read_bytes().strip()==b"remote ready 123":
@@ -108,4 +107,4 @@ while True:
         data=out.getvalue()
         sys.stdout.buffer.write(struct.pack('>I',len(data) | (0x80000000 if verified else 0))+data)
         last=state
-    time.sleep(.16)
+    time.sleep(.045)
