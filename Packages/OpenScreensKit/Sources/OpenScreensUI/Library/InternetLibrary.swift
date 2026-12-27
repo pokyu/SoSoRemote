@@ -79,7 +79,7 @@ private struct InternetGrid: View {
     private var groups: [String] { library.prefs.groups.keys.sorted() }
     private var cleanName: String { groupName.trimmingCharacters(in:.whitespacesAndNewlines) }
     private func online(_ d: AccountDevice) -> Bool {
-        !account.statusUnconfirmed && (d.id == local || account.directory?.isOnline(d, at:now) == true)
+        !account.statusUnconfirmed && account.directory?.isOnline(d, at:now) == true
     }
     private var visible: [AccountDevice] {
         let items: [AccountDevice]
@@ -186,12 +186,15 @@ private struct InternetGrid: View {
         }
     }
     private func status(_ d: AccountDevice) -> String {
-        if d.id == local { return account.publishing ? "本机 · 允许远控" : "本机 · 仅控制端" }
+        if d.id == local {
+            guard online(d) else { return "本机 · 正在同步" }
+            return account.publishing ? "本机 · 允许远控" : "本机 · 仅控制端"
+        }
         if account.statusUnconfirmed { return "状态待确认" }
         if !online(d) { return "离线" }
         if d.relayStatus == .busy { return "控制中" }
         if d.relayStatus == .ready { return "可连接" }
-        return d.canHost ? "正在准备" : "仅控制端"
+        return d.canHost ? "正在准备" : "在线 · 仅控制端"
     }
     private func card(_ d: AccountDevice) -> some View {
         let star = library.prefs.favorites.contains(d.id)
@@ -280,6 +283,10 @@ private struct InternetGrid: View {
                     now = .now
                     do { try await Task.sleep(for:.seconds(5)) } catch { break }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                now = .now
+                Task { await account.refresh() }
             }
             .onDisappear { lookup.cancel() }
             .onChange(of:shelf) { query = ""; selected = nil }

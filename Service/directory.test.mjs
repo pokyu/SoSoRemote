@@ -540,3 +540,35 @@ test('only the configured gateway can separate source budgets, never the account
     assert.equal(await gateway('same', '198.51.100.' + (i + 1)), i < 8 ? 403 : 429)
   }
 })
+
+test('Mac presence is independent of control and automatic names respect aliases', async t => {
+  let now = Date.now()
+  const server = directory(':memory:', () => now).listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(() => server.close())
+  const call = async (path,user,body,method = body ? 'POST' : 'GET',status = 200) => {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path,{
+      method, body:JSON.stringify(body),headers:{Authorization:'Bearer '+user?.token, Prefer:'wait=8'}
+    })
+    assert.equal(res.status,status)
+    return res.json()
+  }
+  const form = {name:'Mac · 2484',email:'studio',password:'test',platform:'mac'}
+  const a = await call('register',null,form)
+  const b = await call('login',null,{...form,name:'Mac · B961'})
+  const beat = (user,machineName) => call('heartbeat',user,{canHost:false,machineName})
+  await beat(a,'Studio-Mac')
+  await beat(b,'Notebook')
+  now += 46000
+  await call('devices',a)
+  const result = await beat(b,'Notebook-2')
+  assert.deepEqual(result.devices.map(d=>d.name),['Studio-Mac','Notebook-2'])
+  assert.ok(result.devices.every(d=>!d.canHost && Date.parse(d.onlineUntil)>now))
+  await call('resolve',a,{deviceID:b.deviceID},'POST',404)
+  await call('devices/'+b.deviceID,a,{name:'办公室'},'PATCH')
+  assert.equal((await beat(b,'New-Name')).devices[1].name,'办公室')
+  await call('heartbeat',b,{canHost:false,machineName:'bad\nname'},'POST',400)
+  await call('heartbeat',a,{canHost:true,hostname:'studio.local'})
+  now += 46000
+  assert.ok(Date.parse((await call('devices',a)).devices[0].onlineUntil)<now)
+})

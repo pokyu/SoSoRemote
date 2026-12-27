@@ -66,6 +66,8 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     CREATE TABLE IF NOT EXISTS devices(
       id TEXT PRIMARY KEY, owner TEXT REFERENCES accounts(id), name TEXT, platform TEXT,
       hosting INTEGER, token TEXT UNIQUE, expires INTEGER, presence INTEGER);
+    CREATE TABLE IF NOT EXISTS device_naming(
+      device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, automatic INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS installations(
       owner TEXT NOT NULL, installation TEXT NOT NULL,
       device TEXT UNIQUE NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -243,11 +245,12 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
           purge.run(accountID, now)
         }
         const identity = installation && digest(platform + '/' + installation.toLowerCase())
-        const previous = identity && query(`SELECT d.id,d.name FROM installations i
+        const previous = identity && query(`SELECT d.id,d.name,n.automatic FROM installations i LEFT JOIN device_naming n ON n.device=i.device
           JOIN devices d ON d.id=i.device WHERE i.owner=? AND i.installation=?`).get(accountID, identity)
         if (previous) query('DELETE FROM devices WHERE id=? AND owner=?').run(previous.id, accountID)
         query('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)').run(deviceID, accountID,
           previous?.name ?? name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + leaseMs)
+        if (previous?.automatic != null) query('INSERT INTO device_naming VALUES(?,?)').run(deviceID, previous.automatic)
         if (identity) query('INSERT INTO installations VALUES(?,?,?)').run(accountID, identity, deviceID)
       })
       return { accountID, deviceID, token }
@@ -257,6 +260,13 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     requireValue(me, 401)
     const owner = me.owner
     if (expired.get(owner, now)) change(owner, () => purge.run(owner, now))
+    // Older Mac viewers long-poll but never explicitly renew their presence.
+    // Never keep a host publication alive through a directory read.
+    if (route === 'GET /v1/devices' && req.headers.prefer === 'wait=8' &&
+        me.platform === 'mac' && !me.hosting && me.presence <= now + 20000 && me.presence < me.expires) {
+      change(owner, () => query('UPDATE devices SET presence=? WHERE id=?')
+        .run(Math.min(now + leaseMs, me.expires), me.id))
+    }
     if (route === 'POST /v1/identity') {
       requireValue(relay && tls, 404)
       const { publicKey, deviceID } = body
@@ -287,9 +297,20 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       })
     } else if (route === 'POST /v1/heartbeat') {
       requireValue(typeof body.canHost === 'boolean' && (!body.canHost || me.platform === 'mac'))
+      const machineName = body.machineName
+      if (machineName !== undefined) requireValue(me.platform === 'mac' && typeof machineName === 'string' &&
+        machineName.length <= 80 && machineName.trim() && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(machineName))
       if (body.canHost) requireValue(validHost(body.hostname) ||
         (relay && tls && body.responds === true && body.hostname === me.id + '.relay.invalid'))
       change(owner, () => {
+        if (machineName !== undefined) {
+          const mode = query('SELECT automatic FROM device_naming WHERE device=?').get(me.id)
+          const automatic = mode ? mode.automatic : (me.name === machineName || /^Mac · [A-F0-9]{4}$/.test(me.name))
+          if (!mode) query('INSERT INTO device_naming VALUES(?,?)').run(me.id, Number(automatic))
+          if (automatic && me.name !== machineName) {
+            query('UPDATE devices SET name=? WHERE id=?').run(machineName.trim(), me.id)
+          }
+        }
         query('UPDATE devices SET hosting=?,presence=? WHERE id=?')
           .run(Number(body.canHost), Math.min(now + leaseMs, me.expires), me.id)
         if (body.canHost) {
@@ -407,8 +428,11 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       const target = req.url.split('/').pop().toLowerCase()
       requireValue(typeof body.name === 'string' && body.name.trim().length > 0 &&
         body.name.length <= 80 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(body.name))
-      change(owner, () => requireValue(query('UPDATE devices SET name=? WHERE owner=? AND id=?')
-        .run(body.name.trim(), owner, target).changes, 404))
+      change(owner, () => {
+        requireValue(query('UPDATE devices SET name=? WHERE owner=? AND id=?')
+          .run(body.name.trim(), owner, target).changes, 404)
+        query('INSERT OR REPLACE INTO device_naming VALUES(?,0)').run(target)
+      })
     } else if (req.method === 'DELETE' && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)) {
       const target = req.url.split('/').pop().toLowerCase()
       change(owner, () => requireValue(query('DELETE FROM devices WHERE owner=? AND id=?')

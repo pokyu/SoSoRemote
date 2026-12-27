@@ -47,6 +47,19 @@ final class DeviceAccount {
     var message: String?
     #if os(macOS)
     private let heartbeat = MacPublicationHeartbeat()
+
+    private static var macName: String? {
+        guard DirectoryClient.internetOnly else { return nil }
+        return SCDynamicStoreCopyLocalHostName(nil) as String?
+    }
+
+    // Presence belongs to the login. Receiving input requires a separate opt-in.
+    private func startPresence() {
+        heartbeat.start { [weak self] in
+            guard let self, self.login != nil, DirectoryClient.internetOnly || self.publishing else { return }
+            await self.refresh(force: true)
+        }
+    }
     @ObservationIgnored private var inbox: Task<Void, Never>?
 
     private(set) var relayEnabled = false
@@ -140,16 +153,13 @@ final class DeviceAccount {
         didSet {
             if publishing {
                 sharingStatus = nil
-                heartbeat.start { [weak self] in
-                    guard let self, self.publishing else { return }
-                    await self.refresh(force: true)
-                }
+                startPresence()
             } else {
                 inbox?.cancel()
                 inbox = nil
                 relayEnabled = false
                 stopRelay()
-                heartbeat.stop()
+                if !DirectoryClient.internetOnly { heartbeat.stop() }
                 setRestoreDiscovery(false)
             }
         }
@@ -168,10 +178,12 @@ final class DeviceAccount {
 
     private func resumeDiscovery(_ saved: Login) {
         if DirectoryClient.internetOnly {
-            guard UserDefaults.standard.bool(forKey: "nativeHost." + saved.session.deviceID.uuidString),
-                  CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else { return }
-            publishing = true
-            relayEnabled = true
+            if UserDefaults.standard.bool(forKey: "nativeHost." + saved.session.deviceID.uuidString),
+               CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() {
+                publishing = true
+                relayEnabled = true
+            }
+            startPresence()
             Task { [weak self] in await self?.refresh(force: true) }
             return
         }
@@ -332,6 +344,7 @@ final class DeviceAccount {
         }
         #if os(macOS)
         if let login { UserDefaults.standard.removeObject(forKey: "nativeHost." + login.session.deviceID.uuidString) }
+        heartbeat.stop()
         publishing = false
         useTailscale = false
         sharingStatus = nil
@@ -435,7 +448,12 @@ final class DeviceAccount {
             #endif
             let installation = try DirectoryClient.installationID(for: url)
             let model = platform == .mac ? "Mac" : platform.rawValue
-            let name = model + " · " + installation.uuidString.prefix(4)
+            let fallback = model + " · " + installation.uuidString.prefix(4)
+            #if os(macOS)
+            let name = Self.macName ?? fallback
+            #else
+            let name = fallback
+            #endif
             let session = try await client.signIn(email: email, password: password, name: name,
                                                   platform: platform, register: register, installation: installation,
                                                   invitation: invitation)
@@ -452,6 +470,7 @@ final class DeviceAccount {
             }
             login = saved
             #if os(macOS)
+            if DirectoryClient.internetOnly { startPresence() }
             if MacLANProfile.enabled { MacLANService.shared.didLogin() }
             #endif
             directory = AccountDirectory(accountID: session.accountID)
@@ -463,8 +482,10 @@ final class DeviceAccount {
     private func sync(_ saved: Login) async throws {
         let client = try Self.client(saved.server)
         var host = hostname
+        var machineName: String?
         var issue: String?
         #if os(macOS)
+        machineName = Self.macName
         // Send the withdrawal before stopping the task that initiated it.
         guard let attempt = directory?.sessionID else { return }
         defer { if issue != nil && directory?.sessionID == attempt { publishing = false } }
@@ -496,7 +517,7 @@ final class DeviceAccount {
         }
         #endif
         guard let id = directory?.sessionID else { return }
-        let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host, responds: host != nil)
+        let snapshot = try await client.snapshot(saved.session, heartbeat: host != nil, hostname: host, responds: host != nil, machineName: machineName)
         guard directory?.sessionID == id else { return }
         #if os(macOS)
         if publishing != (host != nil), DirectoryClient.internetOnly { return }
@@ -505,7 +526,7 @@ final class DeviceAccount {
         apply(snapshot, sessionID: id)
         statusUnconfirmed = false
         lastSync = Date()
-        message = issue
+        if issue != nil || !DirectoryClient.internetOnly { message = issue }
         if saved.server.scheme == "https", publishedIdentity != saved.session.deviceID {
             publishedIdentity = saved.session.deviceID
             Task { [weak self] in

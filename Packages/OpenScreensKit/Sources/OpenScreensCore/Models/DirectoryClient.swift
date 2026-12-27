@@ -242,9 +242,9 @@ public struct DirectoryClient: Sendable {
         }
     }
 
-    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil, hostname: String? = nil, responds: Bool = false) async throws -> AccountSnapshot {
-        struct Presence: Encodable { let canHost: Bool; let hostname: String?; let responds: Bool }
-        let body = try heartbeat.map { try JSONEncoder().encode(Presence(canHost: $0, hostname: $0 ? hostname : nil, responds: $0 && responds)) }
+    public func snapshot(_ session: DirectorySession, heartbeat: Bool? = nil, hostname: String? = nil, responds: Bool = false, machineName: String? = nil) async throws -> AccountSnapshot {
+        struct Presence: Encodable { let canHost: Bool; let hostname: String?; let responds: Bool; let machineName: String? }
+        let body = try heartbeat.map { try JSONEncoder().encode(Presence(canHost: $0, hostname: $0 ? hostname : nil, responds: $0 && responds, machineName: machineName)) }
         let result: AccountSnapshot = try await request(body == nil ? "devices" : "heartbeat",
             method: body == nil ? "GET" : "POST", session: session, body: body)
         guard result.accountID == session.accountID else { throw Failure.wrongAccount }

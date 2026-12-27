@@ -24,7 +24,8 @@ const headers = req => {
   return filtered
 }
 const gateway = createServer((req,res) => {
-  if (!req.url.startsWith('/v1/') || !['GET','POST'].includes(req.method)) {
+  if (!req.url.startsWith('/v1/') || !(['GET','POST'].includes(req.method) ||
+      (['PATCH','DELETE'].includes(req.method) && /^\/v1\/devices\/[a-f0-9-]{36}$/i.test(req.url)))) {
     res.writeHead(404).end()
     return
   }
