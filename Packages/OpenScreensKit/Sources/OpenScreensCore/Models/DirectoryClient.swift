@@ -1,4 +1,46 @@
 import Foundation
+#if os(macOS)
+import Security
+
+// A local profile pins a single self-signed leaf only inside the LAN edition.
+public struct MacLANProfile: Codable, Sendable {
+    public let host: String
+    public let certificate: Data
+    public var address: String { "https://" + host + ":47871" }
+    public static var enabled: Bool {
+        #if SOSO_LAN_TEST
+        true
+        #else
+        Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.lan"
+        #endif
+    }
+    public static var root: URL {
+        #if SOSO_LAN_TEST
+        return URL(fileURLWithPath: ProcessInfo.processInfo.environment["LAN_CHECK_ROOT"]!)
+        #else
+        return URL.applicationSupportDirectory.appendingPathComponent("dev.pokyu.sosoremote.lan")
+        #endif
+    }
+    public static var file: URL { root.appendingPathComponent("SoSoRemote-LAN.json") }
+    public static var current: Self? {
+        guard enabled, let data = try? Data(contentsOf: file) else { return nil }
+        return try? validated(data)
+    }
+    public static func validated(_ data: Data) throws -> Self {
+        guard data.count < 16384 else { throw DirectoryClient.Failure.invalidEndpoint }
+        let profile = try JSONDecoder().decode(Self.self, from: data)
+        let localName = profile.host.wholeMatch(of: /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local/) != nil
+        #if SOSO_LAN_TEST
+        let valid = localName || profile.host == "127.0.0.1"
+        #else
+        let valid = localName
+        #endif
+        guard valid, SecCertificateCreateWithData(nil, profile.certificate as CFData) != nil
+        else { throw DirectoryClient.Failure.invalidEndpoint }
+        return profile
+    }
+}
+#endif
 
 public struct DirectorySession: Codable, Sendable {
     public let accountID: UUID
@@ -11,6 +53,25 @@ public struct DirectoryClient: Sendable {
     private let endpoint: URL
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        #if os(macOS)
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            let space = challenge.protectionSpace
+            guard MacLANProfile.enabled, space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+                  space.port == 47871 else { return completionHandler(.performDefaultHandling, nil) }
+            guard let profile = MacLANProfile.current, space.host.lowercased() == profile.host,
+                  let trust = space.serverTrust,
+                  let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+                  SecCertificateCopyData(leaf) as Data == profile.certificate,
+                  SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, profile.host as CFString)) == errSecSuccess,
+                  SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+                  SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+                  SecTrustEvaluateWithError(trust, nil)
+            else { return completionHandler(.cancelAuthenticationChallenge, nil) }
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        #endif
+
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -72,6 +133,12 @@ public struct DirectoryClient: Sendable {
     private let beforeRequest: (@Sendable () async throws -> Void)?
 
     public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {
+        #if os(macOS)
+        if MacLANProfile.enabled {
+            guard let profile = MacLANProfile.current, endpoint.absoluteString == profile.address
+            else { throw Failure.invalidEndpoint }
+        }
+        #endif
         self.beforeRequest = beforeRequest
         guard let host = endpoint.host, !host.isEmpty, endpoint.user == nil, endpoint.password == nil,
               endpoint.query == nil, endpoint.fragment == nil,

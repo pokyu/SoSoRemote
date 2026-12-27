@@ -15,7 +15,11 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root="$work/image"
-app="$root/SoSoRemote.app"
+name=SoSoRemote
+if [[ $(plutil -extract CFBundleIdentifier raw "$source_app/Contents/Info.plist") == dev.pokyu.sosoremote.lan ]]; then
+    name="SoSoRemote LAN"
+fi
+app="$root/$name.app"
 mkdir -p "$root"
 ditto "$source_app" "$app"
 # The embedded runtime ships only for arm64. Thin the staged executable
@@ -30,8 +34,14 @@ test -x "$binary"
 mkdir -p "$app/Contents/Helpers"
 cp "$runtime" "$app/Contents/Helpers/node"
 cp "$license" "$app/Contents/Resources/Node-LICENSE.txt"
-cp Service/directory.mjs "$app/Contents/Resources/"
-plutil -replace CFBundleDisplayName -string SoSoRemote "$app/Contents/Info.plist"
+if [[ "$name" == "SoSoRemote LAN" ]]; then
+    mkdir -p "$app/Contents/Resources/LAN"
+    cp Service/{directory,lan}.mjs "$app/Contents/Resources/LAN/"
+    plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
+else
+    cp Service/directory.mjs "$app/Contents/Resources/"
+fi
+plutil -replace CFBundleDisplayName -string "$name" "$app/Contents/Info.plist"
 plutil -replace SUEnableAutomaticChecks -bool NO "$app/Contents/Info.plist"
 directory=${3:-$(plutil -extract SoSoRemoteDirectoryURL raw "$app/Contents/Info.plist" 2>/dev/null || true)}
 if [[ -n "$directory" ]]; then
@@ -59,5 +69,9 @@ if [[ -n "$directory" ]]; then
 切回预设服务请先退出本机账号。切换地址会清空密码和邀请码。
 LOCAL
 fi
-hdiutil create -quiet -volname SoSoRemote -srcfolder "$root" -format UDZO "$destination"
+if [[ "$name" == "SoSoRemote LAN" ]]; then
+    cp docs/双Mac部署.txt "$root/使用说明.txt"
+    bash scripts/check-lan.sh "$app/Contents/Helpers/node" "$app/Contents/Resources/LAN/lan.mjs"
+fi
+hdiutil create -quiet -volname "$name" -srcfolder "$root" -format UDZO "$destination"
 hdiutil verify -quiet "$destination"

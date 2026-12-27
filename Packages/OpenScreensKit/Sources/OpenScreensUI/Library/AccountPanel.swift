@@ -253,6 +253,9 @@ final class DeviceAccount {
     }
 
     init() {
+        #if os(macOS)
+        if MacLANProfile.enabled && MacLANService.shared.host { MacLANService.shared.launch() }
+        #endif
         guard !ephemeralDemo else { return }
         var request = query
         request[kSecReturnData as String] = true
@@ -413,6 +416,9 @@ final class DeviceAccount {
                 return
             }
             login = saved
+            #if os(macOS)
+            if MacLANProfile.enabled { MacLANService.shared.didLogin() }
+            #endif
             directory = AccountDirectory(accountID: session.accountID)
             message = nil
             try await sync(saved)
@@ -785,7 +791,17 @@ struct AccountPanel: View {
     let connect: (DeviceAccount.Destination) -> Void
     @State private var email = ""
     @State private var password = ""
+    private var lanEdition: Bool {
+        #if os(macOS)
+        MacLANProfile.enabled
+        #else
+        false
+        #endif
+    }
     private static let defaultServer: String = {
+        #if os(macOS)
+        if MacLANProfile.enabled { return "" }
+        #endif
         if let value = Bundle.main.object(forInfoDictionaryKey: "SoSoRemoteDirectoryURL") as? String,
            let url = URL(string: value), url.scheme == "https",
            (try? DirectoryClient(endpoint: url)) != nil { return value }
@@ -817,6 +833,15 @@ struct AccountPanel: View {
         NavigationStack {
             Form {
                 #if os(macOS)
+                if lanEdition {
+                    let lan = MacLANService.shared
+                    MacLANSetup(signedIn: account.login != nil)
+                        .onChange(of: lan.address, initial: true) {
+                            server = lan.address
+                            password = ""
+                        }
+                        .onChange(of: lan.invitation, initial: true) { register = lan.invitation != nil }
+                }
                 let local = LocalDirectory.shared
                 let endpoint = account.login?.server ?? URL(string: server)
                 if local.running || endpoint.map({ local.manages($0) }) == true {
@@ -863,7 +888,7 @@ struct AccountPanel: View {
                             get: { account.publishing },
                             set: { enabled in Task { await account.setPublishing(enabled) } }
                         ))
-                        if login.server.scheme == "https" {
+                        if !lanEdition && login.server.scheme == "https" {
                             let unavailable = account.directory?.devices.first { $0.id == login.session.deviceID }?.relayStatus == .unsupported
                             Toggle("允许已信任设备通过加密中继连接", isOn: Binding(
                                 get: { account.relayEnabled }, set: { account.setRelay($0) }
@@ -1002,7 +1027,7 @@ struct AccountPanel: View {
                                 Text("无法确认服务端已移除此设备。清除本机登录后，请在其他已登录设备上移除原设备记录。")
                             }
                     }
-                } else {
+                } else if !lanEdition || !server.isEmpty {
                     Section {
                         TextField("邮箱", text: $email)
                             .autocorrectionDisabled()
@@ -1010,7 +1035,9 @@ struct AccountPanel: View {
                             .keyboardType(.emailAddress).textInputAutocapitalization(.never)
                             #endif
                         SecureField("密码（至少 12 个字符）", text: $password)
-                        if Self.defaultServer.hasPrefix("https://") && !editingServer && server == Self.defaultServer {
+                        if lanEdition {
+                            Text(server).foregroundStyle(.secondary)
+                        } else if Self.defaultServer.hasPrefix("https://") && !editingServer && server == Self.defaultServer {
                             HStack {
                                 Label(String(server.dropFirst(8)), systemImage: "network")
                                     .font(.callout)
@@ -1049,7 +1076,7 @@ struct AccountPanel: View {
                             .accessibilityIdentifier("account.useLocal")
                         }
                         #endif
-                        if register && server.lowercased().hasPrefix("https://") {
+                        if !lanEdition && register && server.lowercased().hasPrefix("https://") {
                             SecureField("注册邀请码（按服务要求填写）", text: $invitation)
                                 .autocorrectionDisabled()
                                 #if os(iOS)
@@ -1067,7 +1094,10 @@ struct AccountPanel: View {
                     Text("登录后自动将本机加入账号，可在设备列表中改名。")
                         .font(.footnote).foregroundStyle(.secondary)
                     Button(register ? "注册账号" : "登录") {
-                        let code = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
+                        var code = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
+                        #if os(macOS)
+                        if lanEdition { code = MacLANService.shared.invitation ?? "" }
+                        #endif
                         invitation = ""
                         let secret = password
                         password = ""
@@ -1075,7 +1105,11 @@ struct AccountPanel: View {
                                                      register: register, invitation: code.isEmpty ? nil : code) }
                     }
                     .disabled(server.isEmpty || email.isEmpty || password.count < 12 || !account.storageAvailable)
-                    Button(register ? "已有账号，去登录" : "创建账号") { invitation = ""; register.toggle() }
+                    Group {
+                        if !lanEdition {
+                            Button(register ? "已有账号，去登录" : "创建账号") { invitation = ""; register.toggle() }
+                        }
+                    }
                     .onChange(of: server) {
                         invitation = ""
                         password = ""
@@ -1403,3 +1437,187 @@ private struct DeviceTrustSheet: View {
         }
     }
 }
+
+#if os(macOS)
+import AppKit
+import CryptoKit
+import UniformTypeIdentifiers
+
+@MainActor @Observable
+private final class MacLANService {
+    static let shared = MacLANService()
+    private(set) var profile = MacLANProfile.current
+    private(set) var running = false
+    private(set) var starting = false
+    private(set) var invitation: String?
+    private(set) var host = UserDefaults.standard.bool(forKey: "lan.host")
+    var issue: String?
+    @ObservationIgnored private var child: Process?
+    @ObservationIgnored private var buffer = Data()
+    private struct Reply: Decodable {
+        let profile: MacLANProfile?
+        let invitation: String?
+        let error: String?
+    }
+
+    var address: String { profile?.address ?? "" }
+    static func fingerprint(_ value: MacLANProfile) -> String {
+        SHA256.hash(data: value.certificate).prefix(8).map { String(format: "%02X", $0) }.joined()
+    }
+    private func save(_ value: MacLANProfile) throws {
+        let data = try JSONEncoder().encode(value)
+        _ = try MacLANProfile.validated(data)
+        try FileManager.default.createDirectory(at: MacLANProfile.root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try data.write(to: MacLANProfile.file, options: .atomic)
+        profile = value
+    }
+
+    func launch() {
+        guard MacLANProfile.enabled, child == nil else { return }
+        issue = nil
+        let task = Process()
+        let pipe = Pipe()
+        let root = MacLANProfile.root.appendingPathComponent("Private")
+        task.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/node")
+        task.arguments = [Bundle.main.resourceURL!.appendingPathComponent("LAN/lan.mjs").path, root.path]
+        task.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = pipe
+        buffer.removeAll()
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            Task { @MainActor [weak self] in
+                guard let self, self.child === task else { return }
+                self.buffer.append(data)
+                guard let reply = try? JSONDecoder().decode(Reply.self, from: self.buffer) else { return }
+                self.buffer.removeAll()
+                guard let profile = reply.profile else {
+                    self.issue = Self.failure(reply.error)
+                    return
+                }
+                do {
+                    try self.save(profile)
+                    self.host = true
+                    UserDefaults.standard.set(true, forKey: "lan.host")
+                    self.invitation = reply.invitation
+                    self.running = true
+                    self.starting = false
+                } catch {
+                    self.issue = "无法保存本机配置，请检查磁盘权限。"
+                    task.terminate()
+                }
+            }
+        }
+        task.terminationHandler = { [weak self] process in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in
+                guard let self, self.child === process else { return }
+                self.child = nil
+                self.invitation = nil
+                self.running = false
+                self.starting = false
+                if process.terminationReason == .exit && process.terminationStatus != 0 && self.issue == nil {
+                    self.issue = Self.failure(nil)
+                }
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try task.run()
+            child = task
+            starting = true
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            issue = "无法启动内置服务，请确认应用已完整安装。"
+        }
+    }
+
+    static func failure(_ code: String?) -> String {
+        switch code {
+        case "network": "请连接使用私有 IPv4 地址的 Wi-Fi 或以太网。"
+        case "identity": "本机名称已更改或证书已到期，请按安装说明更新配置。"
+        case "EADDRINUSE": "端口 47871 已占用，请退出重复启动的服务。"
+        default: "服务未启动，请检查局域网、电脑名称和端口 47871。"
+        }
+    }
+
+    func stop() {
+        if let child, child.isRunning { child.interrupt() }
+    }
+
+    func didLogin() { invitation = nil }
+
+    func exportProfile() {
+        guard let profile else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "SoSoRemote-LAN.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try JSONEncoder().encode(profile).write(to: url, options: .atomic) }
+        catch { issue = "导出失败，请选择其他文件夹。" }
+    }
+
+    func join() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let value = try MacLANProfile.validated(file.read(upToCount: 16384) ?? Data())
+            let confirm = NSAlert()
+            confirm.messageText = "加入 " + value.host + "？"
+            confirm.informativeText = "请与 Mac A 核对证书指纹，完全相同才继续。\n" + Self.fingerprint(value)
+            confirm.addButton(withTitle: "指纹一致，加入")
+            confirm.addButton(withTitle: "取消")
+            guard confirm.runModal() == .alertFirstButtonReturn else { return }
+            try save(value)
+            issue = nil
+        } catch { issue = "无法导入，请选择 Mac A 导出的 SoSoRemote-LAN.json。" }
+    }
+}
+
+private struct MacLANSetup: View {
+    let service = MacLANService.shared
+    let signedIn: Bool
+    var body: some View {
+        Section {
+            if service.starting {
+                ProgressView("正在启动账号服务…")
+            } else if service.host {
+                HStack {
+                    Label(service.running ? "Mac A · 服务运行中" : "Mac A · 服务已停止",
+                          systemImage: "desktopcomputer")
+                    Spacer()
+                    if service.running {
+                        Button("导出给 Mac B") { service.exportProfile() }
+                        Button("停止服务") { service.stop() }
+                    } else {
+                        Button("启动服务") { service.launch() }
+                    }
+                }.buttonStyle(.bordered)
+            } else if !signedIn {
+                HStack {
+                    if service.profile == nil {
+                        Button("Mac A · 创建局域网服务") { service.launch() }
+                    }
+                    Button("Mac B · 导入配置") { service.join() }
+                }.buttonStyle(.bordered)
+            }
+            if let value = service.profile {
+                Text(value.host + " · 指纹 " + MacLANService.fingerprint(value))
+                    .font(.callout.monospaced()).textSelection(.enabled)
+            }
+            if let issue = service.issue { Text(issue).foregroundStyle(.orange) }
+        } header: {
+            Text("双 Mac · 局域网")
+        } footer: {
+            Text("A 提供账号服务并保持应用运行。B 导入公开配置后登录相同账号。远控还需 A 开启系统屏幕共享。")
+        }
+    }
+}
+#endif
