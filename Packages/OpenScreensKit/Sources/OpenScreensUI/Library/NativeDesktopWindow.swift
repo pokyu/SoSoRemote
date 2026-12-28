@@ -7,25 +7,6 @@ import SwiftUI
 #if !SOSO_DESKTOP_LAB
 import OpenScreensCore
 
-final class NativeHostIndicator: NSObject {
-    static let shared = NativeHostIndicator()
-    private var item: NSStatusItem?
-    func show(_ enabled: Bool) {
-        if let item { NSStatusBar.system.removeStatusItem(item) }
-        item = nil
-        guard enabled else { return }
-        let indicator = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        indicator.button?.title = "● 远程控制中"
-        indicator.button?.toolTip = "点击停止本机远程访问"
-        indicator.button?.target = self
-        indicator.button?.action = #selector(stop)
-        item = indicator
-    }
-    @objc private func stop() {
-        Task { await DeviceAccount.shared.setPublishing(false) }
-    }
-}
-
 struct NativeAccess: View {
     let account: DeviceAccount
     @State private var screen = CGPreflightScreenCaptureAccess()

@@ -287,6 +287,9 @@ private struct InternetGrid: View {
             }
             .onDisappear { lookup.cancel() }
             .onChange(of:shelf) { query = ""; selected = nil }
+            .onReceive(NotificationCenter.default.publisher(for:NativeHostIndicator.settingsRequest)) { _ in
+                if !model.isLocked { settings = true }
+            }
             .sheet(isPresented:$settings) {
                 AccountPanel(account:account) { target in settings = false; open(target) }
                     .frame(width:660,height:570)

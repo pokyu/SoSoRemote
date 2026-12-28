@@ -35,6 +35,9 @@ public struct OpenScreensScenes: Scene {
                     LibraryView()
                 }
             }
+                .background {
+                    if DirectoryClient.internetOnly { LibraryStatusBridge() }
+                }
                 .disallowsWindowTabbing()
                 .updateNotices()
                 .appLock()
