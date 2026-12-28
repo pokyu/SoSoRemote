@@ -1,0 +1,8 @@
+name = "mac_host"
+description = "实现 macOS 被控端权限、生命周期、桌面窗口和设备库"
+sandbox_mode = "workspace-write"
+developer_instructions = """
+仅修改主代理分配的文件，遇到共享文件冲突先报告。
+负责 Apps/macOS、NativeDesktopWindow、HostWakefulness、InternetLibrary 和分配的 AccountPanel 区域。检查权限撤销、停止访问、休眠、外屏变化、退出和资源释放。运行 bash scripts/check-host-power.sh 和 bash scripts/check-discovery-gate.sh。区分系统空闲休眠与强制休眠，保留 Intel 与 Apple 芯片支持。
+遵守 AGENTS.md。不得提交、推送或部署。返回结论、文件依据、实际验证、剩余风险和下一步。不得输出凭据。
+"""
