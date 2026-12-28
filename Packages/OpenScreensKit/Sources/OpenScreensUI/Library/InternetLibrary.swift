@@ -16,6 +16,7 @@ final class InternetCollection {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(prefs), forKey: key) }
     }
     init(_ id: UUID) {
+        _ = ConnectionQuality.shared
         let name = "internet.library." + id.uuidString
         key = name
         prefs = UserDefaults.standard.data(forKey:name).flatMap { try? JSONDecoder().decode(Preferences.self, from:$0) } ?? Preferences()
@@ -23,7 +24,7 @@ final class InternetCollection {
     func connected(_ id: UUID) {
         prefs.recent = [id] + prefs.recent.filter { $0 != id }.prefix(49)
     }
-    func quality(_ id: UUID) -> NativeQuality { prefs.quality[id] ?? .balanced }
+    func quality(_ id: UUID) -> NativeQuality { ConnectionQuality.shared.effective(prefs.quality[id] ?? .balanced) }
 }
 
 struct InternetLibrary: View {
@@ -164,13 +165,9 @@ private struct InternetGrid: View {
         } else if d.platform == .mac {
             Button("远程控制",systemImage:"desktopcomputer") { connect(d) }
             Button("设备信任管理",systemImage:"checkmark.shield") { verify = d }
-            Menu("下次连接画质",systemImage:"display") {
-                Picker("画质",selection:Binding(get:{ library.quality(d.id) },set:{ library.prefs.quality[d.id] = $0 })) {
-                    Text("省流量").tag(NativeQuality.saver)
-                    Text("均衡 · 最高 2560 像素").tag(NativeQuality.balanced)
-                    Text("高清 · 最高 3840 像素").tag(NativeQuality.sharp)
-                }.pickerStyle(.inline)
-            }
+            ConnectionQualityMenu(preference:Binding(
+                get:{ library.prefs.quality[d.id] ?? .balanced },
+                set:{ library.prefs.quality[d.id] = $0 }))
         }
         Divider()
         Button(library.prefs.favorites.contains(d.id) ? "取消收藏" : "收藏",systemImage:"star") { favorite(d.id) }

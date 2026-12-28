@@ -39,11 +39,7 @@ struct MobileInternet: View {
                 .toolbar {
                     Menu {
                         Text(login.email)
-                        Picker("连接画质",selection:$quality) {
-                            Text("省流量").tag(NativeQuality.saver)
-                            Text("均衡").tag(NativeQuality.balanced)
-                            Text("高清").tag(NativeQuality.sharp)
-                        }
+                        ConnectionQualityMenu(preference:$quality)
                         Button("退出登录",role:.destructive) { logout = true }
                     } label: { Image(systemName:"person.crop.circle") }
                 }
@@ -81,6 +77,7 @@ struct MobileInternet: View {
                 }
             }
         }
+        .onAppear { _ = ConnectionQuality.shared }
         .task(id:phase == .active ? account.login?.session.deviceID : nil) {
             guard phase == .active, account.login != nil else { return }
             await account.refresh()
@@ -178,7 +175,7 @@ private struct MobileSession: View {
                       let target = await account.resolve(device,relay:true) else { throw URLError(.cannotConnectToHost) }
                 let client = try DeviceAccount.client(login.server)
                 try await client.publishIdentity(session:login.session)
-                let desktop = try await NativeDesktop.connect(client,host:target.publication,session:login.session,quality:quality)
+                let desktop = try await NativeDesktop.connect(client,host:target.publication,session:login.session,quality:ConnectionQuality.shared.effective(quality))
                 defer { desktop.close(); canvas.stop() }
                 try Task.checkCancellation()
                 canvas.start(desktop)

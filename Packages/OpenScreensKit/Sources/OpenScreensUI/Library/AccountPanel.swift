@@ -965,6 +965,7 @@ struct AccountPanel: View {
     @State private var otherDevices: OtherDevices?
     @State private var confirmForget = false
     @State private var editingPassword = false
+    @State private var showDevices = !DirectoryClient.internetOnly
 
     var body: some View {
         NavigationStack {
@@ -1006,7 +1007,7 @@ struct AccountPanel: View {
                         .sheet(isPresented: $editingPassword) {
                             AccountPasswordSheet(account: account, local: login.session.deviceID)
                         }
-                        Text(login.server.absoluteString).foregroundStyle(.secondary)
+                        if !DirectoryClient.internetOnly { Text(login.server.absoluteString).foregroundStyle(.secondary) }
                         if account.statusUnconfirmed {
                             Label("设备状态待确认，正在自动重试", systemImage: "wifi.exclamationmark")
                                 .font(.callout).foregroundStyle(.secondary)
@@ -1062,81 +1063,90 @@ struct AccountPanel: View {
                         Text("关闭后使用触控板模式。下次从账号连接时生效。")
                     }
                     #endif
-                    Section("我的设备") {
-                        TimelineView(.periodic(from: .now, by: 5)) { time in
-                            VStack(spacing: 16) {
-                                ForEach(account.directory?.devices ?? []) { device in
-                                    let online = account.directory?.isOnline(device, at: time.date) == true
-                                    HStack {
-                                        Image(systemName: device.platform == .mac ? "desktopcomputer" :
-                                              device.platform == .iPad ? "ipad" : "iphone")
-                                            .frame(width: 28)
-                                        VStack(alignment: .leading) {
-                                            Text(device.name).font(.headline)
-                                            Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.displayCode)
-                                                .foregroundStyle(.secondary).font(.caption)
-                                                .monospacedDigit()
-                                            if online && !account.statusUnconfirmed {
-                                                Text(device.platform == .mac
-                                                     ? (device.canHost ? "已开启发现" : "未开启发现")
-                                                     : "仅控制端")
-                                                    .foregroundStyle(.secondary).font(.caption2)
-                                            }
-                                            if !DirectoryClient.internetOnly && online && !account.statusUnconfirmed, let network = device.network {
-                                                Label(network.label, systemImage: network == .lan ? "network" : "lock.shield")
-                                                    .font(.caption2).foregroundStyle(.secondary)
-                                            }
-                                            if online, device.canHost, !account.statusUnconfirmed, login.server.scheme == "https",
-                                               let status = device.relayStatus {
-                                                Label(status.label, systemImage: status == .ready ? "lock.shield.fill" : "lock.shield")
-                                                    .font(.caption2).foregroundStyle(status == .ready ? Color.accentColor : Color.secondary)
-                                            }
-                                            if !account.statusUnconfirmed, !online, let seen = device.lastSeenAt {
-                                                Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))
-                                                    .foregroundStyle(.secondary).font(.caption2)
-                                            }
-                                        }
-                                        Spacer()
-                                        if device.id == login.session.deviceID { Text("本机") }
-                                        else {
-                                            if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
-                                                Button(DirectoryClient.internetOnly ? "远程控制" : "连接") {
-                                                    lookup.start(device, account: account) { target in
-                                                        if let target { connect(target) }
-                                                    }
+                    Section {
+                        if DirectoryClient.internetOnly {
+                            Button { showDevices.toggle() } label: {
+                                Label("设备与信任管理",systemImage:showDevices ? "chevron.down" : "chevron.right")
+                            }.buttonStyle(.borderless)
+                        }
+                        if showDevices {
+                            TimelineView(.periodic(from: .now, by: 5)) { time in
+                                VStack(spacing: 16) {
+                                    ForEach(account.directory?.devices ?? []) { device in
+                                        let online = account.directory?.isOnline(device, at: time.date) == true
+                                        HStack {
+                                            Image(systemName: device.platform == .mac ? "desktopcomputer" :
+                                                  device.platform == .iPad ? "ipad" : "iphone")
+                                                .frame(width: 28)
+                                            VStack(alignment: .leading) {
+                                                Text(device.name).font(.headline)
+                                                Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.displayCode)
+                                                    .foregroundStyle(.secondary).font(.caption)
+                                                    .monospacedDigit()
+                                                if online && !account.statusUnconfirmed {
+                                                    Text(device.platform == .mac
+                                                         ? (device.canHost ? "已开启发现" : "未开启发现")
+                                                         : "仅控制端")
+                                                        .foregroundStyle(.secondary).font(.caption2)
                                                 }
-                                                .buttonStyle(.borderedProminent)
+                                                if !DirectoryClient.internetOnly && online && !account.statusUnconfirmed, let network = device.network {
+                                                    Label(network.label, systemImage: network == .lan ? "network" : "lock.shield")
+                                                        .font(.caption2).foregroundStyle(.secondary)
+                                                }
+                                                if online, device.canHost, !account.statusUnconfirmed, login.server.scheme == "https",
+                                                   let status = device.relayStatus {
+                                                    Label(status.label, systemImage: status == .ready ? "lock.shield.fill" : "lock.shield")
+                                                        .font(.caption2).foregroundStyle(status == .ready ? Color.accentColor : Color.secondary)
+                                                }
+                                                if !account.statusUnconfirmed, !online, let seen = device.lastSeenAt {
+                                                    Text("最后在线 " + seen.formatted(date: .abbreviated, time: .shortened))
+                                                        .foregroundStyle(.secondary).font(.caption2)
+                                                }
                                             }
-                                        }
-                                        Menu {
-                                            if !DirectoryClient.internetOnly, device.platform == .mac, device.id != login.session.deviceID {
-                                                AccountPictureMenu(accountID: login.session.accountID, device: device)
-                                            }
-                                            Button("重命名", systemImage: "pencil") {
-                                                editingDevice = device
-                                            }
-                                            if device.id != login.session.deviceID {
-                                                if login.server.scheme == "https", device.relayStatus != .unsupported {
-                                                    if !DirectoryClient.internetOnly, device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
-                                                       device.relayStatus == .ready || device.relayHint == nil {
-                                                        Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
-                                                            lookup.start(device, account: account, relay: true) { target in
-                                                                if let target { connect(target) }
-                                                            }
+                                            Spacer()
+                                            if device.id == login.session.deviceID { Text("本机") }
+                                            else {
+                                                if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
+                                                    Button(DirectoryClient.internetOnly ? "远程控制" : "连接") {
+                                                        lookup.start(device, account: account) { target in
+                                                            if let target { connect(target) }
                                                         }
                                                     }
-                                                    Button("核对设备身份", systemImage: "checkmark.shield") { verifying = device }
+                                                    .buttonStyle(.borderedProminent)
                                                 }
-                                                Button("移除", systemImage: "trash", role: .destructive) { removal = device }
                                             }
-                                        } label: {
-                                            Image(systemName: "ellipsis.circle").accessibilityLabel("管理 " + device.name)
+                                            Menu {
+                                                if !DirectoryClient.internetOnly, device.platform == .mac, device.id != login.session.deviceID {
+                                                    AccountPictureMenu(accountID: login.session.accountID, device: device)
+                                                }
+                                                Button("重命名", systemImage: "pencil") {
+                                                    editingDevice = device
+                                                }
+                                                if device.id != login.session.deviceID {
+                                                    if login.server.scheme == "https", device.relayStatus != .unsupported {
+                                                        if !DirectoryClient.internetOnly, device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
+                                                           device.relayStatus == .ready || device.relayHint == nil {
+                                                            Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
+                                                                lookup.start(device, account: account, relay: true) { target in
+                                                                    if let target { connect(target) }
+                                                                }
+                                                            }
+                                                        }
+                                                        Button("核对设备身份", systemImage: "checkmark.shield") { verifying = device }
+                                                    }
+                                                    Button("移除", systemImage: "trash", role: .destructive) { removal = device }
+                                                }
+                                            } label: {
+                                                Image(systemName: "ellipsis.circle").accessibilityLabel("管理 " + device.name)
+                                            }
                                         }
                                     }
                                 }
                             }
+                            Button("刷新设备") { Task { await account.refresh(force: true) } }
                         }
-                        Button("刷新设备") { Task { await account.refresh(force: true) } }
+                    } header: {
+                        if !DirectoryClient.internetOnly { Text("我的设备") }
                     }
                     if let directory = account.directory, let membership = directory.membership,
                        directory.devices.count > 1 {
@@ -1176,7 +1186,9 @@ struct AccountPanel: View {
                             .textInputAutocapitalization(.never)
                             #endif
                         SecureField("密码", text: $password)
-                        if lanEdition {
+                        if DirectoryClient.internetOnly {
+                            Label("remote.sosobase.com",systemImage:"lock.fill").foregroundStyle(.secondary)
+                        } else if lanEdition {
                             Text(server).foregroundStyle(.secondary)
                         } else if Self.defaultServer.hasPrefix("https://") && !editingServer && server == Self.defaultServer {
                             HStack {
@@ -1224,7 +1236,7 @@ struct AccountPanel: View {
                                 .textInputAutocapitalization(.never)
                                 #endif
                         }
-                        DirectoryProbe(server: server).id(server)
+                        if !DirectoryClient.internetOnly { DirectoryProbe(server: server).id(server) }
                     } footer: {
                         #if os(iOS) && !targetEnvironment(simulator)
                         Text("请核对与 Mac 相同的可信 HTTPS 账号服务地址。127.0.0.1 只指向本机。测试期间请勿使用常用密码。")
