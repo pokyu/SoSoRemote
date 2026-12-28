@@ -1,12 +1,16 @@
 #if os(iOS)
 import UIKit
+import GameController
 import MetalKit
 import CoreImage
 import OpenScreensCore
 
 final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UITextViewDelegate, MTKViewDelegate {
     private let screen = MTKView()
-    private let keyboard = UITextView()
+    private let keyboard = RemoteKeyboard()
+    var hardwareChanged: ((Bool)->Void)?
+    private var pointerHeld = false
+    private var lastHover = 0.0
     private var image: CIImage?
     private var context: CIContext?
     private var queue: (any MTLCommandQueue)?
@@ -31,6 +35,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         screen.enableSetNeedsDisplay = true
         screen.delegate = self
         addSubview(screen)
+        keyboard.emit = { [weak self] in self?.send($0) }
         keyboard.delegate = self
         keyboard.autocorrectionType = .no
         keyboard.autocapitalizationType = .none
@@ -52,13 +57,72 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         panGestureRecognizer.maximumNumberOfTouches = 1
         panGestureRecognizer.require(toFail:drag)
         wheel.delegate = self
-        for gesture in [tap,right,drag,wheel] { screen.addGestureRecognizer(gesture) }
+        let finger = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        panGestureRecognizer.allowedTouchTypes = finger
+        panGestureRecognizer.allowedScrollTypesMask = []
+        for gesture in [tap,right,drag,wheel] {
+            gesture.allowedTouchTypes = finger
+            screen.addGestureRecognizer(gesture)
+        }
+        let pointer = RemotePointer(target:self,action:#selector(mouse))
+        pointer.allowedTouchTypes = [UITouch.TouchType.indirectPointer, .pencil].map { NSNumber(value:$0.rawValue) }
+        screen.addGestureRecognizer(pointer)
+        screen.addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(hover)))
+        let scroll = UIPanGestureRecognizer(target:self,action:#selector(scrollRemote))
+        scroll.allowedTouchTypes = []
+        scroll.allowedScrollTypesMask = .all
+        screen.addGestureRecognizer(scroll)
+        let center = NotificationCenter.default
+        for name in [NSNotification.Name.GCKeyboardDidConnect,.GCKeyboardDidDisconnect,.GCMouseDidDisconnect,
+                     UIApplication.willResignActiveNotification,UIApplication.didBecomeActiveNotification] {
+            center.addObserver(self,selector:#selector(externalChanged(_:)),name:name,object:nil)
+        }
+    }
+    @objc private func externalChanged(_ note:Notification) {
+        guard input != nil else { return }
+        if note.name == .GCKeyboardDidDisconnect || note.name == .GCMouseDidDisconnect || note.name == UIApplication.willResignActiveNotification {
+            keyboard.releaseKeys()
+            pointerHeld = false
+            remoteDrag = false
+        }
+        if note.name == .GCKeyboardDidDisconnect {
+            keyboard.resignFirstResponder()
+            hardwareChanged?(false)
+        } else if note.name == .GCKeyboardDidConnect || note.name == UIApplication.didBecomeActiveNotification {
+            focusHardware()
+        }
+    }
+    private func focusHardware() {
+        let active = GCKeyboard.coalesced != nil
+        hardwareChanged?(active)
+        if active && !keyboard.isFirstResponder { keyboard.becomeFirstResponder() }
+    }
+    @objc private func mouse(_ g:RemotePointer) {
+        switch g.state {
+        case .began:
+            focusHardware()
+            pointerHeld = true
+            pointer(.down,g.point,button:g.button,count:g.clicks)
+        case .changed:
+            if pointerHeld { pointer(.drag,g.point,button:g.button) }
+        default:
+            if pointerHeld { pointer(.up,g.point,button:g.button,count:g.clicks) }
+            pointerHeld = false
+        }
+    }
+    @objc private func hover(_ g:UIHoverGestureRecognizer) {
+        guard !pointerHeld, !remoteDrag, g.state == .changed || g.state == .began else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now-lastHover >= 1.0/60 else { return }
+        lastHover = now
+        pointer(.move,g.location(in:screen))
     }
     required init?(coder:NSCoder) { nil }
     func start(_ desktop:NativeDesktop) {
         stop()
         let events = AsyncStream<DesktopInput>.makeStream(bufferingPolicy:.bufferingOldest(512))
         input = events.continuation
+        focusHardware()
         events.continuation.onTermination = { reason in if case .cancelled = reason { desktop.close() } }
         writer = Task {
             defer { desktop.close() }
@@ -68,6 +132,9 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         }
     }
     func stop() {
+        keyboard.releaseKeys()
+        pointerHeld = false
+        remoteDrag = false
         input?.finish()
         input = nil
         writer?.cancel()
@@ -94,7 +161,14 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
                     keyboard.insertText(String(c))
                     try? await Task.sleep(for:.milliseconds(80))
                 }
-                key(1,flags:0x100000)
+                for (hid,expected) in [(41,53),(58,122),(69,111),(79,124),(80,123),(81,125),(82,126)] {
+                    precondition(RemoteKeyboard.macCode(hid,flags:[],composing:false) == expected)
+                    precondition(RemoteKeyboard.macCode(hid,flags:[],composing:true) == nil)
+                }
+                precondition(RemoteKeyboard.macCode(22,flags:[],composing:false) == nil)
+                let save = RemoteKeyboard.macCode(22,flags:.command,composing:false)
+                precondition(save == 1)
+                key(save!,flags:0x100000)
             }
         }
         #endif
@@ -135,6 +209,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
             y:min(1,max(0,point.y/max(1,screen.bounds.height))),code:button,count:count))
     }
     @objc private func click(_ tap:UITapGestureRecognizer) {
+        focusHardware()
         let p = tap.location(in:screen)
         let now = ProcessInfo.processInfo.systemUptime
         let button = tap.numberOfTouchesRequired-1
@@ -157,6 +232,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         guard !isZooming else { gesture.setTranslation(.zero,in:self); return }
         let delta = gesture.translation(in:self)
         gesture.setTranslation(.zero,in:self)
+        if gesture.allowedScrollTypesMask != [] { pointer(.move,gesture.location(in:screen)) }
         send(DesktopInput(.scroll,x:delta.x*2,y:delta.y*2))
     }
     func toggleKeyboard() {

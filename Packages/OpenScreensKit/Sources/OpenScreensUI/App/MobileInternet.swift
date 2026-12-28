@@ -137,6 +137,7 @@ private struct MobileSession: View {
     @State private var canvas = TouchDesktop()
     @State private var status = "正在连接…"
     @State private var failed = false
+    @State private var hardware = false
     @State private var attempt = 0
 
     var body: some View {
@@ -146,6 +147,11 @@ private struct MobileSession: View {
                 Spacer()
                 Text(device.name).lineLimit(1)
                 Spacer()
+                if hardware {
+                    Button { canvas.setZoomScale(1,animated:true) } label: {
+                        Image(systemName:"arrow.down.right.and.arrow.up.left")
+                    }.accessibilityLabel("恢复缩放")
+                }
                 Text(status).font(.caption)
             }.padding(10)
             DesktopView(canvas:canvas).overlay {
@@ -153,19 +159,21 @@ private struct MobileSession: View {
                     Button("重新连接") { attempt += 1 }.buttonStyle(.borderedProminent)
                 } else if status.hasPrefix("正在") { ProgressView().tint(.white) }
             }
-            HStack {
-                Button("Esc") { canvas.key(53) }
-                Spacer()
-                Button("⌘C") { canvas.key(8,flags:0x100000) }
-                Spacer()
-                Button("⌘V") { canvas.key(9,flags:0x100000) }
-                Spacer()
-                Button("⌘S") { canvas.key(1,flags:0x100000) }
-                Spacer()
-                Button { canvas.setZoomScale(1,animated:true) } label: { Image(systemName:"arrow.down.right.and.arrow.up.left") }
-                Spacer()
-                Button { canvas.toggleKeyboard() } label: { Image(systemName:"keyboard").font(.title2) }
-            }.padding(12)
+            if !hardware {
+                HStack {
+                    Button("Esc") { canvas.key(53) }
+                    Spacer()
+                    Button("⌘C") { canvas.key(8,flags:0x100000) }
+                    Spacer()
+                    Button("⌘V") { canvas.key(9,flags:0x100000) }
+                    Spacer()
+                    Button("⌘S") { canvas.key(1,flags:0x100000) }
+                    Spacer()
+                    Button { canvas.setZoomScale(1,animated:true) } label: { Image(systemName:"arrow.down.right.and.arrow.up.left") }
+                    Spacer()
+                    Button { canvas.toggleKeyboard() } label: { Image(systemName:"keyboard").font(.title2) }
+                }.padding(12)
+            }
         }.background(.black).preferredColorScheme(.dark)
         .task(id:attempt) {
             failed = false
@@ -176,8 +184,9 @@ private struct MobileSession: View {
                 let client = try DeviceAccount.client(login.server)
                 try await client.publishIdentity(session:login.session)
                 let desktop = try await NativeDesktop.connect(client,host:target.publication,session:login.session,quality:ConnectionQuality.shared.effective(quality))
-                defer { desktop.close(); canvas.stop() }
+                defer { desktop.close(); canvas.stop(); canvas.hardwareChanged = nil }
                 try Task.checkCancellation()
+                canvas.hardwareChanged = { hardware = $0 }
                 canvas.start(desktop)
                 let decoder = DesktopVideoDecoder()
                 try await withTaskCancellationHandler {
