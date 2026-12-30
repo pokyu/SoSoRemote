@@ -64,10 +64,34 @@ if [[ -f "$out/SoSoRemote-Simulator.zip" ]]; then
     done
     codesign --verify --strict --deep "$binary"
     xcrun lipo "$binary/OpenScreens" -verify_arch arm64
+    # Run each extracted launcher through the system Bash, including localized output.
+    # Intercept Simulator operations so release validation never touches the user's devices.
+    mkdir "$work/stubs"
+    cat > "$work/stubs/xcrun" <<'STUB'
+#!/bin/bash
+set -eu
+[[ "$1" == simctl ]] || exit 1
+case "$2" in
+    list)
+        echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[{"name":"iPhone 17","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17","isAvailable":true,"state":"Booted","udid":"phone"},{"name":"iPad Pro","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro","isAvailable":true,"state":"Shutdown","udid":"tablet"}]}}' ;;
+    get_app_container) exit 1 ;;
+    bootstatus) [[ "$3" == "$EXPECTED" && "$4" == -b ]] ;;
+    install) [[ "$3" == "$EXPECTED" && -x "$4/OpenScreens" ]] ;;
+    launch) [[ "$3" == "$EXPECTED" && "$4" == dev.pokyu.sosoremote.internetpreview ]] && echo "launched-$3" ;;
+    *) exit 1 ;;
+esac
+STUB
+    printf '%s\n' '#!/bin/bash' '[[ "$4" == "$EXPECTED" ]]' > "$work/stubs/open"
+    printf '%s\n' '#!/bin/bash' 'echo arm64' > "$work/stubs/uname"
+    chmod +x "$work/stubs/"*
     for kind in iPhone iPad; do
         script="$preview/打开 $kind.command"
         test -x "$script"
         bash -n "$script"
+        if [[ "$kind" == iPhone ]]; then expected=phone; else expected=tablet; fi
+        output=$(PATH="$work/stubs:$PATH" EXPECTED="$expected" LC_ALL=C.UTF-8 "$script")
+        grep -Fq "正在打开 ${kind}。" <<< "$output"
+        grep -Fxq "launched-$expected" <<< "$output"
         cmp "$script" "$out/SoSoRemote-模拟器/打开 $kind.command"
     done
     test -z "$(find "$preview" -iname '*.sqlite' -o -name 'lab.json' -o -name '*.mobileprovision')"

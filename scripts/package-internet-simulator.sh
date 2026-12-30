@@ -44,7 +44,7 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
         available.append((d["state"]=="Booted",int(version[1]),int(version[2]),"Pro" in d["name"],d["name"],d["udid"]))
 if not available: sys.exit("请先在 Xcode 安装 iOS 26 或更新版本的 "+family+" 模拟器。")
 print(max(available)[-1])' "$family")
-echo "正在打开 $family。首次启动需要一点时间。"
+echo "正在打开 ${family}。首次启动需要一点时间。"
 xcrun simctl bootstatus "$id" -b >/dev/null
 installed=$(xcrun simctl get_app_container "$id" "$bundle" app 2>/dev/null || true)
 if [[ -z "$installed" ]] || ! cmp -s "$app/_CodeSignature/CodeResources" "$installed/_CodeSignature/CodeResources" || ! cmp -s "$app/OpenScreens" "$installed/OpenScreens"; then
