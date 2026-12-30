@@ -26,6 +26,15 @@ echo "PASS: Mac $(read_value CFBundleShortVersionString) ($(read_value CFBundleV
 if [[ -f "$out/SoSoRemote-iPhone-iPad.zip" ]]; then
     archive="$out/SoSoRemote-iPhone-iPad.zip"
     unzip -tq "$archive"
+    # Check Finder-compatible extraction and the macOS command-line unzip.
+    ditto -x -k "$archive" "$work/finder"
+    /usr/bin/unzip -q "$archive" -d "$work/shell"
+    for method in finder shell; do
+        tree="$work/$method/SoSoRemote"
+        test -x "$tree/安装到iPhone或iPad.command"
+        cmp "$tree/docs/互联网版服务管理.txt" docs/互联网版服务管理.txt
+        cmp "$tree/真机安装说明.md" 真机安装说明.md
+    done
     python3 - "$archive" <<'PY'
 from pathlib import Path
 import sys, zipfile
