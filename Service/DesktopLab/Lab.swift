@@ -218,7 +218,7 @@ final class LabVM: Sendable {
             let file = URL(fileURLWithPath:folder).appendingPathComponent("lab.json")
             try JSONEncoder().encode([name,password]).write(to:file,options:.atomic)
             defer { try? FileManager.default.removeItem(at:file) }
-            for _ in 0..<650 {
+            for _ in 0..<(env["LAB_UI"] == "1" ? 1200 : 650) {
                 if FileManager.default.fileExists(atPath:folder+"/verified") { return }
                 try await Task.sleep(for:.milliseconds(100))
             }

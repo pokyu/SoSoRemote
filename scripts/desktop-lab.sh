@@ -34,10 +34,18 @@ docker build -t soso-desktop-lab Service/DesktopLab
 if [[ ${1:-} == --test ]]; then export LAB_TEST=1; fi
 if [[ ${LAB_TEST:-0} == 1 ]]; then
     (
-        for i in {1..90}; do
-            if docker exec "$LAB_VM" grep -qx 'remote ready 123' /tmp/user/Remote-Test.txt 2>/dev/null &&
-               docker exec "$LAB_VM" grep -qx '416 260' /tmp/user/click 2>/dev/null; then
-                echo "PASS: X11 click at 416,260 and Mousepad saved the text inside the isolated VM"
+        for i in {1..120}; do
+            point=$(docker exec "$LAB_VM" cat /tmp/user/click 2>/dev/null || true)
+            if [[ "${LAB_UI:-0}" == 1 ]]; then
+                # A real tap at the window center lands below or above the image center
+                # depending on safe areas, rotation and the accessory keyboard.
+                awk 'NF == 2 && $1 >= 505 && $1 <= 535 && $2 >= 140 && $2 <= 440 { ok=1 } END { exit !ok }' <<<"$point" || { sleep 1; continue; }
+            elif [[ "$point" != "416 260" ]]; then
+                sleep 1
+                continue
+            fi
+            if docker exec "$LAB_VM" grep -qx 'remote ready 123' /tmp/user/Remote-Test.txt 2>/dev/null; then
+                echo "PASS: X11 click at $point and Mousepad saved the text inside the isolated VM"
                 touch "$work/passed"
                 if [[ -n "${LAB_MOBILE:-}" ]]; then touch "$LAB_MOBILE/saved"; fi
                 exit 0

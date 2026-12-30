@@ -1033,7 +1033,8 @@ struct AccountPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     let account: DeviceAccount
-    let connect: (DeviceAccount.Destination) -> Void
+    // A management-only sheet never opens a session behind the sheet.
+    let connect: ((DeviceAccount.Destination) -> Void)?
     @State private var email = ""
     @State private var password = ""
     private var lanEdition: Bool {
@@ -1072,8 +1073,13 @@ struct AccountPanel: View {
     }
     @State private var otherDevices: OtherDevices?
     @State private var confirmForget = false
+    @State private var confirmSignOut = false
     @State private var editingPassword = false
+    #if os(iOS)
+    @State private var showDevices = true
+    #else
     @State private var showDevices = !DirectoryClient.internetOnly
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -1165,16 +1171,18 @@ struct AccountPanel: View {
                     }
                     #endif
                     #if os(iOS)
-                    Section {
-                        Toggle("直接点按远程画面", isOn: $directTouch)
-                    } footer: {
-                        Text("关闭后使用触控板模式。下次从账号连接时生效。")
+                    if !DirectoryClient.internetOnly {
+                        Section {
+                            Toggle("直接点按远程画面", isOn: $directTouch)
+                        } footer: {
+                            Text("关闭后使用触控板模式。下次从账号连接时生效。")
+                        }
                     }
                     #endif
                     Section {
-                        if DirectoryClient.internetOnly {
+                        if DirectoryClient.internetOnly && connect != nil {
                             Button { showDevices.toggle() } label: {
-                                Label("设备与信任管理",systemImage:showDevices ? "chevron.down" : "chevron.right")
+                                Label("管理登录设备",systemImage:showDevices ? "chevron.down" : "chevron.right")
                             }.buttonStyle(.borderless)
                         }
                         if showDevices {
@@ -1187,11 +1195,15 @@ struct AccountPanel: View {
                                                   device.platform == .iPad ? "ipad" : "iphone")
                                                 .frame(width: 28)
                                             VStack(alignment: .leading) {
-                                                Text(device.name).font(.headline)
+                                                Text(device.name).font(.headline).lineLimit(2).truncationMode(.middle)
                                                 Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.displayCode)
                                                     .foregroundStyle(.secondary).font(.caption)
                                                     .monospacedDigit()
-                                                if online && !account.statusUnconfirmed {
+                                                if DirectoryClient.internetOnly, online, !account.statusUnconfirmed, device.id != login.session.deviceID,
+                                                   let directory = account.directory {
+                                                    Text(directory.internetState(device, local: login.session.deviceID, at: time.date, confirmed: true).title)
+                                                        .foregroundStyle(.secondary).font(.caption2)
+                                                } else if !DirectoryClient.internetOnly && online && !account.statusUnconfirmed {
                                                     Text(device.platform == .mac
                                                          ? (device.canHost ? "已开启发现" : "未开启发现")
                                                          : "仅控制端")
@@ -1201,7 +1213,7 @@ struct AccountPanel: View {
                                                     Label(network.label, systemImage: network == .lan ? "network" : "lock.shield")
                                                         .font(.caption2).foregroundStyle(.secondary)
                                                 }
-                                                if online, device.canHost, !account.statusUnconfirmed, login.server.scheme == "https",
+                                                if !DirectoryClient.internetOnly, online, device.canHost, !account.statusUnconfirmed, login.server.scheme == "https",
                                                    let status = device.relayStatus {
                                                     Label(status.label, systemImage: status == .ready ? "lock.shield.fill" : "lock.shield")
                                                         .font(.caption2).foregroundStyle(status == .ready ? Color.accentColor : Color.secondary)
@@ -1214,7 +1226,7 @@ struct AccountPanel: View {
                                             Spacer()
                                             if device.id == login.session.deviceID { Text("本机") }
                                             else {
-                                                if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true
+                                                if let connect, !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true
                                                     && (!DirectoryClient.internetOnly || (device.platform == .mac && device.relayStatus == .ready)) {
                                                     Button(DirectoryClient.internetOnly ? "远程控制" : "连接") {
                                                         lookup.start(device, account: account) { target in
@@ -1233,7 +1245,7 @@ struct AccountPanel: View {
                                                 }
                                                 if device.id != login.session.deviceID {
                                                     if login.server.scheme == "https", device.relayStatus != .unsupported {
-                                                        if !DirectoryClient.internetOnly, device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
+                                                        if let connect, !DirectoryClient.internetOnly, device.platform == .mac, device.canHost, online, !account.statusUnconfirmed,
                                                            device.relayStatus == .ready || device.relayHint == nil {
                                                             Button("通过加密中继连接", systemImage: "lock.desktopcomputer") {
                                                                 lookup.start(device, account: account, relay: true) { target in
@@ -1241,7 +1253,9 @@ struct AccountPanel: View {
                                                                 }
                                                             }
                                                         }
-                                                        Button("核对设备身份", systemImage: "checkmark.shield") { verifying = device }
+                                                        if !DirectoryClient.internetOnly || device.platform == .mac || connect != nil {
+                                                            Button(DirectoryClient.internetOnly ? "管理信任" : "核对设备身份", systemImage: "checkmark.shield") { verifying = device }
+                                                        }
                                                     }
                                                     Button("移除", systemImage: "trash", role: .destructive) { removal = device }
                                                 }
@@ -1256,6 +1270,7 @@ struct AccountPanel: View {
                         }
                     } header: {
                         if !DirectoryClient.internetOnly { Text("我的设备") }
+                        else if connect == nil { Text("已登录设备") }
                     }
                     if let directory = account.directory, let membership = directory.membership,
                        directory.devices.count > 1 {
@@ -1274,7 +1289,13 @@ struct AccountPanel: View {
                         }
                     }
                     Button("退出登录并移除本机", role: .destructive) {
-                        Task { await account.remove(login.session.deviceID) }
+                        if DirectoryClient.internetOnly { confirmSignOut = true }
+                        else { Task { await account.remove(login.session.deviceID) } }
+                    }
+                    .confirmationDialog("退出并从账号移除本机？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                        Button("退出登录", role: .destructive) { Task { await account.remove(login.session.deviceID) } }
+                    } message: {
+                        Text("本机的远控连接将结束。下次使用时请重新登录。")
                     }
                     if account.failedSignOut == login.session.deviceID {
                         Button("仅在本机退出", role: .destructive) { confirmForget = true }
@@ -1383,13 +1404,24 @@ struct AccountPanel: View {
             .formStyle(.grouped)
             .disabled(account.busy && !DirectoryClient.internetOnly)
             .safeAreaInset(edge: .top) {
-                AccountLookupBanner(lookup: lookup, account: account) { target in
-                    if let target { connect(target) }
+                if let connect {
+                    AccountLookupBanner(lookup: lookup, account: account) { target in
+                        if let target { connect(target) }
+                    }
                 }
             }
             .onDisappear { lookup.cancel() }
             .onChange(of: phase) { if phase == .background { lookup.cancel() } }
-            .onChange(of: account.directory?.sessionID) { lookup.cancel(); verifying = nil }
+            .onChange(of: account.directory?.sessionID) {
+                lookup.cancel()
+                verifying = nil
+                removal = nil
+                otherDevices = nil
+                editingDevice = nil
+                confirmSignOut = false
+                confirmForget = false
+                editingPassword = false
+            }
             .navigationTitle("账号与设备")
             .task(id: phase == .active ? account.directory?.sessionID : nil) {
                 guard !DirectoryClient.internetOnly, phase == .active, account.login != nil else { return }
@@ -1411,7 +1443,7 @@ struct AccountPanel: View {
             ), titleVisibility: .visible, presenting: removal) { device in
                 Button("移除 " + device.name, role: .destructive) { Task { await account.remove(device.id) } }
             } message: { device in
-                Text("设备编号 " + device.displayCode + "。移除后该设备需要重新登录。")
+                Text("设备编号 " + device.displayCode + "。该设备的远控连接将结束，再次使用需重新登录。")
             }
         }
         #if os(macOS)

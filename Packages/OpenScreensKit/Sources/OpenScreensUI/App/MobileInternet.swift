@@ -73,7 +73,7 @@ private struct MobileDevices: View {
     @State private var query = ""
     @State private var explanation: AccountDevice?
     @State private var rename: AccountDevice?
-    @State private var logout = false
+    @State private var managesAccount = false
     @State private var forget = false
     @AppStorage("mobileQuality") private var quality = NativeQuality.balanced
 
@@ -132,12 +132,14 @@ private struct MobileDevices: View {
                 .accessibilityLabel("刷新设备")
             Menu {
                 Text(login.email)
+                Button("管理设备与密码", systemImage:"person.badge.key.fill") { managesAccount = true }
+                    .accessibilityIdentifier("internet.manage")
                 ConnectionQualityMenu(preference:$quality)
-                Button("退出登录",role:.destructive) { logout = true }
-            } label: { Image(systemName:"person.crop.circle") }.accessibilityLabel("账号与设置")
+            } label: { Image(systemName:"person.crop.circle") }
+                .accessibilityLabel("账号与设置").accessibilityIdentifier("internet.account")
         }
-        .confirmationDialog("退出并从账号移除本机？",isPresented:$logout,titleVisibility:.visible) {
-            Button("退出登录",role:.destructive) { Task { await account.remove(local) } }
+        .sheet(isPresented:$managesAccount) {
+            AccountPanel(account:account,connect:nil)
         }
         .sheet(item:$rename) { RenameAccountDevice(account:account,device:$0) }
         .alert(explanation?.name ?? "设备",isPresented:Binding(

@@ -97,6 +97,39 @@ extension DeviceAccount {
         let removed = try await client.snapshot(mac)
         precondition(removed.devices.map(\.id) == [mac.deviceID] && !account.busy)
         print("Confirmed removal waits for sync and cannot cross logins")
+        // Run the mobile account actions on an isolated directory. A new login after
+        // the confirmation dialog appeared must invalidate that specific choice.
+        let tablet = try await client.signIn(email:email, password:password, name:"Tablet", platform:.iPad)
+        let controller = DeviceAccount()
+        controller.seed(DeviceAccount.Login(server:server, email:email, session:tablet))
+        await controller.refresh(force:true)
+        guard let original = controller.directory?.membership else { fatalError("Missing membership") }
+        let phone = try await client.signIn(email:email, password:password, name:"Phone", platform:.iPhone)
+        await controller.revokeOthers(membership:original, local:tablet.deviceID)
+        precondition(controller.message?.contains("列表已变化") == true)
+        let preserved = try await client.snapshot(phone)
+        precondition(preserved.devices.count == 3)
+        await controller.refresh(force:true)
+        guard let current = controller.directory?.membership else { fatalError("Missing refreshed membership") }
+        await controller.revokeOthers(membership:current, local:tablet.deviceID)
+        precondition(controller.directory?.devices.map(\.id) == [tablet.deviceID])
+        for revoked in [mac,phone] {
+            do {
+                _ = try await client.snapshot(revoked)
+                fatalError("Unexpected active login")
+            } catch DirectoryClient.Failure.status(401) {}
+        }
+        let other = try await client.signIn(email:email, password:password, name:"Mac", platform:.mac)
+        let fresh = UUID().uuidString
+        let error = await controller.changePassword(current:password, replacement:fresh, local:tablet.deviceID)
+        precondition(error == nil && controller.login?.session.deviceID == tablet.deviceID)
+        let afterChange = try await client.snapshot(tablet)
+        precondition(afterChange.devices.map(\.id) == [tablet.deviceID])
+        do {
+            _ = try await client.snapshot(other)
+            fatalError("Password change left an old account active")
+        } catch DirectoryClient.Failure.status(401) {}
+        print("Stale selection refused, confirmed sign-out and password change retain only the requesting tablet")
     }
 }
 SWIFT

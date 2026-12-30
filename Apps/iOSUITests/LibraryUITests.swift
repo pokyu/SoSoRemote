@@ -361,6 +361,152 @@ extension LibraryUITests {
         add(capture)
     }
 
+    /// Dedicated clean internet build only. Never submit credentials or create an account.
+    func testInternetFirstUse() throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.internetcheck.") == true)
+        continueAfterFailure = false
+        app.launch()
+        let name = app.textFields["internet.username"].firstMatch
+        let password = app.secureTextFields["internet.password"].firstMatch
+        let invitation = app.secureTextFields["internet.invitation"].firstMatch
+        let submit = app.buttons["internet.submit"].firstMatch
+        let mode = app.buttons["internet.switch"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        XCTAssertTrue(password.exists && submit.exists && mode.exists)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(invitation.exists)
+        XCTAssertFalse(app.textFields["账号服务地址"].exists)
+        name.tap()
+        name.typeText("sample")
+        password.tap()
+        password.typeText("demo")
+        XCTAssertTrue(submit.isEnabled, "A short test password and username must not require an email")
+        if !mode.isHittable { app.swipeUp() }
+        mode.tap()
+        // The test targets the current invitation-only internet service.
+        XCTAssertTrue(invitation.waitForExistence(timeout: 20))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(app.textFields["账号服务地址"].exists)
+        if !mode.isHittable { app.swipeUp() }
+        mode.tap()
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(invitation.exists)
+        XCTAssertEqual(name.value as? String, "sample")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
+    /// The runner receives the same temporary desktop fixture as mobile-lab.
+    /// This test uses only the visible UI, including a real sign-in and device removal.
+    func testInternetJourney() async throws {
+        try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.journeycheck.") == true)
+        continueAfterFailure = false
+        let root = URL.documentsDirectory
+        func signal(_ name: String) throws { try Data([1]).write(to: root.appendingPathComponent(name), options: .atomic) }
+        func waitFor(_ name: String, seconds: Int) async throws {
+            for _ in 0..<(seconds * 5) {
+                if FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path) { return }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            XCTFail("Timed out waiting for the test fixture " + name)
+        }
+        func tap(_ element: XCUIElement, _ seconds: TimeInterval = 8) {
+            XCTAssertTrue(element.waitForExistence(timeout: seconds))
+            element.tap()
+        }
+        func capture(_ name: String) throws {
+            try app.screenshot().pngRepresentation.write(to: root.appendingPathComponent(name + ".png"), options: .atomic)
+        }
+        try signal("prepare")
+        defer { try? signal("verified") }
+        app.launch()
+        let name = app.textFields["internet.username"].firstMatch
+        let password = app.secureTextFields["internet.password"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        try await waitFor("lab.json", seconds: 55)
+        let file = root.appendingPathComponent("lab.json")
+        let credentials = try JSONDecoder().decode([String].self, from: Data(contentsOf: file))
+        try FileManager.default.removeItem(at: file)
+        guard credentials.count == 2, credentials[0].range(of: "^lab[0-9a-f]{32}$", options: .regularExpression) != nil,
+              UUID(uuidString: credentials[1]) != nil else { return XCTFail("Invalid temporary fixture") }
+        tap(name)
+        name.typeText(credentials[0])
+        tap(password)
+        password.typeText(credentials[1])
+        let login = app.buttons["internet.submit"].firstMatch
+        if !login.isHittable { app.swipeUp() }
+        tap(login)
+        let desktop = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Lab-Desktop", "进入桌面")).firstMatch
+        guard desktop.waitForExistence(timeout: 25) else { return XCTFail("No available lab desktop") }
+        // iOS may offer to save this one-off lab password. Decline only that offer.
+        let prompts = [XCUIApplication(bundleIdentifier: "com.apple.springboard"), app!]
+        for source in prompts {
+            let offer = source.buttons.matching(NSPredicate(format: "label IN %@", ["Not Now", "以后再说", "暂不", "现在不要"])).firstMatch
+            if offer.waitForExistence(timeout: 1.5) && offer.isHittable {
+                offer.tap()
+                break
+            }
+        }
+        for _ in 0..<20 where !desktop.isHittable { try await Task.sleep(for: .milliseconds(250)) }
+        try capture("devices")
+        guard desktop.isHittable else { return XCTFail("Lab desktop covered by another interface") }
+        try signal("record")
+        try await Task.sleep(for: .seconds(1))
+        desktop.tap()
+        let tools = app.buttons["桌面工具"].firstMatch
+        guard tools.waitForExistence(timeout: 35) else { return XCTFail("No remote desktop appeared") }
+        tap(tools)
+        tap(app.buttons["仅观看"].firstMatch)
+        let resume = app.buttons["恢复操作"].firstMatch
+        guard resume.waitForExistence(timeout: 6) else { return XCTFail("View-only mode did not open") }
+        try capture("view-only")
+        resume.tap()
+        try await Task.sleep(for: .milliseconds(700))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let keyboard = app.buttons["显示或隐藏键盘"].firstMatch
+        if keyboard.exists && keyboard.isHittable { keyboard.tap() }
+        try await Task.sleep(for: .milliseconds(500))
+        app.typeText("remote ready 123")
+        try await Task.sleep(for: .milliseconds(900))
+        if app.buttons["⌘S"].firstMatch.isHittable {
+            app.buttons["⌘S"].firstMatch.tap()
+        } else {
+            tap(tools)
+            tap(app.buttons["常用按键"].firstMatch)
+            tap(app.buttons["保存 ⌘S"].firstMatch)
+        }
+        try await waitFor("saved", seconds: 15)
+        try await Task.sleep(for: .milliseconds(1200))
+        try capture("desktop")
+        tap(app.buttons["断开"].firstMatch)
+        let account = app.buttons["internet.account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 8))
+        try signal("stop-record")
+        tap(account)
+        tap(app.buttons["internet.manage"].firstMatch)
+        let change = app.buttons["修改密码"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["退出其他设备"].firstMatch.exists)
+        XCTAssertFalse(app.switches["直接点按远程画面"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["远程控制"].firstMatch.exists)
+        try capture("account")
+        change.tap()
+        XCTAssertTrue(app.secureTextFields["当前密码"].firstMatch.waitForExistence(timeout: 6))
+        tap(app.buttons["取消"].firstMatch)
+        tap(app.buttons["管理 Lab-Viewer"].firstMatch)
+        tap(app.buttons["移除"].firstMatch)
+        tap(app.buttons["移除 Lab-Viewer"].firstMatch)
+        XCTAssertTrue(app.buttons["管理 Lab-Viewer"].firstMatch.waitForNonExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["管理 Lab-Desktop"].firstMatch.exists)
+        let signOut = app.buttons["退出登录并移除本机"].firstMatch
+        if !signOut.isHittable { app.swipeUp() }
+        tap(signOut)
+        tap(app.buttons["退出登录"].firstMatch)
+        XCTAssertTrue(name.waitForExistence(timeout: 12))
+    }
+
     func testAccountPreset() async throws {
         try XCTSkipUnless(Bundle(for: LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.presetcheck.") == true)
         continueAfterFailure = false
