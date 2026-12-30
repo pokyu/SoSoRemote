@@ -123,19 +123,30 @@ if (( !repeat )); then
     fi
 fi
 [[ "$team" =~ ^[0-9A-Z]{10}$ ]] || { echo 'Team ID 格式不正确'; exit 1; }
-if (( repeat )); then
-    if [[ -f 账号服务.txt && "$(cat 账号服务.txt)" != "$directory" ]]; then
-        echo '安装包预设地址已变化，请重新选择设备并核对账号服务。'; exit 1
-    fi
-    if [[ -z "$directory" ]]; then echo '上次未预填服务地址，登录前请在 App 内填写。'; fi
-elif [[ -f 账号服务.txt ]]; then
+internet="https://remote.sosobase.com"
+preset="$internet"
+if [[ -f 账号服务.txt ]]; then
     preset=$(cat 账号服务.txt)
     /usr/bin/python3 scripts/validate-directory.py "$preset"
+    case "$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]')" in
+        "$internet"|"$internet/"|"$internet:443"|"$internet:443/") preset=$internet ;;
+    esac
+fi
+if (( repeat )); then
+    if [[ -f 账号服务.txt || "${SOSOREMOTE_CHOOSE_SERVICE:-0}" != 1 ]]; then
+        if [[ "$directory" != "$preset" ]]; then
+            echo '安装包预设服务已变化，请重新选择设备并核对账号服务。'; exit 1
+        fi
+    fi
+elif [[ "$preset" == "$internet" && "${SOSOREMOTE_CHOOSE_SERVICE:-0}" != 1 ]]; then
+    directory=$internet
+    echo '互联网版已就绪，登录后会自动添加设备。'
+elif [[ -f 账号服务.txt ]]; then
     echo "此安装包预设账号服务为 $preset"
     read -r -p '请核对地址，回车使用预设，也可输入其他 HTTPS 地址：' directory
     directory=${directory:-$preset}
 else
-    read -r -p '可信 HTTPS 账号服务地址（留空后在 App 填写）：' directory
+    read -r -p '自定义 HTTPS 账号服务地址（留空使用旧版设备库）：' directory
 fi
 if [[ -n "$directory" ]]; then
     /usr/bin/python3 scripts/validate-directory.py "$directory"
@@ -274,4 +285,8 @@ if [[ "$action" == [sS] ]]; then
         fi
     fi
 fi
-echo '请在设备上打开 SoSoRemote。'
+if [[ "$directory" == "$internet" ]]; then
+    echo '打开 SoSoRemote，登录和 Mac 相同的账号。请在被控 Mac 的本机卡片上点「启用远控」，再在手机或平板点「进入桌面」。'
+else
+    echo '请在设备上打开 SoSoRemote。'
+fi

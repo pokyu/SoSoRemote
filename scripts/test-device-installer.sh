@@ -113,6 +113,17 @@ check_run() {
         exit 1
     fi
 }
+# In the normal internet installer the second prompt is the install confirmation.
+internet=https://remote.sosobase.com
+check_run '' '1' '' 0 'probe,build AA,check AA,install AA' "$internet" single y
+echo 'https://REMOTE.sosobase.com:443/' > 账号服务.txt
+check_run '' '2' '' 0 'probe,build CC,check CC,install CC' "$internet" single y
+echo "$internet" > 账号服务.txt
+check_run '' '1' '' 0 '' "$internet" single n
+check_run '' '1' '' 0 'probe,build AA,check AA,install AA' "$internet" single y
+rm 账号服务.txt
+# Explicit developer mode preserves alternate-service and older installation workflows.
+export SOSOREMOTE_CHOOSE_SERVICE=1
 # The displayed developer suffix deliberately differs from the team.
 : > identities
 : > certs

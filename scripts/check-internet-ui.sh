@@ -19,7 +19,7 @@ for id in "$phone" "$pad"; do
     xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Debug \
         -destination "platform=iOS Simulator,id=$id" -jobs 6 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
         OPENSCREENS_BUNDLE_ID="$bundle" CODE_SIGN_ENTITLEMENTS= SOSOREMOTE_DIRECTORY_URL=https://remote.sosobase.com \
-        -disableAutomaticPackageResolution -parallel-testing-enabled NO -only-testing:"OpenScreens iOS UITests/LibraryUITests/testInternetFirstUse" test | tee "$work/result"
+        -disableAutomaticPackageResolution -collect-test-diagnostics never -parallel-testing-enabled NO -only-testing:"OpenScreens iOS UITests/LibraryUITests/testInternetFirstUse" test | tee "$work/result"
     grep -q "testInternetFirstUse.*passed (" "$work/result"
 done
 echo "PASS: internet onboarding on both form factors"

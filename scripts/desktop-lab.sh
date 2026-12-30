@@ -46,8 +46,23 @@ if [[ ${LAB_TEST:-0} == 1 ]]; then
             fi
             if docker exec "$LAB_VM" grep -qx 'remote ready 123' /tmp/user/Remote-Test.txt 2>/dev/null; then
                 echo "PASS: X11 click at $point and Mousepad saved the text inside the isolated VM"
+                if [[ -n "${LAB_MOBILE:-}" ]]; then
+                    touch "$LAB_MOBILE/saved"
+                    if [[ "${LAB_UI:-0}" == 1 && -e "$LAB_MOBILE/expect-rotation" ]]; then
+                        # A second tap right of centre in landscape must hit the editor.
+                        for tick in {1..35}; do
+                            point=$(docker exec "$LAB_VM" cat /tmp/user/click 2>/dev/null || true)
+                            if awk 'NF == 2 && $1 >= 615 && $1 <= 760 && $2 >= 170 && $2 <= 445 { ok=1 } END { exit !ok }' <<<"$point"; then
+                                echo "PASS: X11 click at $point after rotating to landscape"
+                                touch "$LAB_MOBILE/rotated-click"
+                                break
+                            fi
+                            sleep 1
+                        done
+                        [[ -e "$LAB_MOBILE/rotated-click" ]] || { echo "FAIL: landscape tap landed at $point" >&2; exit 1; }
+                    fi
+                fi
                 touch "$work/passed"
-                if [[ -n "${LAB_MOBILE:-}" ]]; then touch "$LAB_MOBILE/saved"; fi
                 exit 0
             fi
             sleep 1

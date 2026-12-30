@@ -26,7 +26,7 @@ trap cleanup EXIT
 xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Debug \
     -destination "platform=iOS Simulator,id=$id" -jobs 6 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
     OPENSCREENS_BUNDLE_ID="$bundle" CODE_SIGN_ENTITLEMENTS= SOSOREMOTE_DIRECTORY_URL=https://remote.sosobase.com \
-    -disableAutomaticPackageResolution -parallel-testing-enabled NO \
+    -disableAutomaticPackageResolution -collect-test-diagnostics never -parallel-testing-enabled NO \
     -only-testing:"OpenScreens iOS UITests/LibraryUITests/testInternetJourney" test > "$out/test.log" 2>&1 &
 tests=$!
 for i in {1..360}; do
@@ -52,7 +52,7 @@ for i in {1..175}; do
     if [[ -e "$folder/verified" ]]; then break; fi
     sleep 1
 done
-for shot in devices view-only desktop account; do
+for shot in devices view-only desktop landscape account; do
     if [[ -s "$folder/$shot.png" ]]; then cp "$folder/$shot.png" "$out/"; fi
 done
 touch "$folder/verified"

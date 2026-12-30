@@ -1,0 +1,62 @@
+#!/bin/bash
+# Check what a user will actually receive, without starting their app or account.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:?Provide the internet package directory}
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+trap 'if [[ -n "${mounted:-}" ]]; then hdiutil detach -quiet "$work/dmg" || exit 1; fi; rm -rf "$work"' EXIT
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+hdiutil verify -quiet "$out/SoSoRemote-Mac.dmg"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/dmg" "$out/SoSoRemote-Mac.dmg"
+mounted=1
+app="$work/dmg/SoSoRemote Internet.app"
+plist="$app/Contents/Info.plist"
+read_value() { plutil -extract "$1" raw "$plist"; }
+[[ "$(read_value CFBundleIdentifier)" == dev.pokyu.sosoremote.internet ]]
+[[ "$(read_value SoSoRemoteDirectoryURL)" == https://remote.sosobase.com ]]
+[[ "$(read_value CFBundleShortVersionString)" == "$(awk '/^MARKETING_VERSION = /{print $3}' Config/Base.xcconfig)" ]]
+[[ "$(read_value CFBundleVersion)" == "$(awk '/^CURRENT_PROJECT_VERSION = /{print $3}' Config/Base.xcconfig)" ]]
+[[ "$(readlink "$work/dmg/Applications")" == /Applications ]]
+cmp "$work/dmg/快速开始.txt" docs/双Mac互联网部署.txt
+test -z "$(find "$work/dmg" -iname '*.command' -o -iname '*.sqlite' -o -name 'lab.json')"
+codesign --verify --strict --deep "$app"
+xcrun lipo "$app/Contents/MacOS/OpenScreens" -verify_arch arm64 x86_64
+echo "PASS: Mac $(read_value CFBundleShortVersionString) ($(read_value CFBundleVersion)), arm64 and x86_64, account service and quick start"
+if [[ -f "$out/SoSoRemote-iPhone-iPad.zip" ]]; then
+    archive="$out/SoSoRemote-iPhone-iPad.zip"
+    unzip -tq "$archive"
+    python3 - "$archive" <<'PY'
+from pathlib import Path
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.read('SoSoRemote/账号服务.txt').decode().strip() == 'https://remote.sosobase.com'
+    for name in ['安装到iPhone或iPad.command','真机安装说明.md','Config/Base.xcconfig','scripts/check-device-build.sh']:
+        assert z.read('SoSoRemote/'+name) == Path(name).read_bytes()
+    assert not any(name.endswith(('/lab.json','/accounts.sqlite','/Signing.xcconfig','.p12','.mobileprovision')) for name in z.namelist())
+print("PASS: iPhone/iPad installer and bundled preset")
+PY
+fi
+if [[ -f "$out/SoSoRemote-Simulator.zip" ]]; then
+    archive="$out/SoSoRemote-Simulator.zip"
+    unzip -tq "$archive"
+    ditto -x -k "$archive" "$work/simulator"
+    preview="$work/simulator/SoSoRemote-模拟器"
+    binary="$preview/运行资源/SoSoRemote.app"
+    sim_info="$binary/Info.plist"
+    [[ "$(plutil -extract CFBundleIdentifier raw "$sim_info")" == dev.pokyu.sosoremote.internetpreview ]]
+    [[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$sim_info")" == iPhoneSimulator ]]
+    for key in CFBundleShortVersionString CFBundleVersion SoSoRemoteDirectoryURL; do
+        [[ "$(plutil -extract "$key" raw "$sim_info")" == "$(read_value "$key")" ]]
+    done
+    codesign --verify --strict --deep "$binary"
+    xcrun lipo "$binary/OpenScreens" -verify_arch arm64
+    for kind in iPhone iPad; do
+        script="$preview/打开 $kind.command"
+        test -x "$script"
+        bash -n "$script"
+        cmp "$script" "$out/SoSoRemote-模拟器/打开 $kind.command"
+    done
+    test -z "$(find "$preview" -iname '*.sqlite' -o -name 'lab.json' -o -name '*.mobileprovision')"
+    echo "PASS: simulator app signature, platform, version, account service and both launchers"
+fi

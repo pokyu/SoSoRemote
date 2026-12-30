@@ -233,6 +233,7 @@ private struct MobileSession: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(AppModel.self) private var model
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var canvas = TouchDesktop()
     @State private var status = "正在连接…"
     @State private var problem: String?
@@ -301,6 +302,11 @@ private struct MobileSession: View {
             }
             Spacer(minLength:0)
             if ready {
+                if UIDevice.current.userInterfaceIdiom == .phone && !viewing {
+                    Button(heightClass == .compact ? "竖屏" : "横屏") { rotate() }
+                        .frame(minWidth:44,minHeight:44)
+                        .accessibilityIdentifier("internet.rotate")
+                }
                 if hardware && !extraKeys && !viewing {
                     Button { canvas.toggleZoom() } label: {
                         Image(systemName:"plus.magnifyingglass").frame(width:44,height:44)
@@ -312,7 +318,9 @@ private struct MobileSession: View {
                 Menu {
                     Button(viewing ? "恢复操作" : "仅观看",systemImage:viewing ? "hand.tap" : "eye") { setViewing(!viewing) }
                     Button("放大或还原",systemImage:"plus.magnifyingglass") { canvas.toggleZoom() }
-                    Button("切换横竖屏",systemImage:"rectangle.portrait.rotate") { rotate() }
+                    if UIDevice.current.userInterfaceIdiom != .phone || viewing {
+                        Button("切换横竖屏",systemImage:"rectangle.portrait.rotate") { rotate() }
+                    }
                     Button("收起工具栏",systemImage:"arrow.up.left.and.arrow.down.right") { immersive = true }
                     if !viewing {
                         Divider()

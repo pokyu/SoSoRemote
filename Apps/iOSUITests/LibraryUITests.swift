@@ -419,6 +419,7 @@ extension LibraryUITests {
         func capture(_ name: String) throws {
             try app.screenshot().pngRepresentation.write(to: root.appendingPathComponent(name + ".png"), options: .atomic)
         }
+        if UIDevice.current.userInterfaceIdiom == .phone { try signal("expect-rotation") }
         try signal("prepare")
         defer { try? signal("verified") }
         app.launch()
@@ -480,6 +481,26 @@ extension LibraryUITests {
         try await waitFor("saved", seconds: 15)
         try await Task.sleep(for: .milliseconds(1200))
         try capture("desktop")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let rotate = app.buttons["internet.rotate"].firstMatch
+            tap(rotate)
+            for _ in 0..<20 where self.app.frame.width <= self.app.frame.height {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            guard app.frame.width > app.frame.height else { return XCTFail("Landscape request failed") }
+            try await Task.sleep(for: .seconds(1))
+            // XCUIApplication's crop can retain the portrait bounds after an
+            // in-app rotation. Use the simulator's active screen for this frame.
+            guard app.state == .runningForeground, rotate.isHittable else { return XCTFail("No active landscape controls") }
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to: root.appendingPathComponent("landscape.png"), options: .atomic)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+            try await waitFor("rotated-click", seconds: 12)
+            tap(rotate)
+            for _ in 0..<20 where self.app.frame.width > self.app.frame.height {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            guard app.frame.width < app.frame.height else { return XCTFail("Portrait request failed") }
+        }
         tap(app.buttons["断开"].firstMatch)
         let account = app.buttons["internet.account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 8))

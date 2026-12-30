@@ -1,0 +1,28 @@
+SoSoRemote 互联网版 · 仅供管理服务的 Mac 使用
+
+客户端通用版构建命令（仅开发者需要）
+bash scripts/build-internet-universal.sh ../SoSoRemote-builds/SoSoRemote-Library
+
+如有固定签名证书，构建前将 SOSO_SIGN_IDENTITY 设置为该证书的名称或 SHA-1 指纹，后续版本沿用同一团队的签名。默认测试包仍使用临时签名。
+
+
+服务器
+仅在提供账号和中继服务的 Mac 上操作。保持该用户登录、Mac 唤醒、隧道在线。
+首次安装或更新服务可在仓库运行 bash scripts/install-tunnel.sh，依赖 Node 24.12、npm、Homebrew OpenSSL 和 Python 3。
+服务和私有数据位于 ~/Library/Application Support/SoSoRemoteServer 。请勿分享该目录。
+停止服务可执行 launchctl bootout gui/$(id -u)/dev.pokyu.sosoremote.server
+恢复服务可执行 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.pokyu.sosoremote.server.plist
+
+Cloudflare
+在本机所连接的 Tunnel 下添加 Published application route。
+选 remote 和 sosobase.com，路径留空，服务 HTTP，填 127.0.0.1:47880。
+不要开放 5900 或把地址改为本机局域网 IP。不要为这个路由设置浏览器登录跳转。
+访问 https://remote.sosobase.com/v1/status 应显示 SoSoRemote-Directory、invite、relay 为 true。
+若没有解析或显示错误，暂时无法登录。请先修复域名或隧道路由。
+
+邀请注册
+只有管理服务的 Mac 能运行输出目录中的「生成注册邀请码.command」。按需生成，一次性使用，有效期 24 小时。不要将邀请码或账号信息放入安装包。其他设备登录已有账号即可。
+客户端的注册入口读取 /v1/status 的 registration 字段，支持 invite、open 和 closed。修改客户端无需更改服务注册策略，仍建议保留邀请制。
+
+客户端交付
+给 Mac 用户提供 SoSoRemote-Mac.dmg。给 iPhone 和 iPad 使用者提供签名安装工程和真机安装说明。设备编号、应用身份、登录和权限在各台设备分别保存。互信设备建立直连时会在该会话中获知对方公网地址及临时端口。UDP 不可用时自动切换加密中继。
