@@ -15,8 +15,17 @@ export LAB_RELAY_ONLY=1
 (
     for i in {1..90}; do
         if [[ -s "$LAB_MOBILE/lab.json" ]]; then
+            if [[ "${LAB_SLOW_START:-0}" == 1 ]]; then sleep 10; fi
             xcrun simctl launch "$id" "$bundle"
-            sleep 22
+            for tick in {1..48}; do
+                if [[ -e "$LAB_MOBILE/grid" && ! -e "$LAB_MOBILE/seen" ]]; then
+                    xcrun simctl io "$id" screenshot "${out%.png}-devices.png"
+                    touch "$LAB_MOBILE/seen"
+                fi
+                if [[ -e "$LAB_MOBILE/saved" ]]; then break; fi
+                sleep 1
+            done
+            sleep 3
             xcrun simctl io "$id" screenshot "$out"
             touch "$LAB_MOBILE/verified"
             exit

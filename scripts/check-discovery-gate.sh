@@ -41,6 +41,7 @@ extension DeviceAccount {
         directory = AccountDirectory(accountID: value.session.accountID)
     }
     func restore(_ value: Login) { resumeDiscovery(value) }
+    func backgroundSync(_ value:Bool) { busy = value }
 }
 @main struct GateTest {
     @MainActor static func main() async throws {
@@ -79,6 +80,23 @@ extension DeviceAccount {
         precondition(!account.publishing && account.sharingStatus == .unexpected)
         try await expect(false)
         print("Discovery rejection, publication, renewal, withdrawal and failed restore passed")
+        account.backgroundSync(true)
+        let waiting = Task { await account.remove(pad.deviceID) }
+        try await Task.sleep(for:.milliseconds(150))
+        // Replacing a login invalidates pending work even if both sessions share a device ID.
+        account.seed(login)
+        account.backgroundSync(false)
+        await waiting.value
+        let retained = try await client.snapshot(mac)
+        precondition(retained.devices.count == 2)
+        account.backgroundSync(true)
+        let confirmed = Task { await account.remove(pad.deviceID) }
+        try await Task.sleep(for:.milliseconds(150))
+        account.backgroundSync(false)
+        await confirmed.value
+        let removed = try await client.snapshot(mac)
+        precondition(removed.devices.map(\.id) == [mac.deviceID] && !account.busy)
+        print("Confirmed removal waits for sync and cannot cross logins")
     }
 }
 SWIFT

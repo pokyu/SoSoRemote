@@ -32,7 +32,11 @@ import Foundation
             precondition(DirectoryClient.restoredInternetEndpoint(URL(string:address)!) == nil)
             precondition((try? DirectoryClient(endpoint:URL(string:address)!)) == nil)
         }
-        print("PASS: old login accepts equivalent HTTPS origins only")
+        precondition(DirectoryClient.canReuseInternetIdentity(preset))
+        precondition(DirectoryClient.canReuseInternetIdentity(URL(string:"https://example.invalid/")!))
+        precondition(!DirectoryClient.canReuseInternetIdentity(URL(string:"https://example.invalid:443/")!))
+        precondition(!DirectoryClient.canReuseInternetIdentity(URL(string:"https://EXAMPLE.invalid/")!))
+        print("PASS: old login accepts equivalent HTTPS origins and only reuses the exact identity scope")
 
         let now = Date(timeIntervalSince1970:100)
         let owner = UUID()

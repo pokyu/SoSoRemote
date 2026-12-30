@@ -42,8 +42,10 @@ struct InternetSignIn: View {
                     }
                     if account.needsServiceChange {
                         VStack(spacing: 14) {
-                            Text("旧版登录属于其他服务").font(.headline)
-                            Text("请先清除这台设备上的旧登录，再登录当前服务。旧账号和其他设备将保留。")
+                            Text(account.needsNewIdentity ? "请重新登录一次" : "旧版登录属于其他服务").font(.headline)
+                            Text(account.needsNewIdentity
+                                 ? "旧版保存的设备身份与本版不兼容。请清除本机旧登录，再用原账号登录并检查远控设置。"
+                                 : "请先清除这台设备上的旧登录，再登录当前服务。旧账号和其他设备将保留。")
                             Button("清除本机旧登录") { confirmChange = true }
                                 .buttonStyle(.bordered)
                                 .confirmationDialog("清除这台设备上的旧登录？", isPresented: $confirmChange) {

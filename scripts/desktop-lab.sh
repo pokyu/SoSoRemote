@@ -26,7 +26,7 @@ plutil -insert SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$work
 src=Packages/OpenScreensKit/Sources
 xcrun swiftc -swift-version 6 -D SOSO_DESKTOP_LAB \
     "$src"/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,RelayStream,SecureRelay,DesktopPath,DesktopVideo,MediaCongestion,NativeDesktop}.swift \
-    "$src"/OpenScreensCore/Store/SecretStorage.swift "$src"/OpenScreensUI/Library/NativeDesktopWindow.swift \
+    "$src"/OpenScreensCore/Store/SecretStorage.swift "$src"/OpenScreensUI/Library/{DesktopInteraction,NativeDesktopWindow}.swift \
     Service/DesktopLab/Lab.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
     -Xlinker "$work/info.plist" -o "$work/SoSoRemoteLab"
 if [[ ${1:-} == --compile-only ]]; then exit 0; fi
@@ -39,6 +39,7 @@ if [[ ${LAB_TEST:-0} == 1 ]]; then
                docker exec "$LAB_VM" grep -qx '416 260' /tmp/user/click 2>/dev/null; then
                 echo "PASS: X11 click at 416,260 and Mousepad saved the text inside the isolated VM"
                 touch "$work/passed"
+                if [[ -n "${LAB_MOBILE:-}" ]]; then touch "$LAB_MOBILE/saved"; fi
                 exit 0
             fi
             sleep 1
@@ -49,4 +50,11 @@ if [[ ${LAB_TEST:-0} == 1 ]]; then
     monitor=$!
 fi
 "$node" "$root/directory.mjs" invite | "$work/SoSoRemoteLab"
-if [[ -n ${monitor:-} ]]; then wait "$monitor"; unset monitor; test -f "$work/passed"; fi
+if [[ -n ${monitor:-} ]]; then
+    if [[ ! -f "$work/passed" ]]; then
+        echo "FAIL: desktop closed before both file and click checks passed" >&2
+        exit 1
+    fi
+    wait "$monitor"
+    unset monitor
+fi

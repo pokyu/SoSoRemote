@@ -74,6 +74,13 @@ def inputs():
                 elif pressed and not (pos.mask & X.Button1Mask):
                     (home/'click').write_text(f'{pos.root_x} {pos.root_y}')
                     pressed=False
+        elif kind=='keyDown' and msg['code']==255 and msg.get('characters'):
+            # Model the atomic Unicode event pair used by the Mac host for committed text.
+            for ch in msg['characters']:
+                if not (ch.isascii() and ch.isprintable()): continue
+                symbol='space' if ch==' ' else ch
+                key(symbol, True)
+                key(symbol, False)
         elif kind in ('keyDown','keyUp') and msg['code'] in keys:
             for symbol,mask in [('Shift_L',0x20000),('Control_L',0x140000),('Alt_L',0x80000)]:
                 if bool(msg['flags'] & mask) != (symbol in held): key(symbol,symbol not in held)

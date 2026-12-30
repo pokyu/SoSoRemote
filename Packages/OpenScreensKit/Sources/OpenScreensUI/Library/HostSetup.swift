@@ -1,4 +1,5 @@
 #if os(macOS)
+@preconcurrency import ApplicationServices
 import AppKit
 import ServiceManagement
 import SwiftUI
@@ -34,6 +35,7 @@ struct NativeAccess: View {
     @State private var screen = CGPreflightScreenCaptureAccess()
     @State private var input = AXIsProcessTrusted()
     @State private var askedScreen = false
+    @State private var askedInput = false
     @State private var advanced = false
     @State private var launchState = SMAppService.mainApp.status
     @State private var launchIssue: String?
@@ -68,11 +70,16 @@ struct NativeAccess: View {
                     check()
                 }
                 permission("辅助功能", explanation:"允许键盘、鼠标和触控操作", granted:input) {
-                    settings("Privacy_Accessibility")
+                    if !askedInput {
+                        askedInput = true
+                        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                        input = AXIsProcessTrustedWithOptions([prompt:true] as CFDictionary)
+                    }
+                    if !input { settings("Privacy_Accessibility") }
                 }
                 if !screen || !input {
                     HStack {
-                        Text("在系统设置中允许 SoSoRemote。如系统要求退出，请重新打开应用再继续。")
+                        Text("在系统设置中勾选 SoSoRemote Internet。找不到时点「＋」从「应用程序」添加。如系统要求退出，请重新打开再继续。")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         Spacer()
                         Button("重新检查") { check() }

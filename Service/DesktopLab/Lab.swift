@@ -91,7 +91,10 @@ final class LabVM: Sendable {
                     let input = try JSONDecoder().decode(DesktopInput.self,from:packet)
                     if await flow.consume(input) { continue }
                     Lab.trace("input arrived")
-                    try self.writer.fileHandleForWriting.write(contentsOf:packet+Data([10]))
+                    try input.deliver { event in
+                        let record = try JSONEncoder().encode(event)
+                        try self.writer.fileHandleForWriting.write(contentsOf:record+Data([10]))
+                    }
                 }
             }
             defer { channel.close(); self.stop(); group.cancelAll() }
@@ -198,13 +201,17 @@ final class LabVM: Sendable {
         let vm=try LabVM()
         defer { vm.stop() }
         let listener=Task {
-            guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ id in
-                guard id == viewer.deviceID || env["LAB_MOBILE"] != nil else { return false }
-                return (try? await client.allowDesktop(id,session:host)) == true
-            })
-            else { throw LabFailure(reason:"No ticket") }
-            let stream=try await RelayTrust.shared.open(client,grant:grant,session:host)
-            try await vm.serve(stream)
+            // Just like the production host, renew the inbox after an empty long poll.
+            // A cold simulator may need longer than the first nine-second lease.
+            while !Task.isCancelled {
+                guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ id in
+                    guard id == viewer.deviceID || env["LAB_MOBILE"] != nil else { return false }
+                    return (try? await client.allowDesktop(id,session:host)) == true
+                }) else { trace("renewing empty inbox"); continue }
+                let stream=try await RelayTrust.shared.open(client,grant:grant,session:host)
+                try await vm.serve(stream)
+                return
+            }
         }
         defer { listener.cancel() }
         if let folder = env["LAB_MOBILE"] {
@@ -219,7 +226,7 @@ final class LabVM: Sendable {
         }
         let target=try await client.resolve(host.deviceID,session:viewer)
         DeviceAccount.shared.login = .init(server:url,session:viewer)
-        NSApp.activate(ignoringOtherApps:true)
+        if env["LAB_HEADLESS"] != "1" { NSApp.activate(ignoringOtherApps:true) }
         NativeDesktopWindow.open(.init(deviceID:viewer.deviceID,publication:target),library:InternetCollection())
         guard let canvas=NSApp.windows.compactMap({$0.contentView as? NativeDesktopCanvas}).first,
               let window=canvas.window else { throw LabFailure(reason:"Missing native window") }
@@ -245,14 +252,28 @@ final class LabVM: Sendable {
 
     @MainActor static func test(_ canvas: NativeDesktopCanvas,_ window:NSWindow) async throws {
         try await Task.sleep(for:.seconds(1))
+        // An attempted extra character while watching must not appear in the saved document.
+        canvas.inputs.setViewing(true)
+        canvas.emit(DesktopInput(.keyDown,code:15))
+        canvas.emit(DesktopInput(.keyUp,code:15))
+        try await Task.sleep(for:.milliseconds(180))
+        canvas.inputs.setViewing(false)
         let point=canvas.convert(NSPoint(x:canvas.bounds.width*0.4,y:canvas.bounds.height*0.4),to:nil)
-        if !window.isKeyWindow { NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil) }
-        for _ in 0..<40 where !window.isKeyWindow { try await Task.sleep(for:.milliseconds(100)) }
-        guard window.isKeyWindow else {throw LabFailure(reason:"Lab window did not receive focus")}
-        for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
-            let event=NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
-                windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
-            window.sendEvent(event)
+        if ProcessInfo.processInfo.environment["LAB_HEADLESS"] == "1" {
+            // Only feed the disposable viewer's input queue. No synthetic system events,
+            // and no claim of AppKit window routing coverage in a locked test session.
+            print("Headless: isolated viewer queue, no window focus or mouse routing test")
+            canvas.emit(DesktopInput(.down,x:0.4,y:0.4))
+            canvas.emit(DesktopInput(.up,x:0.4,y:0.4))
+        } else {
+            if !window.isKeyWindow { NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil) }
+            for _ in 0..<40 where !window.isKeyWindow { try await Task.sleep(for:.milliseconds(100)) }
+            guard window.isKeyWindow else {throw LabFailure(reason:"Lab window did not receive focus")}
+            for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                let event=NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+                window.sendEvent(event)
+            }
         }
         let mapping:[Character:UInt16]=["r":15,"e":14,"m":46,"o":31,"t":17," ":49,"a":0,"d":2,"y":16,"s":1,"1":18,"2":19,"3":20]
         var lastKey = ContinuousClock.now

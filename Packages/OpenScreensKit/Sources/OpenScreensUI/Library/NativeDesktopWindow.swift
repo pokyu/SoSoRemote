@@ -6,7 +6,6 @@ import QuartzCore
 import SwiftUI
 #if !SOSO_DESKTOP_LAB
 import OpenScreensCore
-
 #endif
 
 enum DesktopImageDecoder {
@@ -92,7 +91,7 @@ final class NativeDesktopCanvas: NSView {
     }
     override func layout() { super.layout(); layoutVideo() }
     var frameImage: CGImage? { didSet { needsDisplay = true } }
-    let inputs = AsyncStream<DesktopInput>.makeStream(bufferingPolicy: .bufferingOldest(256))
+    let inputs = DesktopInputQueue()
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
     private var area: CGRect {
@@ -110,27 +109,7 @@ final class NativeDesktopCanvas: NSView {
                                                               fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         }
     }
-    private var pendingMove: DesktopInput?
-    private var moveGeneration = 0
-    func nextInput(_ event: DesktopInput) -> DesktopInput? {
-        guard event.kind == .move else { return event }
-        guard event.count == moveGeneration else { return nil }
-        defer { pendingMove = nil }
-        return pendingMove
-    }
-    func emit(_ input: DesktopInput) {
-        if input.kind == .move {
-            if pendingMove != nil { pendingMove = input; return }
-            pendingMove = input
-            moveGeneration &+= 1
-            if case .dropped = inputs.continuation.yield(.init(.move, count:moveGeneration)) { inputs.continuation.finish() }
-            return
-        } else if pendingMove != nil {
-            // Invalidate stale motion before a click or keyboard event.
-            pendingMove = nil
-        }
-        if case .dropped = inputs.continuation.yield(input) { inputs.continuation.finish() }
-    }
+    func emit(_ input: DesktopInput) { inputs.emit(input) }
     private func pointer(_ e: NSEvent, _ kind: DesktopInput.Kind) {
         guard window?.isKeyWindow == true, !area.isEmpty else { return }
         let p = convert(e.locationInWindow, from: nil)
@@ -146,6 +125,9 @@ final class NativeDesktopCanvas: NSView {
     override func rightMouseUp(with e: NSEvent) { pointer(e,.up) }
     override func rightMouseDragged(with e: NSEvent) { pointer(e,.drag) }
     override func scrollWheel(with e: NSEvent) {
+        let point = convert(e.locationInWindow,from:nil)
+        guard window?.isKeyWindow == true, !area.isEmpty, area.contains(point), inputs.canOperate else { return }
+        emit(.init(.move,x:(point.x-area.minX)/area.width,y:(point.y-area.minY)/area.height))
         let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 12
         emit(.init(.scroll, x:e.scrollingDeltaX*scale,y:e.scrollingDeltaY*scale,flags:UInt64(e.modifierFlags.rawValue)))
     }
@@ -154,107 +136,242 @@ final class NativeDesktopCanvas: NSView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.isKeyWindow == true, event.modifierFlags.contains(.command),
               ![12,13,46,4].contains(event.keyCode) else { return false }
-        keyDown(with:event)
-        keyUp(with:event)
+        for input in DesktopInput.tap(Int(event.keyCode),flags:UInt64(event.modifierFlags.rawValue)) { emit(input) }
         return true
+    }
+}
+
+private struct DesktopNotice: View {
+    let message: String
+    let retry: (() -> Void)?
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing:16) {
+            if retry == nil { ProgressView().controlSize(.regular) }
+            else { Image(systemName:"display.trianglebadge.exclamationmark").font(.largeTitle) }
+            Text(message).font(.headline).multilineTextAlignment(.center).frame(maxWidth:370)
+            HStack {
+                Button(retry == nil ? "取消" : "返回设备") { close() }
+                if let retry { Button("重新连接",action:retry).buttonStyle(.borderedProminent) }
+            }
+        }
+        .foregroundStyle(.white).padding(20).preferredColorScheme(.dark)
     }
 }
 
 @MainActor final class NativeDesktopWindow: NSObject, NSWindowDelegate {
     private static var active: [UUID:NativeDesktopWindow] = [:]
-    private let canvas = NativeDesktopCanvas()
+    private var canvas = NativeDesktopCanvas()
     private let window = NSWindow(contentRect: NSRect(x:0,y:0,width:1040,height:650),
                                   styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     private var task: Task<Void,Never>?
     private let id = UUID()
+    private let target: DeviceAccount.Destination
+    private let library: InternetCollection
     private var channel: NativeDesktop?
-    private var library: InternetCollection?
-    private var hostID: UUID?
+    private var notice: NSView?
+    private var viewing = false
+    private lazy var pauseButton = NSButton(title:"仅观看",target:self,action:#selector(toggleViewing))
+    private lazy var pasteButton = NSButton(title:"粘贴本机文字",target:self,action:#selector(pasteLocal))
+    private var hostID: UUID { target.publication.id }
+
+    private init(_ target:DeviceAccount.Destination,library:InternetCollection) {
+        self.target = target
+        self.library = library
+        super.init()
+    }
     static func open(_ target: DeviceAccount.Destination, library: InternetCollection) {
         let owner = DeviceAccount.shared
-        guard let login = owner.login, login.session.deviceID == target.deviceID, target.relay,
-              let client = try? DeviceAccount.client(login.server) else { return }
+        guard let login = owner.login, login.session.deviceID == target.deviceID, target.relay else { return }
         if let existing = active.values.first(where: { $0.hostID == target.publication.id }) {
             existing.window.makeKeyAndOrderFront(nil)
             return
         }
-        let remote = NativeDesktopWindow()
-        let hostID = target.publication.id
-        remote.hostID = hostID
-        remote.library = library
-        let quality = library.quality(hostID)
+        let remote = NativeDesktopWindow(target,library:library)
         active[remote.id] = remote
-        owner.accountSessions.register(remote.id, host: target.publication.id) { [weak remote] in remote?.window.close() }
+        owner.accountSessions.register(remote.id, host:target.publication.id) { [weak remote] in remote?.window.close() }
         remote.window.isReleasedWhenClosed = false
         remote.window.delegate = remote
-        remote.window.contentView = remote.canvas
         remote.window.acceptsMouseMovedEvents = true
-        remote.window.title = "正在连接 · " + target.name
+        remote.window.minSize = NSSize(width:550,height:330)
+        remote.window.title = target.name
+        remote.installControls()
         remote.window.center()
+        remote.start(initial:target.publication)
         remote.window.makeKeyAndOrderFront(nil)
-        remote.window.makeFirstResponder(remote.canvas)
-        remote.task = Task {
-            do {
-                let connection = try await NativeDesktop.connect(client,host:target.publication,session:login.session,quality:quality)
-                defer { connection.close() }
-                try Task.checkCancellation()
-                remote.channel = connection
-                let queue = remote.canvas.inputs.stream
-                let sender = Task {
-                    defer { connection.close() }
-                    for await event in queue {
-                        if let input = remote.canvas.nextInput(event) { try await connection.send(input) }
+    }
+
+    private func installControls() {
+        pauseButton.toolTip = "暂停键盘和鼠标操作，继续接收画面"
+        pasteButton.toolTip = "将本机剪贴板中的单行文字输入远端当前光标处"
+        let disconnect = NSButton(title:"断开",target:self,action:#selector(disconnect))
+        let stack = NSStackView(views:[pauseButton,pasteButton,disconnect])
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top:0,left:8,bottom:0,right:10)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        accessory.view = stack
+        stack.setFrameSize(stack.fittingSize)
+        window.addTitlebarAccessoryViewController(accessory)
+    }
+    @objc private func disconnect() { window.close() }
+    @objc private func toggleViewing() {
+        guard canvas.hasFrame else { return }
+        viewing.toggle()
+        canvas.inputs.setViewing(viewing)
+        updateControls()
+        window.makeFirstResponder(canvas)
+    }
+    private func updateControls() {
+        pauseButton.title = viewing ? "恢复操作" : "仅观看"
+        pauseButton.isEnabled = canvas.hasFrame
+        pasteButton.isEnabled = canvas.hasFrame && !viewing
+    }
+    @objc private func pasteLocal() {
+        guard canvas.hasFrame, canvas.inputs.canOperate, window.isKeyWindow else { return }
+        do {
+            let text = NSPasteboard.general.string(forType:.string) ?? ""
+            for packet in try DesktopText.packets(text) { canvas.emit(packet) }
+            window.makeFirstResponder(canvas)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法粘贴文字"
+            alert.informativeText = error.localizedDescription
+            alert.beginSheetModal(for:window)
+        }
+    }
+
+    private func resetCanvas() {
+        canvas.inputs.finish()
+        canvas = NativeDesktopCanvas()
+        canvas.inputs.setViewing(viewing)
+        window.contentView = canvas
+        notice = nil
+        library.previews[hostID] = nil
+        updateControls()
+    }
+    private func show(_ message:String, failed:Bool = false) {
+        notice?.removeFromSuperview()
+        let view = NSHostingView(rootView:DesktopNotice(message:message,
+            retry:failed ? { [weak self] in self?.start() } : nil,
+            close:{ [weak self] in self?.window.close() }))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        canvas.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.centerXAnchor.constraint(equalTo:canvas.centerXAnchor),
+            view.centerYAnchor.constraint(equalTo:canvas.centerYAnchor)
+        ])
+        notice = view
+        window.subtitle = failed ? "连接已结束" : message
+    }
+
+    private func start(initial:DirectoryClient.Publication? = nil) {
+        let owner = DeviceAccount.shared
+        guard let login = owner.login, login.session.deviceID == target.deviceID,
+              let client = try? DeviceAccount.client(login.server) else { window.close(); return }
+        task?.cancel()
+        channel?.close()
+        resetCanvas()
+        show("正在连接 " + target.name + "…")
+        task = Task {
+            var previous: DirectoryClient.Publication?
+            for attempt in 0...1 {
+                do {
+                    let publication: DirectoryClient.Publication
+                    if attempt == 0, let initial { publication = initial }
+                    else { publication = try await client.resolve(hostID,session:login.session) }
+                    try Task.checkCancellation()
+                    guard owner.login?.session.deviceID == target.deviceID,
+                          previous == nil || previous == publication else { throw URLError(.resourceUnavailable) }
+                    previous = publication
+                    try await run(client,publication:publication,session:login.session)
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let displayed = canvas.hasFrame
+                    resetCanvas()
+                    if attempt == 0 && displayed && DesktopRecovery.canRetry(error) {
+                        show("网络中断，正在重新连接…")
+                        do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                        continue
                     }
-                }
-                defer { sender.cancel() }
-                var nextPreview = Date.distantPast
-                let decoder = DesktopVideoDecoder()
-                while !Task.isCancelled {
-                    let (data,video) = try await connection.nextMedia()
-                    let refresh = Date.now >= nextPreview
-                    let first = !remote.canvas.hasFrame
-                    let preview: CGImage?
-                    let codec: String
-                    if video {
-                        let surface = try await decoder.decode(data)
-                        try Task.checkCancellation()
-                        preview = remote.canvas.displayVideo(surface,preview:refresh)
-                        codec = data.first == 2 ? "HEVC" : "H.264"
-                    } else {
-                        let (image, thumb) = try await DesktopImageDecoder.decode(data, quality: quality, preview: refresh)
-                        try Task.checkCancellation()
-                        remote.canvas.displayJPEG(image)
-                        preview = thumb
-                        codec = "JPEG"
-                    }
-                    if first { library.connected(hostID) }
-                    if let preview {
-                        library.previews[hostID] = preview
-                        nextPreview = Date.now.addingTimeInterval(2)
-                    }
-                    #if SOSO_DESKTOP_LAB
-                    remote.canvas.lastPayload = data
-                    Lab.trace("decoded \(codec) \(data.count)")
-                    if let image = remote.canvas.frameImage { Lab.measureFirstText(remote.canvas, image) }
-                    #endif
-                    let route = await connection.usingDirectPath ? "公网直连" : "加密中继"
-                    let title = target.name + " · " + route + " · " + codec + " · " + remote.canvas.resolution
-                    if remote.window.title != title { remote.window.title = title }
-                }
-            } catch {
-                if !Task.isCancelled {
-                    owner.message = "连接已结束。请确认双方已更新并登录同一账号、被控端已授权远控，且设备未被取消信任。"
-                    remote.window.close()
+                    show(DesktopRecovery.reason(error),failed:true)
+                    return
                 }
             }
         }
     }
+
+    private func run(_ client:DirectoryClient,publication:DirectoryClient.Publication,session:DirectorySession) async throws {
+        let quality = library.quality(hostID)
+        let connection = try await NativeDesktop.connect(client,host:publication,session:session,quality:quality)
+        defer { connection.close(); channel = nil }
+        try Task.checkCancellation()
+        channel = connection
+        let queue = canvas.inputs
+        let sender = Task {
+            defer { connection.close() }
+            for await item in queue.stream {
+                if let input = queue.next(item) { try await connection.send(input) }
+            }
+        }
+        defer { sender.cancel() }
+        show("正在接收桌面…")
+        let deadline = Task {
+            do { try await Task.sleep(for:.seconds(20)) } catch { return }
+            connection.close()
+        }
+        defer { deadline.cancel() }
+        var nextPreview = Date.distantPast
+        let decoder = DesktopVideoDecoder()
+        while !Task.isCancelled {
+            let (data,video) = try await connection.nextMedia()
+            let refresh = Date.now >= nextPreview
+            let first = !canvas.hasFrame
+            let preview: CGImage?
+            let codec: String
+            if video {
+                let surface = try await decoder.decode(data)
+                try Task.checkCancellation()
+                preview = canvas.displayVideo(surface,preview:refresh)
+                codec = data.first == 2 ? "HEVC" : "H.264"
+            } else {
+                let (image, thumb) = try await DesktopImageDecoder.decode(data, quality:quality, preview:refresh)
+                try Task.checkCancellation()
+                canvas.displayJPEG(image)
+                preview = thumb
+                codec = "JPEG"
+            }
+            if first {
+                deadline.cancel()
+                notice?.removeFromSuperview()
+                notice = nil
+                queue.activate()
+                updateControls()
+                window.makeFirstResponder(canvas)
+                library.connected(hostID)
+            }
+            if let preview {
+                library.previews[hostID] = preview
+                nextPreview = Date.now.addingTimeInterval(2)
+            }
+            #if SOSO_DESKTOP_LAB
+            canvas.lastPayload = data
+            Lab.trace("decoded \(codec) \(data.count)")
+            if let image = canvas.frameImage { Lab.measureFirstText(canvas, image) }
+            #endif
+            let route = await connection.usingDirectPath ? "公网直连" : "加密中继"
+            let subtitle = route + " · " + codec + " · " + canvas.resolution
+            if window.subtitle != subtitle { window.subtitle = subtitle }
+        }
+    }
     func windowDidResignKey(_ notification: Notification) { canvas.emit(.init(.release)) }
     func windowWillClose(_ notification: Notification) {
-        if let hostID { library?.previews[hostID] = nil }
+        library.previews[hostID] = nil
         task?.cancel()
         channel?.close()
-        canvas.inputs.continuation.finish()
+        canvas.inputs.finish()
         DeviceAccount.shared.accountSessions.unregister(id)
         Self.active[id] = nil
     }

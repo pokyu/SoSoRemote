@@ -137,11 +137,14 @@ actor DesktopPath {
     private var writing = false
     private var waiters = [CheckedContinuation<Void,Never>]()
     private var closed = false
+    private var terminalError: Error = CancellationError()
     private static let magic = Data("SoSoUDP1".utf8)
     init(_ relay: SecureRelay) { self.relay = relay }
     nonisolated func close() { relay.close(); Task { await self.stop() } }
-    private func stop() {
+    private func stop(throwing error:Error = CancellationError()) {
+        guard !closed else { return }
         closed = true
+        terminalError = error
         replay?.cancel()
         assembling.removeAll()
         pending.removeAll()
@@ -149,7 +152,7 @@ actor DesktopPath {
         source?.cancel()
         source = nil
         mapping = nil
-        inbound.continuation.finish(throwing: URLError(.networkConnectionLost))
+        inbound.continuation.finish(throwing:error)
     }
 
     private func discover() async -> Mapping? {
@@ -240,7 +243,7 @@ actor DesktopPath {
                     guard let self else { return }
                     try await self.forward(bytes)
                 }
-            } catch { await self?.stop() }
+            } catch { await self?.stop(throwing:error) }
         }
         if !confirmed { try await switchToRelay(Data()) }
     }
@@ -277,7 +280,7 @@ actor DesktopPath {
                 guard total > 0, total <= 180, index < total else { continue }
                 if pipelined {
                     do { try accumulate(data,id:id,index:index,total:total) }
-                    catch { relay.close(); stop(); return }
+                    catch { stop(throwing:error); relay.close(); return }
                     continue
                 }
                 if id == received + 1 {
@@ -289,7 +292,7 @@ actor DesktopPath {
                         for n in 0..<total { body.append(parts[n]!) }
                         parts.removeAll()
                         expected = 0
-                        do { try deliver(body) } catch { relay.close(); stop(); return }
+                        do { try deliver(body) } catch { stop(throwing:error); relay.close(); return }
                         received = id
                     }
                 }
@@ -369,6 +372,7 @@ actor DesktopPath {
     }
 
     func read() async throws -> Data {
+        guard !closed else { throw terminalError }
         if let first { self.first = nil; return first }
         if let reader = firstReader { firstReader = nil; return try await reader.value }
         if peer == nil { return try await relay.read() }
@@ -439,7 +443,7 @@ actor DesktopPath {
                 #if SOSO_DESKTOP_LAB
                 print("Switched to encrypted relay",backlog.count,"pending")
                 #endif
-            } catch { relay.close(); throw error }
+            } catch { stop(throwing:error); relay.close(); throw error }
         }
     }
 
@@ -485,11 +489,11 @@ actor DesktopPath {
             if waiters.isEmpty { writing = false } else { waiters.removeFirst().resume() }
         }
         try Task.checkCancellation()
-        guard !closed else { throw URLError(.networkConnectionLost) }
+        guard !closed else { throw terminalError }
         while pipelined && directOut && !closed && (pending.count >= 8 || pending.values.reduce(0,{ $0+$1.count }) >= 393216) {
             try await Task.sleep(for:.milliseconds(1))
         }
-        guard !closed else { throw URLError(.networkConnectionLost) }
+        guard !closed else { throw terminalError }
         if !directOut {
             try await replay?.value
             try await relay.write(data,prefix:prefix)
@@ -514,7 +518,7 @@ actor DesktopPath {
                 try await Task.sleep(for:.milliseconds(1))
             }
             if ack == sent { return }
-            if closed { throw URLError(.networkConnectionLost) }
+            if closed { throw terminalError }
         }
         try await switchToRelay(packet)
     }

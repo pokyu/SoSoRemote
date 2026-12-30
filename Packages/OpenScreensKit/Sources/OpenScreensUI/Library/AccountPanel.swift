@@ -15,6 +15,7 @@ final class DeviceAccount {
     }
     private(set) var login: Login?
     private(set) var needsServiceChange = false
+    private(set) var needsNewIdentity = false
     private var publishedIdentity: UUID?
     @ObservationIgnored private var identityInFlight: UUID?
     private var identityAccessPaused = false
@@ -436,6 +437,11 @@ final class DeviceAccount {
                 needsServiceChange = true
                 return
             }
+            guard DirectoryClient.canReuseInternetIdentity(saved.server) else {
+                needsServiceChange = true
+                needsNewIdentity = true
+                return
+            }
             restored = Login(server:endpoint, email:saved.email, session:saved.session)
         } else { restored = saved }
         login = restored
@@ -454,8 +460,11 @@ final class DeviceAccount {
 
     private(set) var failedSignOut: UUID?
 
-    func forgetLocalLogin(_ deviceID: UUID) {
-        guard !busy, failedSignOut == deviceID, login?.session.deviceID == deviceID else { return }
+    func forgetLocalLogin(_ deviceID: UUID) async {
+        guard failedSignOut == deviceID, login?.session.deviceID == deviceID,
+              await reserveAccountChange() else { return }
+        defer { busy = false }
+        guard failedSignOut == deviceID else { return }
         clear()
         if storageAvailable { message = "本机已退出。请在其他已登录设备上检查并移除原设备记录。" }
     }
@@ -763,9 +772,26 @@ final class DeviceAccount {
         }
     }
 
-    func rename(_ id: UUID, name: String) async {
-        guard let login, !busy, let sessionID = directory?.sessionID else { return }
+    // User-confirmed mutations must not be silently swallowed by a heartbeat.
+    // A queued click belongs to one login only, never to the next account.
+    private func reserveAccountChange() async -> Bool {
+        guard let epoch = directory?.sessionID else { return false }
+        let deadline = ContinuousClock.now + .seconds(16)
+        while busy {
+            guard directory?.sessionID == epoch, !Task.isCancelled else { return false }
+            guard ContinuousClock.now < deadline else {
+                message = "同步时间过长，刚才的操作未执行，请稍后重试。"
+                return false
+            }
+            do { try await Task.sleep(for:.milliseconds(60)) } catch { return false }
+        }
+        guard !Task.isCancelled, directory?.sessionID == epoch else { return false }
         busy = true
+        return true
+    }
+
+    func rename(_ id: UUID, name: String) async {
+        guard let login, let sessionID = directory?.sessionID, await reserveAccountChange() else { return }
         defer { busy = false }
         do {
             let client = try Self.client(login.server)
@@ -784,8 +810,7 @@ final class DeviceAccount {
         guard let login, login.session.deviceID == local, let id = directory?.sessionID else {
             return "登录已变化，请重新打开账号面板。"
         }
-        guard !busy else { return "正在同步设备，请稍后重试。" }
-        busy = true
+        guard await reserveAccountChange() else { return "登录已变化或同步超时，请重试。" }
         defer { busy = false }
         do {
             let client = try Self.client(login.server)
@@ -811,8 +836,8 @@ final class DeviceAccount {
     }
 
     func revokeOthers(membership: String, local: UUID) async {
-        guard let login, login.session.deviceID == local, !busy, let sessionID = directory?.sessionID else { return }
-        busy = true
+        guard let login, login.session.deviceID == local, let sessionID = directory?.sessionID,
+              await reserveAccountChange() else { return }
         defer { busy = false }
         do {
             let client = try Self.client(login.server)
@@ -829,8 +854,7 @@ final class DeviceAccount {
     }
 
     func remove(_ id: UUID) async {
-        guard let login, !busy else { return }
-        busy = true
+        guard let login, await reserveAccountChange() else { return }
         defer { busy = false }
         do {
             let client = try Self.client(login.server)
@@ -1257,7 +1281,7 @@ struct AccountPanel: View {
                             .confirmationDialog("仅清除本机登录？", isPresented: $confirmForget,
                                                 titleVisibility: .visible) {
                                 Button("清除本机登录", role: .destructive) {
-                                    account.forgetLocalLogin(login.session.deviceID)
+                                    Task { await account.forgetLocalLogin(login.session.deviceID) }
                                 }
                             } message: {
                                 Text("无法确认服务端已移除此设备。清除本机登录后，请在其他已登录设备上移除原设备记录。")

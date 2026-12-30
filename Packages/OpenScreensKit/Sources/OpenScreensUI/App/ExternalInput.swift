@@ -7,6 +7,13 @@ import OpenScreensCore
 // retains printable keys and marked text, including IME candidate selection.
 final class RemoteKeyboard: UITextView {
     var emit: ((DesktopInput)->Void)?
+    // Local clipboard import is an explicit, bounded PasteButton action.
+    // The invisible IME editor must not also paste through the system editing menu.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)) { return false }
+        return super.canPerformAction(action,withSender:sender)
+    }
+    override func paste(_ sender: Any?) {}
     private var held = [Int:Int]()
     static func macCode(_ hid:Int,flags:UIKeyModifierFlags,composing:Bool) -> Int? {
         guard !composing else { return nil }
@@ -30,8 +37,7 @@ final class RemoteKeyboard: UITextView {
     }
     @objc private func shortcut(_ command:UIKeyCommand) {
         guard let letter = command.input, let code = Self.shortcuts[letter], !held.values.contains(code) else { return }
-        emit?(DesktopInput(.keyDown,code:code,flags:0x100000))
-        emit?(DesktopInput(.keyUp,code:code,flags:0x100000))
+        for event in DesktopInput.tap(code,flags:0x100000) { emit?(event) }
     }
 
     override func pressesBegan(_ presses:Set<UIPress>,with event:UIPressesEvent?) {

@@ -14,6 +14,25 @@ public struct DesktopInput: Codable, Sendable {
     public let code, count: Int
     public let flags: UInt64
     public var characters: String?
+    // Optional so pre-upgrade peers see a regular down/up pair. When both ends
+    // understand taps, a link stall cannot turn a tap into a held key.
+    private var momentary: Bool?
+    public static func tap(_ code:Int, flags:UInt64 = 0) -> [Self] {
+        [Kind.keyDown,.keyUp].map {
+            var event = Self($0,code:code,flags:flags)
+            event.momentary = true
+            return event
+        }
+    }
+    func deliver(_ apply:(Self) throws -> Void) rethrows {
+        guard momentary == true, characters == nil, kind == .keyDown || kind == .keyUp else {
+            try apply(self)
+            return
+        }
+        guard kind == .keyDown else { return }
+        try apply(Self(.keyDown,code:code,flags:flags))
+        try apply(Self(.keyUp,code:code,flags:flags))
+    }
     var route: DesktopOffer?
     var videoCodecs: Int?
     fileprivate var frameID: UInt64?
@@ -470,7 +489,7 @@ public final class NativeDesktop: Sendable {
                     guard data.count < 1024 else { throw URLError(.badServerResponse) }
                     let input = try JSONDecoder().decode(DesktopInput.self, from: data)
                     if await flow.consume(input) { continue }
-                    try events.apply(input)
+                    try input.deliver { try events.apply($0) }
                 }
             }
             defer { channel.close(); group.cancelAll() }

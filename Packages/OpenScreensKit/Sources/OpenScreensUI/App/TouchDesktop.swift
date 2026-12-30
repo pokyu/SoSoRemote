@@ -14,11 +14,91 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
     private var image: CIImage?
     private var context: CIContext?
     private var queue: (any MTLCommandQueue)?
-    private var input: AsyncStream<DesktopInput>.Continuation?
+    private var input: DesktopInputQueue?
     private var writer: Task<Void,Never>?
     private var previousSize = CGSize.zero
     private var lastTap = (CGPoint.zero,0.0)
     private var remoteDrag = false
+    private var viewing = false
+    private var trackpad = false
+    private var cursor = CGPoint(x:0.5,y:0.5)
+    private var lastDrag = CGPoint.zero
+    private let marker = UIView()
+    private lazy var motion = UIPanGestureRecognizer(target:self,action:#selector(moveCursor))
+    private var relative: Bool { trackpad && !viewing }
+
+    func setViewing(_ value:Bool) {
+        guard viewing != value else { return }
+        viewing = value
+        input?.setViewing(value)
+        resetFingers()
+        if value { resetKeyboard() }
+        else { focusHardware() }
+        updateMode()
+    }
+    func setTrackpad(_ enabled:Bool) {
+        guard enabled != trackpad else { return }
+        resetFingers()
+        send(.init(.release))
+        trackpad = enabled
+        updateMode()
+    }
+    private func resetFingers() {
+        pointerHeld = false
+        remoteDrag = false
+        lastTap = (.zero,0)
+    }
+    private func resetKeyboard() {
+        keyboard.releaseKeys()
+        keyboard.resignFirstResponder()
+        keyboard.text = " "
+        keyboard.selectedRange = NSRange(location:1,length:0)
+    }
+    private func updateMode() {
+        motion.isEnabled = relative
+        panGestureRecognizer.isEnabled = !relative
+        marker.isHidden = !relative
+        placeMarker()
+    }
+    private var cursorPoint: CGPoint {
+        CGPoint(x:cursor.x * screen.bounds.width,y:cursor.y * screen.bounds.height)
+    }
+    private func placeMarker() {
+        marker.center = cursorPoint
+        marker.transform = CGAffineTransform(scaleX:1/max(1,zoomScale),y:1/max(1,zoomScale))
+    }
+    private func translateCursor(_ delta:CGPoint) {
+        let width = max(1,screen.frame.width), height = max(1,screen.frame.height)
+        cursor.x = min(1,max(0,cursor.x + delta.x / width))
+        cursor.y = min(1,max(0,cursor.y + delta.y / height))
+        placeMarker()
+        if zoomScale > 1 {
+            let location = screen.convert(cursorPoint,to:self)
+            scrollRectToVisible(CGRect(x:location.x-18,y:location.y-18,width:36,height:36),animated:false)
+        }
+    }
+    @objc private func moveCursor(_ gesture:UIPanGestureRecognizer) {
+        let delta = gesture.translation(in:self)
+        gesture.setTranslation(.zero,in:self)
+        guard relative, !isZooming, gesture.state == .changed || gesture.state == .began else { return }
+        translateCursor(delta)
+        pointer(.move,cursorPoint)
+    }
+
+    func toggleZoom() {
+        guard image != nil else { return }
+        if zoomScale > 1.01 {
+            setZoomScale(1,animated:true)
+        } else {
+            let center = relative ? cursorPoint : CGPoint(x:screen.bounds.midX,y:screen.bounds.midY)
+            let size = CGSize(width:bounds.width/2.5,height:bounds.height/2.5)
+            zoom(to:CGRect(x:center.x-size.width/2,y:center.y-size.height/2,width:size.width,height:size.height),animated:true)
+        }
+    }
+    func paste(_ text:String) throws {
+        guard input?.canOperate == true else { return }
+        for packet in try DesktopText.packets(text) { send(packet) }
+    }
 
     init() {
         super.init(frame:.zero)
@@ -35,9 +115,19 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         screen.enableSetNeedsDisplay = true
         screen.delegate = self
         addSubview(screen)
+        marker.frame = CGRect(x:0,y:0,width:16,height:16)
+        marker.layer.cornerRadius = 8
+        marker.layer.borderWidth = 2
+        marker.layer.borderColor = UIColor.white.cgColor
+        marker.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.55)
+        marker.isUserInteractionEnabled = false
+        marker.isHidden = true
+        screen.addSubview(marker)
         keyboard.emit = { [weak self] in self?.send($0) }
         keyboard.delegate = self
         keyboard.autocorrectionType = .no
+        keyboard.textDragInteraction?.isEnabled = false
+        keyboard.textDropDelegate = nil
         keyboard.autocapitalizationType = .none
         keyboard.smartQuotesType = .no
         keyboard.smartDashesType = .no
@@ -60,7 +150,10 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         let finger = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
         panGestureRecognizer.allowedTouchTypes = finger
         panGestureRecognizer.allowedScrollTypesMask = []
-        for gesture in [tap,right,drag,wheel] {
+        motion.maximumNumberOfTouches = 1
+        motion.require(toFail:drag)
+        motion.isEnabled = false
+        for gesture in [tap,right,drag,wheel,motion] {
             gesture.allowedTouchTypes = finger
             screen.addGestureRecognizer(gesture)
         }
@@ -82,8 +175,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         guard input != nil else { return }
         if note.name == .GCKeyboardDidDisconnect || note.name == .GCMouseDidDisconnect || note.name == UIApplication.willResignActiveNotification {
             keyboard.releaseKeys()
-            pointerHeld = false
-            remoteDrag = false
+            resetFingers()
         }
         if note.name == .GCKeyboardDidDisconnect {
             keyboard.resignFirstResponder()
@@ -95,7 +187,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
     private func focusHardware() {
         let active = GCKeyboard.coalesced != nil
         hardwareChanged?(active)
-        if active && !keyboard.isFirstResponder { keyboard.becomeFirstResponder() }
+        if active && !viewing && image != nil && !keyboard.isFirstResponder { keyboard.becomeFirstResponder() }
     }
     @objc private func mouse(_ g:RemotePointer) {
         switch g.state {
@@ -120,40 +212,49 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
     required init?(coder:NSCoder) { nil }
     func start(_ desktop:NativeDesktop) {
         stop()
-        let events = AsyncStream<DesktopInput>.makeStream(bufferingPolicy:.bufferingOldest(512))
-        input = events.continuation
-        focusHardware()
-        events.continuation.onTermination = { reason in if case .cancelled = reason { desktop.close() } }
+        let events = DesktopInputQueue()
+        input = events
+        events.setViewing(viewing)
+        updateMode()
         writer = Task {
             defer { desktop.close() }
             do {
-                for await event in events.stream { try await desktop.send(event) }
+                for await item in events.stream {
+                    if let event = events.next(item) { try await desktop.send(event) }
+                }
             } catch { desktop.close() }
         }
     }
     func stop() {
-        keyboard.releaseKeys()
-        pointerHeld = false
-        remoteDrag = false
+        resetFingers()
         input?.finish()
         input = nil
         writer?.cancel()
         writer = nil
-        keyboard.resignFirstResponder()
         image = nil
         screen.isHidden = true
+        resetKeyboard()
     }
     private func send(_ event:DesktopInput) {
-        if case .dropped = input?.yield(event) { writer?.cancel(); input?.finish(); input = nil }
+        input?.emit(event)
     }
     func display(_ frame:CIImage) {
+        let first = image == nil
         let resized = image?.extent != frame.extent
         image = frame
         screen.isHidden = false
+        if first {
+            input?.activate()
+            focusHardware()
+        }
         #if DEBUG && targetEnvironment(simulator)
         if resized && Bundle.main.bundleIdentifier == "dev.pokyu.sosoremote.mobilelab" {
             Task {
                 try? await Task.sleep(for:.seconds(2))
+                guard !Task.isCancelled, input != nil else { return }
+                setViewing(true)
+                key(15)
+                setViewing(false)
                 let p = CGPoint(x:screen.bounds.width*0.4,y:screen.bounds.height*0.4)
                 pointer(.down,p)
                 pointer(.up,p)
@@ -179,15 +280,19 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         super.layoutSubviews()
         guard let size = image?.extent.size, size.width > 0, size.height > 0,
               bounds.size != previousSize, bounds.width > 0, bounds.height > 0 else { return }
+        let oldZoom = previousSize == .zero ? 1 : zoomScale
         previousSize = bounds.size
         zoomScale = 1
         let scale = min(bounds.width/size.width,bounds.height/size.height)
         screen.frame = CGRect(x:0,y:0,width:size.width*scale,height:size.height*scale)
         contentSize = screen.frame.size
+        if oldZoom > 1 { zoomScale = oldZoom }
         scrollViewDidZoom(self)
+        if relative { placeMarker() }
     }
     func viewForZooming(in scrollView:UIScrollView) -> UIView? { screen }
     func scrollViewDidZoom(_ scrollView:UIScrollView) {
+        if relative { placeMarker() }
         contentInset = UIEdgeInsets(top:max(0,(bounds.height-screen.frame.height)/2),
             left:max(0,(bounds.width-screen.frame.width)/2),bottom:0,right:0)
         if let size = image?.extent.size {
@@ -210,7 +315,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
     }
     @objc private func click(_ tap:UITapGestureRecognizer) {
         focusHardware()
-        let p = tap.location(in:screen)
+        let p = relative ? cursorPoint : tap.location(in:screen)
         let now = ProcessInfo.processInfo.systemUptime
         let button = tap.numberOfTouchesRequired-1
         let twice = button == 0 && now-lastTap.1 < 0.35 && hypot(p.x-lastTap.0.x,p.y-lastTap.0.y)<16
@@ -218,10 +323,15 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         for action in [DesktopInput.Kind.down,.up] { pointer(action,p,button:button,count:twice ? 2 : 1) }
     }
     @objc private func dragMouse(_ gesture:UILongPressGestureRecognizer) {
-        let p = gesture.location(in:screen)
+        let finger = gesture.location(in:self)
+        if relative && remoteDrag && gesture.state == .changed {
+            translateCursor(CGPoint(x:finger.x-lastDrag.x,y:finger.y-lastDrag.y))
+        }
+        lastDrag = finger
+        let p = relative ? cursorPoint : gesture.location(in:screen)
         switch gesture.state {
-        case .began: remoteDrag = true; pointer(.down,p)
-        case .changed: pointer(.drag,p)
+        case .began: remoteDrag = !viewing; pointer(.down,p)
+        case .changed: if remoteDrag { pointer(.drag,p) }
         default: if remoteDrag { pointer(.up,p); remoteDrag = false }
         }
     }
@@ -232,16 +342,17 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         guard !isZooming else { gesture.setTranslation(.zero,in:self); return }
         let delta = gesture.translation(in:self)
         gesture.setTranslation(.zero,in:self)
-        if gesture.allowedScrollTypesMask != [] { pointer(.move,gesture.location(in:screen)) }
+        if gesture.allowedScrollTypesMask != [] || !relative { pointer(.move,gesture.location(in:screen)) }
+        else { pointer(.move,cursorPoint) }
         send(DesktopInput(.scroll,x:delta.x*2,y:delta.y*2))
     }
     func toggleKeyboard() {
-        if keyboard.isFirstResponder { keyboard.resignFirstResponder() }
+        guard !viewing, image != nil else { return }
+        if keyboard.isFirstResponder { keyboard.releaseKeys(); keyboard.resignFirstResponder() }
         else { keyboard.becomeFirstResponder() }
     }
     func key(_ code:Int,flags:UInt64 = 0) {
-        send(DesktopInput(.keyDown,code:code,flags:flags))
-        send(DesktopInput(.keyUp,code:code,flags:flags))
+        for event in DesktopInput.tap(code,flags:flags) { send(event) }
     }
     func textViewDidChange(_ view:UITextView) {
         guard view.markedTextRange == nil else { return }
@@ -252,16 +363,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         type(String(text.dropFirst(text.hasPrefix(" ") ? 1 : 0)))
     }
     private func type(_ text:String) {
-        let letters = Array("asdfhgzxcv bqweryt123465=97-80]ou[ip\nlj'k;\\,/nm.\t `")
-        for c in text {
-            if c != " ",let index = letters.firstIndex(of:c) { key(index) }
-            else if c == " " { key(49) }
-            else if c.utf16.count <= 20 {
-                var event = DesktopInput(.keyDown,code:255)
-                event.characters = String(c)
-                send(event)
-            }
-        }
+        for event in DesktopText.committed(text) { send(event) }
     }
 }
 #endif

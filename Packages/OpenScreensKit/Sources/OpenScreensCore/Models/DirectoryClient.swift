@@ -159,6 +159,13 @@ public struct DirectoryClient: Sendable {
         return preset
     }
 
+    /// Relay identities and device blocks are scoped to the literal API URL.
+    /// A leading case or explicit port change must never silently start a fresh identity.
+    public static func canReuseInternetIdentity(_ previous:URL) -> Bool {
+        guard let current = restoredInternetEndpoint(previous) else { return false }
+        return current.appendingPathComponent("v1").absoluteString == previous.appendingPathComponent("v1").absoluteString
+    }
+
     public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {
         #if os(macOS)
         if MacLANProfile.enabled {
