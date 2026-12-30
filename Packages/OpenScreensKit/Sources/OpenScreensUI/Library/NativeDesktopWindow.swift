@@ -7,69 +7,6 @@ import SwiftUI
 #if !SOSO_DESKTOP_LAB
 import OpenScreensCore
 
-struct NativeAccess: View {
-    let account: DeviceAccount
-    @State private var screen = CGPreflightScreenCaptureAccess()
-    @State private var input = AXIsProcessTrusted()
-
-    var body: some View {
-        Section {
-            HStack {
-                Label("允许远程控制这台 Mac", systemImage: "desktopcomputer")
-                Spacer()
-                if account.publishing {
-                    Button("停止访问", role: .destructive) { Task { await account.setPublishing(false) } }
-                } else {
-                    Button("启用远程控制") { Task { await account.setPublishing(true) } }
-                        .buttonStyle(.borderedProminent).disabled(!screen || !input || account.busy)
-                }
-            }
-            if !screen || !input {
-                Text("仅作为控制端时可跳过。若要让其他 Mac 操作本机，请完成以下授权。")
-                HStack {
-                    Button(screen ? "✓ 屏幕录制" : "授权屏幕录制") {
-                        if !CGRequestScreenCaptureAccess() { settings("Privacy_ScreenCapture") }
-                    }.disabled(screen)
-                    Button(input ? "✓ 辅助功能" : "授权辅助功能") { settings("Privacy_Accessibility") }.disabled(input)
-                    Button("重新检查") { check() }
-                }
-            }
-            Toggle("合盖远控（接电并连接外屏时）",isOn:Binding(
-                get:{ account.closedDisplay },set:{ account.setClosedDisplay($0) }))
-                .disabled(!account.publishing)
-            if account.closedDisplay && account.publishing {
-                switch account.hostPower.state {
-                case .needsPower: Label("已暂停，请连接电源",systemImage:"powerplug")
-                case .needsDisplay: Label("已暂停，请连接外接显示器",systemImage:"display")
-                case .ready, .connected:
-                    Label("已阻止系统空闲休眠",systemImage:"checkmark.circle").foregroundStyle(.green)
-                case .off: EmptyView()
-                }
-                Text("合盖前请接好外接键盘和鼠标，确认合盖后外屏仍能显示桌面。系统睡眠期间无法连接，唤醒后将恢复接收连接。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let id = account.relayController {
-                Label("正在接受控制 · " + (account.directory?.devices.first { $0.id == id }?.name ?? "已信任设备"),
-                      systemImage: "record.circle.fill").foregroundStyle(.red)
-            } else if account.publishing {
-                Label("已启用 · 等待同账号设备连接", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
-            }
-        } footer: {
-            Text("启用后，登录同一账号的设备（包括新登录设备）可直接控制本机，无需手动对码。应用重开后会恢复。可在设备菜单中取消信任。")
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in check() }
-    }
-    private func check() {
-        screen = CGPreflightScreenCaptureAccess()
-        input = AXIsProcessTrusted()
-    }
-    private func settings(_ pane: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-}
-
 #endif
 
 enum DesktopImageDecoder {

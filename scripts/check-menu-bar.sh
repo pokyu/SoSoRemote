@@ -35,6 +35,9 @@ enum WindowID { static let library = "library" }
         precondition(status.menu().item(withTitle:"账号与设置") == nil)
         DeviceAccount.shared.login = UUID()
         DeviceAccount.shared.publishing = true
+        let target = NativeHostIndicator.Target(epoch:UUID(),id:UUID(),name:"Lab Studio")
+        status.available = { [target] }
+        precondition(status.menu().item(withTitle:target.name) != nil)
         for kind in [NSWindow.ButtonType.closeButton,.miniaturizeButton] {
             window.standardWindowButton(kind)!.performClick(nil)
             precondition(!window.isVisible && !window.isMiniaturized)
@@ -49,6 +52,7 @@ enum WindowID { static let library = "library" }
             status.show(true)
             AppModel.shared.isLocked = true
             let menu = status.menu()
+            precondition(menu.item(withTitle:target.name) == nil)
             precondition(menu.item(withTitle:"账号与设置") == nil)
             menu.performActionForItem(at:menu.indexOfItem(withTitle:"停止本机远控"))
             DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {

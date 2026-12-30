@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import OpenScreensCore
 
 /// What the Mac app does when it is told to quit.
 ///
@@ -14,7 +15,10 @@ public final class OpenScreensAppDelegate: NSObject, NSApplicationDelegate {
     private static let patience: TimeInterval = 1
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let last = AppModel.shared.sessions.closeAll() + AppModel.shared.closeFileBrowsers()
+        var last = AppModel.shared.sessions.closeAll() + AppModel.shared.closeFileBrowsers()
+        if DirectoryClient.internetOnly, let withdrawal = DeviceAccount.shared.endInternetSessions() {
+            last.append(withdrawal)
+        }
         guard !last.isEmpty else { return .terminateNow }
         Self.wait(for: last, atMost: Self.patience) {
             sender.reply(toApplicationShouldTerminate: true)

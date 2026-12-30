@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 import OpenScreensCore
 
@@ -27,6 +26,7 @@ final class InternetCollection {
     func quality(_ id: UUID) -> NativeQuality { ConnectionQuality.shared.effective(prefs.quality[id] ?? .balanced) }
 }
 
+#if os(macOS)
 struct InternetLibrary: View {
     let account: DeviceAccount
     var body: some View {
@@ -59,6 +59,7 @@ private struct InternetGrid: View {
     @State private var selection: Shelf? = .all
     @State private var query = ""
     @State private var settings = false
+    @State private var setup = false
     @State private var rename: AccountDevice?
     @State private var verify: AccountDevice?
     @State private var creating = false
@@ -74,7 +75,14 @@ private struct InternetGrid: View {
         self.login = login
         _library = State(initialValue: InternetCollection(login.session.accountID))
     }
-    private var devices: [AccountDevice] { account.directory?.devices ?? [] }
+    private var devices: [AccountDevice] {
+        account.directory?.internetDevices(local:local,at:now,confirmed:!account.statusUnconfirmed,
+                                           recent:library.prefs.recent) ?? []
+    }
+    private func state(_ d:AccountDevice, at date:Date? = nil) -> InternetDeviceState {
+        account.directory?.internetState(d,local:local,at:date ?? now,confirmed:!account.statusUnconfirmed) ?? .unknown
+    }
+    private var hasAnotherMac: Bool { devices.contains { $0.id != local && $0.platform == .mac } }
     private var shelf: Shelf { selection ?? .all }
     private var local: UUID { login.session.deviceID }
     private var groups: [String] { library.prefs.groups.keys.sorted() }
@@ -122,7 +130,7 @@ private struct InternetGrid: View {
         .navigationSplitViewColumnWidth(min:175,ideal:218,max:280)
         .safeAreaInset(edge:.bottom) {
             VStack(alignment:.leading,spacing:14) {
-                Button { settings = true } label: {
+                Button { setup = true } label: {
                     Label(account.publishing ? "本机允许远控" : "启用本机远控", systemImage:account.publishing ? "checkmark.shield.fill" : "macwindow.badge.plus")
                         .foregroundStyle(account.publishing ? Color.green : Color.secondary)
                 }
@@ -149,11 +157,11 @@ private struct InternetGrid: View {
     private func connect(_ d: AccountDevice) {
         notice = nil
         account.message = nil
-        if d.id == local { settings = true; return }
-        guard d.platform == .mac else { notice = "这台移动设备只能作为控制端。"; return }
-        guard online(d), d.canHost else { notice = "请在「" + d.name + "」打开新版应用并启用远程控制。"; return }
-        if account.busy { notice = "正在刷新设备，请稍后重试。"; return }
-        lookup.start(d,account:account,relay:true,open:open)
+        guard !model.isLocked, let current = devices.first(where:{ $0.id == d.id }) else { return }
+        let status = state(current,at:.now)
+        if status == .local { setup = true; return }
+        guard status == .ready else { notice = status.help(for:current); return }
+        lookup.start(current,account:account,relay:true,open:open)
     }
     private func favorite(_ id: UUID) {
         if library.prefs.favorites.contains(id) { library.prefs.favorites.remove(id) }
@@ -161,9 +169,12 @@ private struct InternetGrid: View {
     }
     @ViewBuilder private func actions(_ d: AccountDevice) -> some View {
         if d.id == local {
-            Button("本机设置",systemImage:"gearshape") { settings = true }
+            Button("本机远控",systemImage:"desktopcomputer") { setup = true }
+            if account.publishing {
+                Button("停止访问",systemImage:"stop.circle",role:.destructive) { Task { await account.setPublishing(false) } }
+            }
         } else if d.platform == .mac {
-            Button("远程控制",systemImage:"desktopcomputer") { connect(d) }
+            Button(state(d) == .ready ? "进入桌面" : "查看连接说明",systemImage:"desktopcomputer") { connect(d) }
             Button("设备信任管理",systemImage:"checkmark.shield") { verify = d }
             ConnectionQualityMenu(preference:Binding(
                 get:{ library.prefs.quality[d.id] ?? .balanced },
@@ -183,15 +194,26 @@ private struct InternetGrid: View {
         }
     }
     private func status(_ d: AccountDevice) -> String {
-        if d.id == local {
-            guard online(d) else { return "本机 · 正在同步" }
-            return account.publishing ? "本机 · 允许远控" : "本机 · 仅控制端"
+        guard d.id == local else { return state(d).title }
+        if account.relayController != nil { return "本机 · 正在接受控制" }
+        if !online(d) { return "本机 · 正在同步" }
+        if !account.publishing { return "本机 · 仅控制端" }
+        return d.canHost && d.relayStatus == .ready ? "本机 · 等待连接" : "本机 · 正在准备"
+    }
+
+    @ViewBuilder private func primaryAction(_ d: AccountDevice) -> some View {
+        switch state(d) {
+        case .local:
+            Button(account.publishing ? "管理远控" : "启用远控") { setup = true }
+                .buttonStyle(.bordered).accessibilityIdentifier("internet.hostSetup")
+        case .ready:
+            Button("进入桌面") { connect(d) }.buttonStyle(.borderedProminent)
+                .accessibilityLabel("进入" + d.name + "的桌面")
+        case .controller:
+            EmptyView()
+        default:
+            Button("查看原因") { connect(d) }.buttonStyle(.borderless)
         }
-        if account.statusUnconfirmed { return "状态待确认" }
-        if !online(d) { return "离线" }
-        if d.relayStatus == .busy { return "控制中" }
-        if d.relayStatus == .ready { return "可连接" }
-        return d.canHost ? "正在准备" : "在线 · 仅控制端"
     }
     private func card(_ d: AccountDevice) -> some View {
         let star = library.prefs.favorites.contains(d.id)
@@ -206,29 +228,33 @@ private struct InternetGrid: View {
                 }
                 .overlay(alignment:.bottomLeading) {
                     HStack(spacing:6) {
-                        Circle().fill(online(d) ? Color.mint : Color.white.opacity(0.65)).frame(width:7,height:7)
+                        Circle().fill(state(d) == .ready || (d.id == local && online(d)) ? Color.mint : Color.white.opacity(0.65)).frame(width:7,height:7)
                         Text(status(d)).font(.caption.weight(.medium))
                     }.foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,5)
                         .background(.black.opacity(0.34),in:Capsule()).padding(10)
                 }
                 .overlay(RoundedRectangle(cornerRadius:16).stroke(selected == d.id ? Color.accentColor : .white.opacity(0.14),lineWidth:selected == d.id ? 3 : 1))
             HStack {
-                VStack(alignment:.leading,spacing:4) {
-                    Text(d.name).font(.headline).lineLimit(1)
-                    Text(d.displayCode).font(.system(.caption,design:.monospaced)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if d.id != local && d.canHost && online(d) {
-                    Button { connect(d) } label: { Image(systemName:"arrow.up.right.circle.fill").font(.title2) }
-                        .buttonStyle(.plain).foregroundStyle(Color.accentColor).help("远程控制")
-                }
+                Text(d.name).font(.headline).lineLimit(1).truncationMode(.middle).help(d.name)
+                Spacer(minLength:2)
                 Menu { actions(d) } label: { Image(systemName:"ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("设备选项")
-            }.padding(.horizontal,3)
+            }
+            HStack {
+                if !compact {
+                    Text(d.displayCode).font(.system(.caption,design:.monospaced)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:0)
+                primaryAction(d)
+            }.frame(minHeight:24)
         }
         .contentShape(Rectangle())
         .onTapGesture(count:2) { connect(d) }
-        .onTapGesture { selected = d.id }
+        .onTapGesture {
+            selected = d.id
+            if d.id != local && state(d) != .ready { notice = state(d).help(for:d) }
+            else { notice = nil }
+        }
         .contextMenu { actions(d) }
         .accessibilityAction(named:"打开设备") { connect(d) }
     }
@@ -239,8 +265,14 @@ private struct InternetGrid: View {
                 HStack {
                     Text(text).foregroundStyle(.secondary)
                     Spacer()
+                    Button("刷新") { notice = nil; Task { await account.retryDeviceAccess() } }
                     Button("关闭") { notice = nil; account.message = nil }
                 }.padding()
+            }
+            if account.statusUnconfirmed {
+                Label("暂时无法确认设备状态，正在自动重试。",systemImage:"wifi.exclamationmark")
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,24).padding(.top,14)
+                    .foregroundStyle(.secondary)
             }
             if account.directory?.revision == nil && !account.statusUnconfirmed {
                 Spacer()
@@ -251,6 +283,20 @@ private struct InternetGrid: View {
                     description: Text(query.isEmpty ? "在其他 Mac 上登录同一账号，或从设备菜单管理收藏和分组。" : "请尝试其他名称或设备编号。"))
             } else {
                 ScrollView {
+                    if shelf == .all && query.isEmpty && !hasAnotherMac && !account.statusUnconfirmed {
+                        HStack(spacing:14) {
+                            Image(systemName:"macbook.and.iphone").font(.title).foregroundStyle(Color.accentColor)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(account.publishing ? "从其他设备连接这台 Mac" : "开始第一次连接").font(.headline)
+                                Text(account.publishing
+                                     ? "在另一台 Mac、iPhone 或 iPad 登录同一账号，找到本机并点「进入桌面」。"
+                                     : "要控制另一台 Mac，请在那台 Mac 登录同一账号并点「启用远控」。想让其他设备连接本机？在下方启用即可。")
+                                    .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            }
+                            Spacer(minLength:0)
+                        }.padding(16).background(.blue.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
+                            .padding(.horizontal,24).padding(.top,18)
+                    }
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:compact ? 164 : 236),spacing:22)],spacing:28) {
                         ForEach(visible) { d in card(d) }
                     }.padding(24)
@@ -285,7 +331,25 @@ private struct InternetGrid: View {
                 now = .now
                 Task { await account.refresh() }
             }
-            .onDisappear { lookup.cancel() }
+            .onAppear {
+                NativeHostIndicator.shared.available = { [weak account, weak library] in
+                    guard let account, let directory = account.directory, !account.statusUnconfirmed,
+                          let login = account.login, let library else { return [] }
+                    let now = Date.now, local = login.session.deviceID
+                    return directory.internetDevices(local:local,at:now,confirmed:true,recent:library.prefs.recent)
+                        .filter { directory.internetState($0,local:local,at:now,confirmed:true) == .ready }
+                        .prefix(5).map { .init(epoch:directory.sessionID,id:$0.id,name:$0.name) }
+                }
+            }
+            .onDisappear { lookup.cancel(); NativeHostIndicator.shared.available = nil }
+            .onChange(of:model.isLocked) { if model.isLocked { lookup.cancel() } }
+            .onReceive(NotificationCenter.default.publisher(for:NativeHostIndicator.connectRequest)) { note in
+                guard let target = note.object as? NativeHostIndicator.Target, !model.isLocked,
+                      account.directory?.sessionID == target.epoch,
+                      let device = devices.first(where:{ $0.id == target.id }) else { return }
+                connect(device)
+            }
+            .sheet(isPresented:$setup) { HostSetup(account:account) }
             .onChange(of:shelf) { query = ""; selected = nil }
             .onReceive(NotificationCenter.default.publisher(for:NativeHostIndicator.settingsRequest)) { _ in
                 if !model.isLocked { settings = true }
@@ -305,7 +369,9 @@ private struct InternetGrid: View {
     }
 }
 
-private struct DeviceArtwork: View {
+#endif
+
+struct DeviceArtwork: View {
     let device: AccountDevice
     let local: Bool
     let preview: CGImage?
@@ -338,4 +404,3 @@ private struct DeviceArtwork: View {
             }.clipShape(RoundedRectangle(cornerRadius:16,style:.continuous))
     }
 }
-#endif

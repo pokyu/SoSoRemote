@@ -80,6 +80,20 @@ final class DeviceAccount {
     }
     let hostPower = HostWakefulness()
     private(set) var closedDisplay = false
+    // Quit is distinct from explicitly disabling host access. Keep the owner's
+    // preference, stop local input now, and give the withdrawal a bounded grace period.
+    func endInternetSessions() -> Task<Void,Never>? {
+        guard DirectoryClient.internetOnly else { return nil }
+        accountSessions.revokeAll()
+        heartbeat.stop()
+        pendingPublication = nil
+        guard publishing, let login else { return nil }
+        publishing = false
+        return Task {
+            let client = try? Self.client(login.server)
+            _ = try? await client?.snapshot(login.session, heartbeat:false)
+        }
+    }
     func setClosedDisplay(_ enabled: Bool) {
         guard DirectoryClient.internetOnly, let login, publishing || !enabled else { return }
         UserDefaults.standard.set(enabled,forKey:"closedDisplay." + login.session.deviceID.uuidString)
@@ -1176,7 +1190,8 @@ struct AccountPanel: View {
                                             Spacer()
                                             if device.id == login.session.deviceID { Text("本机") }
                                             else {
-                                                if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true {
+                                                if !account.statusUnconfirmed && device.canHost && account.directory?.isOnline(device, at: time.date) == true
+                                                    && (!DirectoryClient.internetOnly || (device.platform == .mac && device.relayStatus == .ready)) {
                                                     Button(DirectoryClient.internetOnly ? "远程控制" : "连接") {
                                                         lookup.start(device, account: account) { target in
                                                             if let target { connect(target) }
@@ -1342,7 +1357,7 @@ struct AccountPanel: View {
                 if let message = account.message { Text(message).foregroundStyle(.red) }
             }
             .formStyle(.grouped)
-            .disabled(account.busy)
+            .disabled(account.busy && !DirectoryClient.internetOnly)
             .safeAreaInset(edge: .top) {
                 AccountLookupBanner(lookup: lookup, account: account) { target in
                     if let target { connect(target) }

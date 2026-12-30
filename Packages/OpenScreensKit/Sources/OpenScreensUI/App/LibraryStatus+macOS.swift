@@ -21,6 +21,13 @@ struct LibraryStatusBridge: NSViewRepresentable {
 @MainActor final class NativeHostIndicator: NSObject {
     static let shared = NativeHostIndicator()
     static let settingsRequest = Notification.Name("SoSoRemote.showAccount")
+    static let connectRequest = Notification.Name("SoSoRemote.connectAccountDevice")
+    struct Target: Equatable {
+        let epoch: UUID
+        let id: UUID
+        let name: String
+    }
+    var available: (() -> [Target])?
     private weak var library: NSWindow?
     private var hiding = false
     var reopen: (() -> Void)?
@@ -83,6 +90,18 @@ struct LibraryStatusBridge: NSViewRepresentable {
         add("显示设备","desktopcomputer",#selector(restore))
         if library?.isVisible == true { add("收起主窗口","arrow.up.to.line",#selector(hideLibrary)) }
         if account.login != nil && !AppModel.shared.isLocked {
+            let targets = available?() ?? []
+            if !targets.isEmpty {
+                menu.addItem(.separator())
+                menu.addItem(withTitle:"进入桌面",action:nil,keyEquivalent:"")
+                for target in targets {
+                    let row = menu.addItem(withTitle:target.name,action:#selector(connect(_:)),keyEquivalent:"")
+                    row.image = NSImage(systemSymbolName:"arrow.up.right.circle",accessibilityDescription:nil)
+                    row.representedObject = target
+                    row.target = self
+                }
+                menu.addItem(.separator())
+            }
             add("刷新设备","arrow.clockwise",#selector(refresh))
             add("账号与设置","gearshape",#selector(settings))
         }
@@ -117,6 +136,12 @@ struct LibraryStatusBridge: NSViewRepresentable {
             if library.isMiniaturized { library.deminiaturize(nil) }
             library.makeKeyAndOrderFront(nil)
         } else { reopen?() }
+    }
+    @objc private func connect(_ sender:NSMenuItem) {
+        guard let target = sender.representedObject as? Target, !AppModel.shared.isLocked,
+              DeviceAccount.shared.login != nil, available?().contains(target) == true else { return }
+        restore()
+        NotificationCenter.default.post(name:Self.connectRequest,object:target)
     }
     @objc private func settings() {
         restore()
