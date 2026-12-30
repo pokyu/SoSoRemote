@@ -32,16 +32,20 @@ if [[ -f "$out/SoSoRemote-iPhone-iPad.zip" ]]; then
     for method in finder shell; do
         tree="$work/$method/SoSoRemote"
         test -x "$tree/安装到iPhone或iPad.command"
-        cmp "$tree/docs/互联网版服务管理.txt" docs/互联网版服务管理.txt
+        cmp "$tree/安装到iPhone或iPad.command" scripts/launch-ios-installer.command
+        test -x "$tree/安装资源/安装到iPhone或iPad.command"
+        test -d "$tree/安装资源/OpenScreens.xcodeproj"
+        cmp "$tree/安装资源/docs/互联网版服务管理.txt" docs/互联网版服务管理.txt
         cmp "$tree/真机安装说明.md" 真机安装说明.md
     done
     python3 - "$archive" <<'PY'
 from pathlib import Path
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
-    assert z.read('SoSoRemote/账号服务.txt').decode().strip() == 'https://remote.sosobase.com'
+    assert {name.split('/')[1] for name in z.namelist()} == {'安装资源','安装到iPhone或iPad.command','真机安装说明.md'}
+    assert z.read('SoSoRemote/安装资源/账号服务.txt').decode().strip() == 'https://remote.sosobase.com'
     for name in ['安装到iPhone或iPad.command','真机安装说明.md','Config/Base.xcconfig','scripts/check-device-build.sh']:
-        assert z.read('SoSoRemote/'+name) == Path(name).read_bytes()
+        assert z.read('SoSoRemote/安装资源/'+name) == Path(name).read_bytes()
     assert not any(name.endswith(('/lab.json','/accounts.sqlite','/Signing.xcconfig','.p12','.mobileprovision')) for name in z.namelist())
 print("PASS: iPhone/iPad installer and bundled preset")
 PY

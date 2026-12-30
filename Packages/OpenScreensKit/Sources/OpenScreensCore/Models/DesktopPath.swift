@@ -117,6 +117,9 @@ actor DesktopPath {
     private var first: Data?
     private var firstReader: Task<Data,Error>?
     private var legacy = false
+    #if SOSO_DESKTOP_LAB
+    private var labDirection = "viewer"
+    #endif
     private var confirmed = false
     private var directOut = false, directIn = false
     private var sent: UInt32 = 0, received: UInt32 = 0, ack: UInt32 = 0
@@ -188,6 +191,9 @@ actor DesktopPath {
     }
 
     func host() async throws {
+        #if SOSO_DESKTOP_LAB
+        labDirection = "host"
+        #endif
         let reader = Task { try await relay.read() }
         firstReader = reader
         Task {
@@ -334,6 +340,9 @@ actor DesktopPath {
             let firstID = firstPacket.word(0)
             guard firstID > 0, firstID <= id, id-firstID < 8, firstID <= received+1,
                   received <= id, id < UInt32.max else { throw URLError(.badServerResponse) }
+            // The peer already abandoned UDP. Redirect replies before delivering
+            // incoming keystrokes so the resulting frame needs no second timeout.
+            moveOutboundToRelay()
             for seq in firstID...id {
                 let header = try await relay.read()
                 guard header.count == 4 else { throw URLError(.badServerResponse) }
@@ -356,6 +365,7 @@ actor DesktopPath {
             guard bytes.count <= size-packet.count else { throw URLError(.badServerResponse) }
             packet.append(bytes)
         }
+        if pipelined { moveOutboundToRelay() }
         if id != received { try deliver(packet); received = id }
     }
 
@@ -419,18 +429,30 @@ actor DesktopPath {
         emit(response)
     }
 
-    private func replayPending() {
-        guard directOut, ack < sent, !closed else { return }
+    // Serialise the route marker, unacknowledged packets and all future writes
+    // through replay. With no outstanding payload, the standard empty marker
+    // closes the reverse UDP direction without inventing a packet ID.
+    private func moveOutboundToRelay() {
+        guard directOut, pipelined, !closed else { return }
+        #if SOSO_DESKTOP_LAB
+        Lab.trace(labDirection + (directIn ? " outbound fallback" : " inbound fallback"))
+        #endif
         directOut = false
         let start = ack+1, end = sent, backlog = pending
         pending.removeAll()
         missing.removeAll()
         var marker = Self.magic
         marker.put(end)
-        marker.put(UInt32.max)
+        marker.put(start <= end ? UInt32.max : 0)
         replay = Task { [relay, marker] in
             do {
                 try await relay.write(marker)
+                guard start <= end else {
+                    #if SOSO_DESKTOP_LAB
+                    print("Switched to encrypted relay", 0, "pending")
+                    #endif
+                    return
+                }
                 var initial = Data()
                 initial.put(start)
                 try await relay.write(initial)
@@ -450,7 +472,7 @@ actor DesktopPath {
     private func transmit(_ packet: Data, id: UInt32, retry: Bool) async throws {
         #if SOSO_DESKTOP_LAB
         let env = ProcessInfo.processInfo.environment
-        if env["LAB_DROP_UDP"] == "1" && id >= 5 { return }
+        if (env["LAB_DROP_UDP"] == "1" || env["LAB_DROP_DIRECTION"] == labDirection) && id >= 5 { return }
         #endif
         let total = (packet.count + 1099)/1100
         let holes = retry ? missing.removeValue(forKey:id) : nil
@@ -477,7 +499,7 @@ actor DesktopPath {
         for delay in [65,120,220] {
             try await Task.sleep(for:.milliseconds(delay))
             guard directOut, !closed, let body = pending[id] else { return }
-            if delay == 220 { replayPending(); return }
+            if delay == 220 { moveOutboundToRelay(); return }
             try await transmit(body,id:id,retry:true)
         }
     }

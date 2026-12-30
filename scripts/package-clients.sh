@@ -21,7 +21,7 @@ test "$(plutil -extract SoSoRemoteDirectoryURL raw "$bundle/Contents/Info.plist"
 python3 - "$ios" "$url" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    assert archive.read('SoSoRemote/账号服务.txt').decode().strip() == sys.argv[2]
+    assert archive.read('SoSoRemote/安装资源/账号服务.txt').decode().strip() == sys.argv[2]
 PY
 hdiutil detach -quiet "$work/mount"
 mv "$work/packages" "$out"
