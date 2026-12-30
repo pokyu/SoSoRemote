@@ -83,6 +83,39 @@ public struct AccountDirectory: Sendable {
     }
 }
 
+/// A directory hint is only for presentation. Always resolve again before dialing.
+public enum InternetDeviceState: Equatable, Sendable {
+    case local, ready, controller, disabled, busy, preparing, unsupported, offline, unknown
+}
+
+extension AccountDirectory {
+    public func internetState(_ device: AccountDevice, local: UUID, at now: Date, confirmed: Bool) -> InternetDeviceState {
+        guard device.id != local else { return .local }
+        guard confirmed else { return .unknown }
+        guard isOnline(device, at: now) else { return .offline }
+        guard device.platform == .mac else { return .controller }
+        guard device.canHost else { return .disabled }
+        switch device.relayStatus {
+        case .ready: return .ready
+        case .busy: return .busy
+        case .off: return .preparing
+        case .unsupported, nil: return .unsupported
+        }
+    }
+
+    /// Stable order for other devices. Only successful, currently reachable desktops move up.
+    public func internetDevices(local: UUID, at now: Date, confirmed: Bool, recent: [UUID]) -> [AccountDevice] {
+        guard confirmed else { return devices }
+        var ranks: [UUID: Int] = [:]
+        for (index, id) in recent.enumerated() where ranks[id] == nil { ranks[id] = index }
+        func rank(_ device: AccountDevice) -> Int {
+            guard internetState(device, local: local, at: now, confirmed: true) == .ready else { return Int.max }
+            return ranks[device.id] ?? recent.count
+        }
+        return devices.sorted { rank($0) < rank($1) }
+    }
+}
+
 #if os(macOS)
 /// Local opt-in, valid only for the same service and device registration.
 /// The account token and host address never enter preferences.

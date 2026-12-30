@@ -7,15 +7,10 @@ struct MobileInternet: View {
     @Environment(\.scenePhase) private var phase
     @Environment(AppModel.self) private var model
     @State private var account = DeviceAccount.shared
-    @State private var user = ""
-    @State private var password = ""
-    @State private var invite = ""
-    @State private var register = false
     @State private var query = ""
     @State private var selected: AccountDevice?
     @State private var logout = false
     @AppStorage("mobileQuality") private var quality = NativeQuality.balanced
-    private let server = "https://remote.sosobase.com"
 
     var body: some View {
         NavigationStack {
@@ -50,31 +45,7 @@ struct MobileInternet: View {
                     MobileSession(device:device,account:account,quality:quality)
                 }
             } else {
-                ScrollView {
-                    VStack(spacing:18) {
-                        Image(systemName:"macbook.and.iphone").font(.system(size:56)).foregroundStyle(.blue)
-                        Text("SoSoRemote").font(.largeTitle.bold())
-                        Text("登录同一账号，远程操作你的 Mac").foregroundStyle(.secondary)
-                        TextField("账号",text:$user).textContentType(.username)
-                        SecureField("密码",text:$password).textContentType(register ? .newPassword : .password)
-                        if register { SecureField("邀请码",text:$invite) }
-                        if let message = account.message { Text(message).foregroundStyle(.red) }
-                        Button {
-                            Task {
-                                await account.signIn(server:server,email:user.trimmingCharacters(in:.whitespacesAndNewlines),
-                                    password:password,register:register,invitation:register ? invite : nil)
-                                password = ""
-                                invite = ""
-                            }
-                        } label: {
-                            Text(account.busy ? "请稍候…" : register ? "注册并登录" : "登录").frame(maxWidth:.infinity)
-                        }.buttonStyle(.borderedProminent).disabled(account.busy || user.isEmpty || password.isEmpty)
-                        Button(register ? "已有账号，去登录" : "使用邀请码注册") { register.toggle() }
-                        Label("remote.sosobase.com",systemImage:"lock.fill").font(.caption).foregroundStyle(.secondary)
-                    }.autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .textFieldStyle(.roundedBorder).controlSize(.large)
-                        .frame(maxWidth:400).padding(28).padding(.top,42)
-                }
+                InternetSignIn(account:account)
             }
         }
         .onAppear { _ = ConnectionQuality.shared }
@@ -97,6 +68,7 @@ struct MobileInternet: View {
             guard let data = try? Data(contentsOf:file),
                   let fields = try? JSONDecoder().decode([String].self,from:data),fields.count == 2 else { return }
             try? FileManager.default.removeItem(at:file)
+            guard let server = DirectoryClient.internetPreset?.absoluteString else { return }
             await account.signIn(server:server,email:fields[0],password:fields[1],register:false)
             try? await Task.sleep(for:.seconds(2))
             selected = account.directory?.devices.first { $0.canHost && $0.name == "Lab-Desktop" }

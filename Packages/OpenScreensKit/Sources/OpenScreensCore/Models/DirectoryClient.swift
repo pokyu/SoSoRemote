@@ -140,6 +140,25 @@ public struct DirectoryClient: Sendable {
         #endif
     }
 
+    public static var internetPreset: URL? {
+        guard internetOnly,
+              let value = Bundle.main.object(forInfoDictionaryKey: "SoSoRemoteDirectoryURL") as? String,
+              let url = URL(string: value), (try? Self(endpoint: url)) != nil else { return nil }
+        return url
+    }
+
+    /// Restore a legacy spelling of this exact service, never migrate a login to another origin.
+    public static func restoredInternetEndpoint(_ saved: URL) -> URL? {
+        guard let preset = internetPreset,
+              let parts = URLComponents(url: saved, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil,
+              parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/",
+              parts.percentEncodedHost?.lowercased() == preset.host?.lowercased(),
+              (parts.port ?? 443) == (preset.port ?? 443) else { return nil }
+        return preset
+    }
+
     public init(endpoint: URL, beforeRequest: (@Sendable () async throws -> Void)? = nil) throws {
         #if os(macOS)
         if MacLANProfile.enabled {

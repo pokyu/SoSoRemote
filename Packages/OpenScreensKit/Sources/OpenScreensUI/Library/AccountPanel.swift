@@ -14,7 +14,9 @@ final class DeviceAccount {
         let session: DirectorySession
     }
     private(set) var login: Login?
+    private(set) var needsServiceChange = false
     private var publishedIdentity: UUID?
+    @ObservationIgnored private var identityInFlight: UUID?
     private var identityAccessPaused = false
 
     func retryDeviceAccess() async {
@@ -52,11 +54,30 @@ final class DeviceAccount {
         return true
     }
 
-    private(set) var busy = false
+    private(set) var busy = false {
+        didSet {
+            #if os(macOS)
+            // A stop requested during a heartbeat must withdraw even if that heartbeat was in flight.
+            if !busy, let pending = pendingPublication {
+                pendingPublication = nil
+                Task { [weak self] in
+                    guard let self, self.directory?.sessionID == pending else { return }
+                    await self.refreshPublication()
+                }
+            }
+            #endif
+        }
+    }
     private(set) var storageAvailable = true
     var message: String?
     #if os(macOS)
     private let heartbeat = MacPublicationHeartbeat()
+    @ObservationIgnored private var pendingPublication: UUID?
+    private var acceptsTickets = false
+    private func refreshPublication() async {
+        if busy { pendingPublication = directory?.sessionID }
+        else { await refresh(force:true) }
+    }
     let hostPower = HostWakefulness()
     private(set) var closedDisplay = false
     func setClosedDisplay(_ enabled: Bool) {
@@ -72,14 +93,14 @@ final class DeviceAccount {
     }
 
     private func wokeUp() async {
-        guard publishing, let id = directory?.sessionID else { return }
+        guard let id = directory?.sessionID else { return }
         updateHostPower()
         for delay in [0,2,5] {
             if delay > 0 { try? await Task.sleep(for:.seconds(delay)) }
-            guard publishing, directory?.sessionID == id else { return }
+            guard directory?.sessionID == id else { return }
             if busy { continue }
             await refresh(force:true)
-            if !statusUnconfirmed && inbox != nil { return }
+            if !statusUnconfirmed && (!publishing || inbox != nil) { return }
         }
     }
 
@@ -195,6 +216,7 @@ final class DeviceAccount {
                 inbox?.cancel()
                 inbox = nil
                 relayEnabled = false
+                acceptsTickets = false
                 stopRelay()
                 if !DirectoryClient.internetOnly { heartbeat.stop() }
                 setRestoreDiscovery(false)
@@ -216,10 +238,15 @@ final class DeviceAccount {
     private func resumeDiscovery(_ saved: Login) {
         if DirectoryClient.internetOnly {
             closedDisplay = UserDefaults.standard.bool(forKey:"closedDisplay." + saved.session.deviceID.uuidString)
-            if UserDefaults.standard.bool(forKey: "nativeHost." + saved.session.deviceID.uuidString),
-               CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() {
-                publishing = true
-                relayEnabled = true
+            let key = "nativeHost." + saved.session.deviceID.uuidString
+            if UserDefaults.standard.bool(forKey:key) {
+                if CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() {
+                    publishing = true
+                    relayEnabled = true
+                } else {
+                    UserDefaults.standard.removeObject(forKey:key)
+                    message = "本机远控已暂停。请在本机卡片点「启用远控」，检查系统权限。"
+                }
             }
             startPresence()
             Task { [weak self] in await self?.refresh(force: true) }
@@ -256,11 +283,15 @@ final class DeviceAccount {
 
     func setPublishing(_ enabled: Bool) async {
         if DirectoryClient.internetOnly {
-            guard let login, !enabled || (!busy && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()) else { return }
+            guard let login else { return }
+            guard !enabled || (CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()) else {
+                message = "请先允许屏幕录制和辅助功能，再启用远控。"
+                return
+            }
             UserDefaults.standard.set(enabled, forKey: "nativeHost." + login.session.deviceID.uuidString)
             publishing = enabled
             relayEnabled = enabled
-            await refresh(force: true)
+            await refreshPublication()
             return
         }
         guard !busy, login != nil else { return }
@@ -284,13 +315,19 @@ final class DeviceAccount {
     }
 
     func resolve(_ device: AccountDevice, relay: Bool = false) async -> Destination? {
-        guard !busy, let login else { return nil }
-        busy = true
-        defer { busy = false }
+        // Internet lookup is a read. A background heartbeat must not eat a tap.
+        let independent = DirectoryClient.internetOnly
+        guard independent || !busy, let login, let epoch = directory?.sessionID else { return nil }
+        if !independent { busy = true }
+        defer { if !independent { busy = false } }
         do {
             let client = try Self.client(login.server)
             let host = try await client.resolve(device.id, session: login.session)
-            guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
+            guard !Task.isCancelled, directory?.sessionID == epoch else { return nil }
+            if independent && (statusUnconfirmed || directory?.devices.contains(where: { $0.id == device.id && $0.canHost }) != true) {
+                message = "设备状态已变化，请刷新后再连接。"
+                return nil
+            }
             let relay = relay || DirectoryClient.internetOnly || host.hostname.hasSuffix(".relay.invalid")
             if relay && !DirectoryClient.internetOnly {
                 guard host.responds == true, try await client.verifyDevice(device.id, session: login.session)?.trusted == true else {
@@ -305,7 +342,7 @@ final class DeviceAccount {
             guard !Task.isCancelled, self.login?.session.deviceID == login.session.deviceID else { return nil }
             switch error {
             case DirectoryClient.Failure.status(404):
-                message = "设备已离线或停止共享，请检查目标 Mac。"
+                message = "请唤醒「" + device.name + "」，打开应用并确认已启用远控。"
             case DirectoryClient.Failure.status(403):
                 message = "账号无权访问此设备。"
             case DirectoryClient.Failure.status(502), DirectoryClient.Failure.status(503),
@@ -379,12 +416,26 @@ final class DeviceAccount {
             message = "无法读取钥匙串，请解锁设备后重新打开应用。"
             return
         }
-        login = saved
-        directory = AccountDirectory(accountID: saved.session.accountID)
+        let restored: Login
+        if DirectoryClient.internetOnly {
+            guard let endpoint = DirectoryClient.restoredInternetEndpoint(saved.server) else {
+                needsServiceChange = true
+                return
+            }
+            restored = Login(server:endpoint, email:saved.email, session:saved.session)
+        } else { restored = saved }
+        login = restored
+        directory = AccountDirectory(accountID: restored.session.accountID)
         #if os(macOS)
-        if LocalDirectory.shared.manages(saved.server) { LocalDirectory.shared.start() }
-        resumeDiscovery(saved)
+        if LocalDirectory.shared.manages(restored.server) { LocalDirectory.shared.start() }
+        resumeDiscovery(restored)
         #endif
+    }
+
+    func forgetPreviousService() {
+        guard needsServiceChange, !busy, login == nil else { return }
+        clear()
+        needsServiceChange = !storageAvailable
     }
 
     private(set) var failedSignOut: UUID?
@@ -417,6 +468,7 @@ final class DeviceAccount {
         sharingStatus = nil
         #endif
         login = nil
+        identityInFlight = nil
         publishedIdentity = nil
         identityAccessPaused = false
         directory = nil
@@ -446,7 +498,8 @@ final class DeviceAccount {
         case DirectoryClient.Failure.status(401):
             if login != nil { clear(); if storageAvailable { message = "登录已失效，请重新登录。" } }
             else { message = "用户名或密码不正确。" }
-        case DirectoryClient.Failure.status(403): message = "注册未开放或邀请码无效，请联系管理员。"
+        case DirectoryClient.Failure.status(403):
+            message = login == nil ? "注册未开放或邀请码无效。请使用新的邀请码，已有账号可直接登录。" : "当前账号没有此操作权限。"
         case DirectoryClient.Failure.status(409): message = "用户名已注册，请登录。"
         case DirectoryClient.Failure.status(429): message = "操作频繁，请稍后重试。"
         case DirectoryClient.Failure.status(400): message = "请检查用户名和密码。"
@@ -500,7 +553,7 @@ final class DeviceAccount {
     #endif
 
     func signIn(server: String, email: String, password: String, register: Bool, invitation: String? = nil) async {
-        guard !busy, login == nil, storageAvailable else { return }
+        guard !busy, login == nil, storageAvailable, !needsServiceChange else { return }
         busy = true
         defer { busy = false }
         do {
@@ -559,9 +612,10 @@ final class DeviceAccount {
         defer { if issue != nil && directory?.sessionID == attempt { publishing = false } }
         if DirectoryClient.internetOnly {
             if publishing && (!CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted()) {
+                UserDefaults.standard.removeObject(forKey:"nativeHost." + saved.session.deviceID.uuidString)
                 publishing = false
                 host = nil
-                issue = "授权已失效，已停止远程控制。"
+                issue = "系统权限已失效，已停止远控。请在本机卡片点「启用远控」重新检查。"
             }
         } else if publishing && sharingStatus == nil {
             let result = await LocalSharingCheck.run()
@@ -589,25 +643,41 @@ final class DeviceAccount {
         guard directory?.sessionID == id else { return }
         #if os(macOS)
         if publishing != (host != nil), DirectoryClient.internetOnly { return }
-        updateInbox(enabled: publishing && host != nil && snapshot.ticketInbox == true, client: client, session: saved.session)
+        acceptsTickets = publishing && host != nil && snapshot.ticketInbox == true
+        // The directory reports ready as soon as the first inbox poll begins.
+        // It must already have our public identity when the first viewer calls.
+        updateInbox(enabled: acceptsTickets && (!DirectoryClient.internetOnly || publishedIdentity == saved.session.deviceID),
+                    client: client, session: saved.session)
         #endif
         apply(snapshot, sessionID: id)
         statusUnconfirmed = false
         lastSync = Date()
         if issue != nil || !DirectoryClient.internetOnly { message = issue }
-        if saved.server.scheme == "https", publishedIdentity != saved.session.deviceID {
-            publishedIdentity = saved.session.deviceID
+        if saved.server.scheme == "https", publishedIdentity != saved.session.deviceID,
+           identityInFlight != id, !identityAccessPaused {
+            identityInFlight = id
             Task { [weak self] in
-                do { try await client.publishIdentity(session: saved.session) }
-                catch DirectoryClient.Failure.status(404) { /* Older directory or relay disabled. */ }
-                catch is SecretStorageError where DirectoryClient.internetOnly {
+                defer { if self?.identityInFlight == id { self?.identityInFlight = nil } }
+                do {
+                    try await client.publishIdentity(session:saved.session)
+                    guard let self, self.directory?.sessionID == id else { return }
+                    self.publishedIdentity = saved.session.deviceID
+                    #if os(macOS)
+                    if DirectoryClient.internetOnly, self.publishing, self.acceptsTickets {
+                        self.updateInbox(enabled:true,client:client,session:saved.session)
+                    }
+                    #endif
+                } catch is SecretStorageError where DirectoryClient.internetOnly {
                     guard self?.directory?.sessionID == id else { return }
                     // Never let presence heartbeats trigger another password dialog.
                     self?.identityAccessPaused = true
-                    self?.message = "钥匙串访问已暂停。解锁后点击右上角刷新可重试。"
-                }
-                catch {
-                    if self?.directory?.sessionID == id { self?.publishedIdentity = nil }
+                    self?.message = "钥匙串访问已暂停。解锁后刷新设备可重试。"
+                } catch DirectoryClient.Failure.status(409) where DirectoryClient.internetOnly {
+                    guard self?.directory?.sessionID == id else { return }
+                    self?.identityAccessPaused = true
+                    self?.message = "本机身份已变化，请退出账号后重新登录。"
+                } catch {
+                    // A later heartbeat retries transient failures. Do not display a ready host yet.
                 }
             }
         }
@@ -864,7 +934,7 @@ final class AccountLookup {
 
     func start(_ target: AccountDevice, account: DeviceAccount, relay: Bool = false,
                open: @escaping (DeviceAccount.Destination?) -> Void) {
-        guard !account.busy, let session = account.directory?.sessionID else { return }
+        guard DirectoryClient.internetOnly || !account.busy, let session = account.directory?.sessionID else { return }
         cancel()
         device = target
         self.relay = relay
@@ -906,7 +976,7 @@ struct AccountLookupBanner: View {
                 Spacer(minLength: 0)
                 if lookup.failure != nil {
                     Button("重试") { lookup.start(device, account: account, relay: lookup.relay, open: open) }
-                        .disabled(account.busy)
+                        .disabled(account.busy && !DirectoryClient.internetOnly)
                         .accessibilityIdentifier("account.retryLookup")
                 }
                 Button(lookup.failure == nil ? "取消" : "关闭") { lookup.cancel() }

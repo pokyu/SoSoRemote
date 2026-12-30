@@ -33,7 +33,7 @@ struct InternetLibrary: View {
         if let login = account.login {
             InternetGrid(account:account, login:login).id(login.session.deviceID)
         } else {
-            AccountPanel(account:account) { _ in }
+            InternetSignIn(account:account)
         }
     }
 }
