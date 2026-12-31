@@ -7,7 +7,7 @@ label=dev.pokyu.sosoremote.server
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mkdir -p "$root/tunnel" "$HOME/Library/LaunchAgents"
 cp Service/{directory,relay}.mjs "$root/"
-cp Service/tunnel/{package*.json,server.mjs,origin-cert.sh} "$root/tunnel/"
+cp Service/tunnel/{package*.json,server.mjs,assist.mjs,origin-cert.sh} "$root/tunnel/"
 cd "$root"
 npm ci --prefix tunnel --ignore-scripts --no-audit --no-fund
 bash tunnel/origin-cert.sh

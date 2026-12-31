@@ -9,6 +9,7 @@ import {isIP} from 'node:net'
 import {WebSocketServer, createWebSocketStream} from 'ws'
 import {directory} from '../directory.mjs'
 import {relay} from '../relay.mjs'
+import {assistance} from './assist.mjs'
 
 process.umask(0o077)
 const host = '127.0.0.1'
@@ -16,9 +17,10 @@ const renew = () => execFileSync('/bin/bash',[fileURLToPath(new URL('./origin-ce
 renew()
 const cert = readFileSync('origin-cert.pem')
 const transport = relay()
+const assist = assistance()
 transport.originCertificateSHA256 = createHash('sha256').update(new X509Certificate(cert).raw).digest('base64')
 const backend = directory('accounts.sqlite', Date.now, {cert,key:readFileSync('origin-key.pem')},
-  'invite',host,transport)
+  'invite',host,transport,assist)
 backend.listen(0,host)
 await once(backend,'listening')
 // Same-user local clients may use the existing TLS listener. Never expose
@@ -67,6 +69,7 @@ const gateway = createServer((req,res) => {
 const server = new WebSocketServer({noServer:true,maxPayload:262144,perMessageDeflate:false})
 gateway.on('upgrade',(req,socket,head)=>{
   socket.on('error',()=>socket.destroy())
+  if (req.url === '/v1/assist') return assist.upgrade(req,socket,head)
   if (req.url !== '/v1/relay' || req.headers.origin || head.length ||
       req.headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy()
   const upstream = request({...options,path:'/v1/relay',headers:{...headers(req),

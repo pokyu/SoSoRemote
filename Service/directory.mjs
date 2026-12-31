@@ -44,8 +44,8 @@ export function issueInvite(file, now = Date.now()) {
   } finally { db.close() }
 }
 
-export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open', trustedGateway, relay) {
-  if (relay && !tls) throw new Error('Relay requires HTTPS')
+export function directory(file, clock = Date.now, tls, registration = tls ? 'invite' : 'open', trustedGateway, relay, assist) {
+  if ((relay || assist) && !tls) throw new Error('Relay requires HTTPS')
   if (trustedGateway !== undefined && !isIP(trustedGateway)) throw new Error('Invalid DIRECTORY_GATEWAY_IP')
   function source(req) {
     const peer = req.socket.remoteAddress
@@ -72,6 +72,8 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       owner TEXT NOT NULL, installation TEXT NOT NULL,
       device TEXT UNIQUE NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
       PRIMARY KEY(owner, installation));
+    CREATE TABLE IF NOT EXISTS mobile_kinds(
+      device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind='android'));
     CREATE TABLE IF NOT EXISTS relay_keys(
       device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, public_key TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lan_hosts(
@@ -134,6 +136,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       throw err
     }
     relay?.check(owner)
+    assist?.check(owner)
     wakeReaders(owner)
   }
   function wakeReaders(owner) {
@@ -207,7 +210,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     requireValue(body && typeof body === 'object' && !Array.isArray(body))
     if (route === 'GET /v1/status') {
       query('SELECT 1 FROM accounts LIMIT 1').get()
-      return { service: 'SoSoRemote-Directory', api: 1, registration, relay: Boolean(relay) }
+      return { service: 'SoSoRemote-Directory', api: 1, registration, relay: Boolean(relay), assistVersion: assist ? 1 : undefined }
     }
     let now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
@@ -218,7 +221,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       requireValue(email.length <= 254 && email.length > 0 && !/[\s\p{Cc}]/u.test(email))
       requireValue(validPassword(password))
       requireValue(typeof name === 'string' && name.trim() && name.length <= 80)
-      requireValue(['mac', 'iPhone', 'iPad'].includes(platform))
+      requireValue(['mac', 'iPhone', 'iPad', 'android'].includes(platform))
       admit(email, source(req), now, res)
       const register = route.endsWith('/register')
       if (register) requireValue(registration !== 'closed', 403)
@@ -248,8 +251,12 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
         const previous = identity && query(`SELECT d.id,d.name,n.automatic FROM installations i LEFT JOIN device_naming n ON n.device=i.device
           JOIN devices d ON d.id=i.device WHERE i.owner=? AND i.installation=?`).get(accountID, identity)
         if (previous) query('DELETE FROM devices WHERE id=? AND owner=?').run(previous.id, accountID)
+        // Version 1 Apple decoders reject the entire account for unknown enum cases.
+        // Keep the legacy handheld discriminator, including on server rollback.
+        const legacy = platform === 'android' ? 'iPhone' : platform
         query('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)').run(deviceID, accountID,
-          previous?.name ?? name.trim(), platform, 0, digest(token), now + 30 * 86400000, now + leaseMs)
+          previous?.name ?? name.trim(), legacy, 0, digest(token), now + 30 * 86400000, now + leaseMs)
+        if (platform === 'android') query('INSERT INTO mobile_kinds VALUES(?,?)').run(deviceID, platform)
         if (previous?.automatic != null) query('INSERT INTO device_naming VALUES(?,?)').run(deviceID, previous.automatic)
         if (identity) query('INSERT INTO installations VALUES(?,?,?)').run(accountID, identity, deviceID)
       })
@@ -457,13 +464,14 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
       res.statusCode = 204
       return
     }
-    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation,h.hostname,p.generation
+    const devices = query(`SELECT d.id,d.name,d.platform,d.hosting,d.presence,d.expires,i.installation,h.hostname,p.generation,k.kind
       FROM devices d LEFT JOIN installations i ON i.device=d.id AND i.owner=d.owner
+      LEFT JOIN mobile_kinds k ON k.device=d.id
       LEFT JOIN lan_hosts h ON h.device=d.id
       LEFT JOIN publications p ON p.device=d.id
       WHERE d.owner=? ORDER BY d.rowid`)
-      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation, hostname, generation }) =>
-        ({ id, name, platform, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
+      .all(owner).map(({ id, name, platform, hosting, presence, expires, installation, hostname, generation, kind }) =>
+        ({ id, name, platform, deviceKind: kind ?? undefined, canHost: Boolean(hosting), onlineUntil: timestamp(presence),
            relayStatus: platform === 'mac' ? relayStatus(id, generation) : undefined,
            // The device list describes the selected network, not the address.
            network: hosting && hostname && !hostname.endsWith('.relay.invalid') ? (hostname.endsWith('.ts.net') ? 'tailscale' : 'lan') : undefined,
@@ -484,6 +492,18 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     }
   }
   const server = tls ? createSecureServer(tls, respond) : createServer(respond)
+  if (assist) {
+    // The bridge never holds a directory credential. Revocation deletes a
+    // device row, and a fresh login always gets a different random device ID.
+    const peer = 'SELECT d.id,d.owner,d.name,coalesce(k.kind,d.platform) AS platform ' +
+      'FROM devices d LEFT JOIN mobile_kinds k ON k.device=d.id WHERE d.platform<>\'mac\' AND d.expires>? AND '
+    const identify = query(peer + 'd.token=?')
+    const member = query(peer + 'd.id=? AND d.owner=?')
+    assist.bind(header => {
+      const token = /^Bearer ([\w-]{43})$/.exec(header ?? '')?.[1]
+      return token && identify.get(clock(),digest(token))
+    }, device => member.get(clock(),device.id,device.owner))
+  }
   if (relay) {
     const active = query(`SELECT 1 FROM devices c JOIN devices h ON c.owner=h.owner
       JOIN publications p ON p.device=h.id JOIN responding_hosts r ON r.host=h.id
@@ -504,6 +524,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
   server.on('close', () => {
     for (const inbox of ready.values()) clearTimeout(inbox.timer)
     ready.clear()
+    assist?.close()
     db.close()
   })
   return server
