@@ -2,7 +2,17 @@ package dev.pokyu.sosoremote;
 
 /** Pixel-exact change detection. Padding to JPEG blocks avoids seams at crop edges. */
 record FrameRegion(int x, int y, int width, int height) {
-    static final int STILL = 1, PATCH = 2;
+    static final int STILL = 1, PATCH = 2, CUMULATIVE = 3;
+
+    FrameRegion union(FrameRegion other) {
+        int left = Math.min(x,other.x), top = Math.min(y,other.y);
+        int right = Math.max(x+width,other.x+other.width);
+        int bottom = Math.max(y+height,other.y+other.height);
+        return new FrameRegion(left,top,right-left,bottom-top);
+    }
+    static boolean matches(int type, long anchor, long previous) {
+        return anchor > 0 && (type == CUMULATIVE ? anchor <= previous : anchor == previous);
+    }
 
     static FrameRegion changes(int[] previous, int[] next, int width, int height) {
         if (width <= 0 || height <= 0 || width > 1600 || height > 1600 ||

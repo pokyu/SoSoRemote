@@ -80,7 +80,7 @@ public final class SoSoRemote extends Application {
                 if (service != null) service.pathChanged(false);
             }); }
             public void received(byte[] packet) { current(()->receive(ByteString.of(packet))); }
-            public void displayed(long seq) { current(()->{ if (service != null) service.displayed(seq); }); }
+            public void displayed(long seq) { current(()->{ if (service != null) service.displayed(seq,false); }); }
             public void relay(byte[] record) { current(()->{
                 if (!socket.send(ByteString.of(record))) end("网络中断，协助已结束");
             }); }
@@ -383,7 +383,7 @@ public final class SoSoRemote extends Application {
                 if (matches(msg) && path != null) path.renew();
             }
             case "displayed" -> {
-                if (matches(msg) && state == State.HOST && service != null) service.displayed(msg.getLong("frame"));
+                if (matches(msg) && state == State.HOST && service != null) service.displayed(msg.getLong("frame"),msg.optInt("regions")==1);
             }
             case "ended" -> {
                 if (matches(msg)) clear(switch (msg.optString("reason")) {
@@ -483,7 +483,7 @@ public final class SoSoRemote extends Application {
     private void acknowledge(long seq) {
         if (path != null) path.displayed(seq);
         try {
-            send(new JSONObject().put("type","displayed").put("id",session.toString()).put("frame",seq));
+            send(new JSONObject().put("type","displayed").put("id",session.toString()).put("frame",seq).put("regions",1));
         } catch (JSONException failure) { end("连接已停止"); }
     }
     private ByteString pending;

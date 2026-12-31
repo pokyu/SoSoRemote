@@ -182,7 +182,7 @@ public final class AssistConnection: Sendable {
     }
     public func displayed(_ id: UUID, frame: UInt64) async throws {
         if let link = path.withLock({ $0 }), link.0 == id { link.1.acknowledge(frame) }
-        let packet: [String:Any] = ["type":"displayed","id":id.uuidString.lowercased(),"frame":frame]
+        let packet: [String:Any] = ["type":"displayed","id":id.uuidString.lowercased(),"frame":frame,"regions":1]
         let data = try JSONSerialization.data(withJSONObject:packet)
         try await task.send(.string(String(decoding:data,as:UTF8.self)))
     }

@@ -62,6 +62,16 @@ import UniformTypeIdentifiers
         let rgba = cg.dataProvider!.data! as Data
         precondition(rgba[cg.bytesPerRow*4 + 6*4] > 200 && rgba[cg.bytesPerRow*40 + 6*4] < 40)
         await rejected(frame(dependent(stable.base)))
+        func cumulative(_ base:UInt64) -> AssistRecord {
+            var bytes = dependent(base,patch,x:12,y:19)
+            bytes[0] = 3
+            return frame(bytes)
+        }
+        await rejected(cumulative(0))
+        await rejected(cumulative(updated.base+30))
+        let recovered = try await decoder.render(cumulative(first.sequence))
+        let merged = recovered.pixels.dataProvider!.data! as Data
+        precondition(merged[recovered.pixels.bytesPerRow*21 + 14*4] > 200)
         let rotated = try await decoder.render(frame(jpeg(48,24),revision:(1 << 30)|3))
         precondition(rotated.pixels.height == 24 && !rotated.allowsInput)
         await rejected(frame(dependent(updated.base)))

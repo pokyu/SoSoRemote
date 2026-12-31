@@ -39,7 +39,7 @@ final class ScreenFrames {
     }
 
     record Pixels(int width,int height,int revision,int[] data) {}
-    record Update(byte[] bytes,Pixels pixels) {}
+    record Update(byte[] bytes,Pixels pixels,FrameRegion damage) {}
     static byte[] still(int revision, long base) {
         return ByteBuffer.allocate(13).putInt(revision).put((byte)FrameRegion.STILL).putLong(base).array();
     }
@@ -49,11 +49,13 @@ final class ScreenFrames {
             int w = image.getWidth(), h = image.getHeight();
             Pixels current = new Pixels(w,h,rev,new int[w*h]);
             image.getPixels(current.data,0,w,0,0,w,h);
-            FrameRegion patch = null;
-            if (pace.base() > 0 && last != null && rev == last.revision && last.width == w && last.height == h) {
-                FrameRegion area = FrameRegion.changes(last.data,current.data,w,h);
-                if (area == null) return null;
-                if (area.width()*area.height()*5 < w*h*4) patch = area;
+            FrameRegion patch = null, damage = null;
+            if ((pace.awaiting() || pace.base() > 0) && last != null && rev == last.revision &&
+                    last.width == w && last.height == h) {
+                damage = FrameRegion.changes(last.data,current.data,w,h);
+                if (damage == null) return null;
+                FrameRegion area = pace.covering(damage);
+                if (area != null && area.width()*area.height()*5 < w*h*4) patch = area;
             }
             if (patch != null) {
                 Bitmap crop = Bitmap.createBitmap(image,patch.x(),patch.y(),patch.width(),patch.height());
@@ -69,9 +71,10 @@ final class ScreenFrames {
                 if (image.compress(format,quality,compressed) &&
                         compressed.size() <= AssistCipher.FRAME_LIMIT-60-header) {
                     ByteBuffer body = ByteBuffer.allocate(header+compressed.size()).putInt(rev);
-                    if (patch != null) body.put((byte)FrameRegion.PATCH).putLong(pace.base())
+                    if (patch != null) body.put((byte)(pace.awaiting() ? FrameRegion.CUMULATIVE : FrameRegion.PATCH))
+                            .putLong(pace.anchor())
                             .putShort((short)patch.x()).putShort((short)patch.y());
-                    return new Update(body.put(compressed.toByteArray()).array(),current);
+                    return new Update(body.put(compressed.toByteArray()).array(),current,damage);
                 }
             }
             throw new IllegalStateException("Frame too large");
@@ -83,9 +86,10 @@ final class ScreenFrames {
         int revision = body.getInt(), offset = 4;
         if (revision <= 0 || data.length < 6) throw new IllegalArgumentException("Invalid image");
         int x = 0, y = 0;
-        if (data[4] == FrameRegion.STILL || data[4] == FrameRegion.PATCH) {
+        if (data[4] == FrameRegion.STILL || data[4] == FrameRegion.PATCH || data[4] == FrameRegion.CUMULATIVE) {
             body.get();
-            if (previous == null || previous.revision() != revision || previous.base() != body.getLong())
+            if (previous == null || previous.revision() != revision || previous.sequence() >= sequence ||
+                    !FrameRegion.matches(data[4],body.getLong(),previous.base()))
                 throw new IllegalArgumentException("Invalid reference image");
             if (data[4] == FrameRegion.STILL) {
                 if (body.hasRemaining()) throw new IllegalArgumentException("Invalid refresh");

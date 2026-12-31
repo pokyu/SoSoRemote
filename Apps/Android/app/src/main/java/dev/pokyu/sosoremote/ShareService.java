@@ -72,6 +72,7 @@ public final class ShareService extends Service {
         pathReady = true;
         if (stopped || worker == null) return;
         worker.post(()->{
+            pace.path(active);
             if (active && !stopped && latestPacket != null && socket != null)
                 app.sendFrame(crypto,socket,latestPacket);
             sendLatest();
@@ -252,12 +253,13 @@ public final class ShareService extends Service {
         windowChanged();
         worker.post(refreshFrame);
     }
-    void displayed(long sequence) {
+    void displayed(long sequence,boolean regions) {
         if (stopped || worker == null) return;
         worker.post(()->{
             long now = SystemClock.elapsedRealtime();
+            if (regions) pace.enableRegions();
             long ms = pace.acknowledged(sequence,now);
-            if (ms >= 0) latestPacket = null;
+            if (ms >= 0 && !pace.awaiting()) latestPacket = null;
             if (sequence <= 3 || sequence%12 == 0 || ms > 1600)
                 app.networkEvent("Frame " + sequence + " return ms " + ms + " long edge " + pace.dimension());
             sendLatest();
@@ -360,6 +362,7 @@ public final class ShareService extends Service {
             if (update == null) {
                 if (reference == null || reference.revision() != rev || now-lastSent < 520) return;
                 if (TouchPolicy.acceptsInput(rev) && freshness.needsCapture(rev,now)) return;
+                if (pace.awaiting()) return;
                 if (pace.base() == 0) {
                     reference = null;
                     requestFreshFrame(rev);
@@ -378,7 +381,7 @@ public final class ShareService extends Service {
             long sequence = AssistCipher.sequence(sealed);
             lastSent = SystemClock.elapsedRealtime();
             latestPacket = update != null ? sealed : null;
-            pace.sent(sequence,lastSent,update != null);
+            pace.sent(sequence,lastSent,update != null,sealed.length,update == null ? null : update.damage());
             touches.delivered(sequence,rev,freshness.captured(rev));
             if (sequence <= 3 || sequence%12 == 0) app.networkEvent("Frame sent " + sealed.length);
             missed = 0;

@@ -25,9 +25,13 @@ public actor AssistPixels {
         let marker = data[data.startIndex+4]
         let image: CGImage
         var base = record.number
-        if marker == 1 || marker == 2 {
+        if marker == 1 || marker == 2 || marker == 3 {
+            let anchor = data.assistInt(5,8)
+            // A cumulative tile replaces the union of all regions that may
+            // have changed since the anchor, including changes that reverted.
             guard data.count >= 13, let last, last.revision == revision,
-                  data.dropFirst(5).prefix(8).reduce(UInt64.zero,{ ($0 << 8) | UInt64($1) }) == last.base
+                  record.number > last.sequence, anchor > 0,
+                  (marker == 3 ? anchor <= last.base : anchor == last.base)
             else { throw AssistError.sequence }
             if marker == 1 {
                 guard data.count == 13 else { throw AssistError.size }

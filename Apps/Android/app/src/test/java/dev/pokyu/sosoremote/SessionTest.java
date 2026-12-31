@@ -69,7 +69,7 @@ public final class SessionTest {
     @Test public void capBacklogAndRecoverFromStalledViewer() {
         FramePacer sender = new FramePacer();
         assertTrue(sender.available(0));
-        sender.sent(1,0,true);
+        sender.sent(1,0,true,700,null);
         assertFalse(sender.available(40));
         assertFalse(sender.available(2000));
         assertEquals(-1,sender.acknowledged(10,2001));
@@ -79,15 +79,90 @@ public final class SessionTest {
         assertEquals(1,sender.base());
         assertTrue(sender.dimension() < 760);
         assertTrue(sender.available(2200));
-        sender.sent(2,2200,false);
+        sender.sent(2,2200,false,73,null);
         assertTrue(sender.available(2250));
         assertEquals(-1,sender.acknowledged(2,3000));
         assertEquals(1,sender.base());
-        sender.sent(3,3500,true);
+        sender.sent(3,3500,true,1500,null);
         assertFalse(sender.available(5600));
         assertTrue(sender.available(10001));
         assertEquals(0,sender.base());
         assertEquals(-1,sender.acknowledged(3,10003));
+    }
+    @Test public void relayAllowsMotionButOnlyUsesTheLatestConfirmedPixelsForPatches() {
+        FramePacer sender = new FramePacer();
+        sender.sent(1,0,true,5500,null);
+        assertFalse(sender.available(350));
+        assertEquals(720,sender.acknowledged(1,720));
+        assertEquals(1,sender.base());
+        sender.sent(2,720,true,3000,null);
+        assertEquals(0,sender.base());
+        assertFalse(sender.available(820));
+        assertTrue(sender.available(951));
+        sender.sent(3,951,true,4100,null);
+        assertFalse(sender.available(1250));
+        assertEquals(0,sender.base());
+        assertEquals(686,sender.acknowledged(3,1637));
+        assertEquals(-1,sender.acknowledged(2,1710));
+        assertEquals(3,sender.base());
+        sender.sent(4,1710,true,98*1024,null);
+        assertFalse(sender.available(2010));
+        assertEquals(710,sender.acknowledged(4,2420));
+        sender.sent(5,2420,true,3100,null);
+        sender.sent(6,2670,true,3100,null);
+        assertEquals(700,sender.acknowledged(5,3120));
+        assertEquals(0,sender.base());
+        sender.path(true);
+        assertFalse(sender.available(3220));
+        assertEquals(601,sender.acknowledged(6,3271));
+        assertTrue(sender.available(3290));
+        assertEquals(6,sender.base());
+        sender.sent(7,3290,true,4500,null);
+        assertFalse(sender.available(4330));
+        assertTrue(sender.available(10000));
+        assertEquals(0,sender.base());
+    }
+    @Test public void cumulativePatchesRepairAllSkippedFramesIncludingRevertedPixels() {
+        int width = 128, height = 160;
+        java.util.Random random = new java.util.Random(7);
+        for (int mask=0;mask<32;mask++) {
+            FramePacer sender = new FramePacer();
+            sender.sent(1,0,true,1000,null);
+            sender.acknowledged(1,10);
+            int[] source = new int[width*height], viewer = source.clone();
+            long reference = 1;
+            for (int step=0; step<6; step++) {
+                int[] latest = source.clone();
+                int index = step < 2 ? 10 : random.nextInt(latest.length);
+                latest[index] = step==1 ? 0 : step+1;
+                FrameRegion damage = FrameRegion.changes(source,latest,width,height);
+                if (step == 1) {
+                    assertNull(sender.covering(damage)); // No capability, use a full image.
+                    sender.enableRegions();
+                }
+                FrameRegion patch = sender.covering(damage);
+                assertTrue(patch.inside(width,height));
+                if (step==5 || ((1<<step)&mask)!=0) {
+                    assertTrue(FrameRegion.matches(FrameRegion.CUMULATIVE,sender.anchor(),reference));
+                    for (int y = patch.y(); y<patch.y()+patch.height(); y++)
+                        System.arraycopy(latest,y*width+patch.x(),viewer,y*width+patch.x(),patch.width());
+                    assertArrayEquals(latest,viewer);
+                    reference = 2+step;
+                }
+                sender.sent(step+2,20+step,true,100,damage);
+                source = latest;
+            }
+            sender.acknowledged(7,450);
+            FrameRegion next = new FrameRegion(40,40,5,5);
+            assertEquals(next,sender.covering(next));
+            sender.sent(8,460,true,1100,null); // Rotation or new window.
+            assertNull(sender.covering(next));
+            sender.acknowledged(8,900);
+            assertEquals(next,sender.covering(next));
+        }
+        assertFalse(FrameRegion.matches(FrameRegion.PATCH,3,4));
+        assertFalse(FrameRegion.matches(FrameRegion.CUMULATIVE,5,4));
+        assertFalse(FrameRegion.matches(FrameRegion.CUMULATIVE,0,4));
     }
     @Test public void compareUnalignedScreenEdgesAndPreventInvalidCrop() {
         int w=243,h=413;

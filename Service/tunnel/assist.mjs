@@ -127,7 +127,11 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     if (s.active && msg.type === 'displayed' && c.device.id === s.viewer.id &&
         Number.isSafeInteger(msg.frame) && msg.frame > s.displayed && BigInt(msg.frame) <= s.frame) {
       s.displayed = msg.frame
-      return send(s.extension ?? online.get(s.host.id),{type:'displayed',id:s.id,frame:msg.frame})
+      const receipt = {type:'displayed',id:s.id,frame:msg.frame}
+      // Only upgraded viewers can apply a cumulative region to an image
+      // newer than the sender's last acknowledgement. Omit it for old clients.
+      if (s.host.platform === 'android' && msg.regions === 1) receipt.regions = 1
+      return send(s.extension ?? online.get(s.host.id),receipt)
     }
     if (s.active || c.device.id !== s.host.id) return
     const android = s.host.platform === 'android'
