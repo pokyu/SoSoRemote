@@ -136,6 +136,10 @@ test('controlled gestures require Android consent, downgrade, role and sequence 
     host.send(packet(id,4))
     assert.deepEqual(await viewer.take('binary'),packet(id,2))
     assert.deepEqual(await viewer.take('binary'),packet(id,4))
+    viewer.send({type:'displayed',id,frame:10})
+    viewer.send({type:'displayed',id,frame:4})
+    viewer.send({type:'displayed',id,frame:3})
+    assert.equal((await host.take('displayed')).frame,4)
     viewer.send(packet(id,1,2049))
     viewer.send(packet(id,2))
     viewer.send(packet(id,2))
@@ -150,7 +154,7 @@ test('controlled gestures require Android consent, downgrade, role and sequence 
       assert.equal((await viewer.take('ended')).reason,'revoked')
       await assert.rejects(open(peer),/403/)
     }
-    assert(!host.queue.some(Buffer.isBuffer))
+    assert(!host.queue.some(m=>Buffer.isBuffer(m) || m.type === 'displayed'))
   }
 })
 test('ReplayKit ticket is single-use, view only, app may detach, session expires',async t=>{

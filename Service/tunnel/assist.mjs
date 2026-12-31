@@ -86,7 +86,7 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     if (recent.length >= 6) return fail('slow')
     invites.set(viewer.id,[...recent,now])
     const s = {viewer,host,id:randomUUID(),mode:msg.mode,viewerKey:msg.key,until:now+invitationMs,
-      frame:0n,touch:0n,active:false}
+      frame:0n,touch:0n,displayed:0,active:false}
     busy.set(viewer.id,s)
     busy.set(host.id,s)
     send(c,{type:'pending',id:s.id,mode:s.mode,peer:brief(host)})
@@ -99,6 +99,11 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     const s = busy.get(c.device.id)
     if (!s || s.id !== msg.id || !valid(s)) return
     if (msg.type === 'end') return finish(s,s.active ? 'ended' : c.device.id === s.host.id ? 'declined' : 'cancelled')
+    if (s.active && msg.type === 'displayed' && c.device.id === s.viewer.id &&
+        Number.isSafeInteger(msg.frame) && msg.frame > s.displayed && BigInt(msg.frame) <= s.frame) {
+      s.displayed = msg.frame
+      return send(s.extension ?? online.get(s.host.id),{type:'displayed',id:s.id,frame:msg.frame})
+    }
     if (s.active || c.device.id !== s.host.id) return
     const android = s.host.platform === 'android'
     if (msg.type === 'prepare' && !android && !c.broadcast && !s.ticket && !s.extension) {
