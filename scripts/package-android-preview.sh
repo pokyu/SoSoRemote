@@ -44,4 +44,6 @@ print("PASS: non-debuggable Android preview, version, permissions and HTTPS endp
 PY
 mkdir -p "$out"
 cp "$apk" "$out/SoSoRemote-Android.apk"
-shasum -a 256 "$out/SoSoRemote-Android.apk"
+bash -n scripts/launch-android-simulators.command
+install -m 755 scripts/launch-android-simulators.command "$out/打开两台 Android.command"
+shasum -a 256 "$out/SoSoRemote-Android.apk" "$out/打开两台 Android.command"

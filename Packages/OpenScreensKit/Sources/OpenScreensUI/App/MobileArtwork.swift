@@ -137,7 +137,7 @@ struct MobileWelcome<Content: View>: View {
                 MobileDisplay(companion:true).frame(height:height).padding(.bottom,16)
             }
             Text("SoSoRemote").font(.system(.largeTitle,design:.rounded,weight:.bold)).minimumScaleFactor(0.8)
-            Text(register ? "创建账号后，用同一账号登录其他设备" : "登录同一账号，连接你的 Mac")
+            Text(register ? "创建账号后，用同一账号登录其他设备" : "登录同一账号，控制 Mac 或协助手机和平板")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
     }
