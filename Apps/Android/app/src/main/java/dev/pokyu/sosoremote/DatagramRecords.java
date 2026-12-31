@@ -8,7 +8,7 @@ import java.nio.ByteBuffer;
  * Completed data still goes through the normal end-to-end record decoder.
  */
 final class DatagramRecords {
-    static final int PROBE = 1, ECHO = 2, CHUNK = 3, SHOWN = 4, STOP = 5;
+    static final int PROBE = 1, ECHO = 2, CHUNK = 3, SHOWN = 4, STOP = 5, FALLBACK = 6;
     static final int HEADER = 15, PART = 1100, TAG = 32, MAX = HEADER+PART+TAG;
 
     static byte[] header(int type,long id) {

@@ -75,7 +75,7 @@ public final class SoSoRemote extends Application {
             }
             public void offer(String hint) { current(()->{
                 networkEvent("Public mapping available");
-                try { send(new JSONObject().put("type","candidate").put("id",session.toString()).put("hint",hint)); }
+                try { send(new JSONObject().put("type","candidate").put("canFallback",true).put("id",session.toString()).put("hint",hint)); }
                 catch (JSONException ignored) { }
                 if (service != null) service.pathChanged(false);
             }); }
@@ -88,6 +88,10 @@ public final class SoSoRemote extends Application {
                 networkEvent(active ? "Public path confirmed" : "Using relay");
                 if (service != null) service.pathChanged(active);
                 if (direct != active) { direct = active; changed(); }
+            }); }
+            public void fallback() { current(()->{
+                try { send(new JSONObject().put("type","fallback").put("id",session.toString())); }
+                catch (JSONException failure) { end("无法切换网络，协助已结束"); }
             }); }
             public void stopped() { current(()->end("对方已结束协助")); }
             public void debug(String message) { networkEvent(message); }
@@ -371,6 +375,9 @@ public final class SoSoRemote extends Application {
             }
             case "candidate" -> {
                 if (matches(msg) && path != null) path.accept(msg.optString("hint"));
+            }
+            case "fallback" -> {
+                if (matches(msg) && path != null) path.useRelay();
             }
             case "lease" -> {
                 if (matches(msg) && path != null) path.renew();

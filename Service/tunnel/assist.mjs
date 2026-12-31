@@ -101,12 +101,25 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     if (msg.type === 'end') return finish(s,s.active ? 'ended' : c.device.id === s.host.id ? 'declined' : 'cancelled')
     // Endpoints exchange one encrypted public mapping after local consent.
     // The server never interprets it or forwards anything to a supplied IP.
-    if (s.active && msg.type === 'candidate') {
+    // A stalled public path is terminal for this invitation. Notify the
+    // other endpoint before forwarding retry frames on the reliable path.
+    if (s.active && !s.relayOnly && msg.type === 'fallback') {
+      const viewer = c.device.id === s.viewer.id
+      const host = s.extension ?? online.get(s.host.id)
+      if (!viewer && host !== c) return
+      s.relayOnly = true
+      if (viewer ? s.hostFallback : s.viewerFallback) {
+        send(viewer ? host : online.get(s.viewer.id),{type:'fallback',id:s.id})
+      }
+      return
+    }
+    if (s.active && !s.relayOnly && msg.type === 'candidate') {
       const viewer = c.device.id === s.viewer.id
       if (!viewer && (s.extension ?? online.get(s.host.id)) !== c) return
       const slot = viewer ? 'viewerCandidate' : 'hostCandidate'
       if (s[slot] || typeof msg.hint !== 'string' || !/^[A-Za-z0-9+/]{46}==$/.test(msg.hint)) return
       s[slot] = true
+      s[viewer ? 'viewerFallback' : 'hostFallback'] = msg.canFallback === true
       send(viewer ? s.extension ?? online.get(s.host.id) : online.get(s.viewer.id),
         {type:'candidate',id:s.id,hint:msg.hint})
       return
@@ -189,7 +202,7 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
   // abandon the fast path when these messages stop (suspension or network loss).
   const leases = setInterval(()=>{
     for (const s of new Set(busy.values())) {
-      if (!s.viewerCandidate || !s.hostCandidate || !valid(s)) continue
+      if (s.relayOnly || !s.viewerCandidate || !s.hostCandidate || !valid(s)) continue
       for (const endpoint of [online.get(s.viewer.id),s.extension ?? online.get(s.host.id)]) {
         send(endpoint,{type:'lease',id:s.id})
       }

@@ -24,6 +24,7 @@ final class DirectAssist {
         void relay(byte[] sealed);
         void status(boolean direct);
         void stopped();
+        void fallback();
         void debug(String message);
     }
     private final AssistCipher.DatagramKeys keys;
@@ -33,7 +34,7 @@ final class DirectAssist {
     private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(4);
     private final DatagramRecords records;
     private volatile String hint;
-    private volatile boolean direct, stopped;
+    private volatile boolean direct, stopped, relayOnly;
     private volatile long lastLease = now();
     private volatile long displayed;
     private long lastShown;
@@ -56,9 +57,10 @@ final class DirectAssist {
     }
     void renew() { lastLease = now(); }
     synchronized boolean send(byte[] sealed) {
-        return direct && !stopped && now()-lastLease < 9000 && queue.offer(sealed);
+        return direct && !relayOnly && !stopped && now()-lastLease < 9000 && queue.offer(sealed);
     }
     void displayed(long sequence) { displayed = sequence; }
+    void useRelay() { relayOnly = true; resolved.countDown(); }
     void close() { stopped = true; resolved.countDown(); }
 
     private static long now() { return System.nanoTime()/1_000_000; }
@@ -68,7 +70,7 @@ final class DirectAssist {
     }
     private void sendRecord(byte[] data) throws Exception {
         long seq = AssistCipher.sequence(data);
-        for (int i=0; i*DatagramRecords.PART < data.length && !stopped; i++) {
+        for (int i=0; i*DatagramRecords.PART < data.length && !stopped && !relayOnly; i++) {
             sendPacket(DatagramRecords.chunk(data,seq,i));
             if ((i&7) == 7) LockSupport.parkNanos(1_000_000);
         }
@@ -78,36 +80,59 @@ final class DirectAssist {
             socket = link;
             socket.setReceiveBufferSize(1<<20);
             PublicMapping local = PublicMapping.discover(socket);
-            if (stopped) return;
+            if (stopped || relayOnly) return;
             if (local == null) { events.debug("Public mapping unavailable"); return; }
             events.offer(keys.sealHint(local.bytes()));
-            if (!resolved.await(14,TimeUnit.SECONDS) || stopped) return;
+            if (!resolved.await(14,TimeUnit.SECONDS) || stopped || relayOnly) return;
             PublicMapping remote = PublicMapping.read(keys.openHint(hint));
             if (remote == null) return;
             events.debug("Public mapping received");
             socket.connect(remote.address());
-            socket.setSoTimeout(12);
-            exchange();
-            if (stopped && direct) sendPacket(DatagramRecords.header(DatagramRecords.STOP,1));
+            exchange(socket);
         } catch (Exception failure) {
             if (!stopped) events.debug("Path unavailable "+failure.getClass().getSimpleName());
         } finally {
-            synchronized (this) { direct = false; }
-            if (!stopped) {
-                events.status(false);
-                if (pending != null && host) events.relay(pending);
-                byte[] message;
-                while ((message = queue.poll()) != null) events.relay(message);
-            }
+            if (!stopped && socket != null && !socket.isConnected()) events.status(false);
         }
     }
 
-    private void exchange() throws Exception {
+    // Discovery has already selected a validated public peer. Packet exchange
+    // owns neither the socket lifetime nor the account connection.
+    void exchange(DatagramSocket connected) throws Exception {
+        socket = connected;
+        try {
+            socket.setSoTimeout(12);
+            pump();
+        } finally {
+            boolean wasDirect;
+            synchronized (this) { wasDirect = direct; direct = false; }
+            if (wasDirect) {
+                try {
+                    byte[] last = DatagramRecords.header(stopped ? DatagramRecords.STOP : DatagramRecords.FALLBACK,1);
+                    sendPacket(last);
+                    sendPacket(last);
+                } catch (Exception ignored) { /* Independent notification below. */ }
+            }
+            if (!stopped) {
+                if (wasDirect && !relayOnly) events.fallback();
+                events.status(false);
+                // Frames are idempotent. Never replay a queued touch on another path.
+                if (host) {
+                    if (pending != null) events.relay(pending);
+                    byte[] message;
+                    while ((message = queue.poll()) != null) events.relay(message);
+                }
+            }
+            queue.clear();
+        }
+    }
+
+    private void pump() throws Exception {
         boolean inbound = false;
         long next = 0, deadline = now()+12000, challenge = 0;
         byte[] data = new byte[DatagramRecords.MAX+1];
         DatagramPacket input = new DatagramPacket(data,data.length);
-        while (!stopped) {
+        while (!stopped && !relayOnly) {
             long time = now();
             if (time > deadline || time-lastLease > 9000) return;
             if (time >= next) {
@@ -164,7 +189,7 @@ final class DirectAssist {
                     if (challenge == 0 || number != challenge) continue;
                     challenge = 0;
                     deadline = now()+4300;
-                    if (!direct && !stopped) {
+                    if (!direct && !stopped && !relayOnly) {
                         direct = true;
                         events.status(true);
                     }
@@ -175,6 +200,7 @@ final class DirectAssist {
                         events.displayed(number);
                     }
                 }
+                case DatagramRecords.FALLBACK -> { useRelay(); return; }
                 case DatagramRecords.STOP -> { if (direct) { stopped = true; events.stopped(); return; } }
                 default -> { }
             }
