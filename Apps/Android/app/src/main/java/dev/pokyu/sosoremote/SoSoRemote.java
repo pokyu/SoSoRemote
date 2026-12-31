@@ -453,7 +453,7 @@ public final class SoSoRemote extends Application {
         return state == State.HOST && service == source && control && cipher != null;
     }
     void controlLost() {
-        if ((hosting() || state == State.CONSENT) && control) end("本机已关闭点按权限，共享已停止");
+        if ((hosting() || state == State.CONSENT) && control) end("点按服务中断，共享已停止。请检查辅助功能后重试");
         else changed();
     }
     void end(String message) {

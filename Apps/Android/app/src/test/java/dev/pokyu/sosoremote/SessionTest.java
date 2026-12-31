@@ -31,11 +31,42 @@ public final class SessionTest {
         gate.reset(0);
         assertFalse(gate.allowed(drag(2,4),4100));
     }
+    @Test public void queuedCapturesMustLeaveTimeForAnInteractiveRoundTrip() {
+        assertFalse(CaptureAge.recent(-1,40));
+        assertFalse(CaptureAge.recent(101,100));
+        assertTrue(CaptureAge.recent(100,100));
+        assertTrue(CaptureAge.recent(100,350));
+        assertFalse(CaptureAge.recent(100,351));
+        assertFalse(CaptureAge.recent(100,901));
+    }
+    @Test public void missingFirstImageRetriesOnlyOnTheBoundWindow() {
+        CaptureAge time = new CaptureAge();
+        assertFalse(time.needsRefresh(3,false,0,900));
+        time.bind(3,1000);
+        assertFalse(time.needsRefresh(3,false,0,1499));
+        assertTrue(time.needsRefresh(3,false,0,1500));
+        assertTrue(time.request(3,1500));
+        assertFalse(time.needsRefresh(3,false,0,1750));
+        assertTrue(time.needsRefresh(3,false,0,2000));
+        time.observe(3,2001);
+        assertFalse(time.needsRefresh(3,true,1910,2020));
+        int view = TouchPolicy.VIEW_ONLY | 4;
+        time.bind(view,2200);
+        assertEquals(-1,time.captured(3));
+        assertFalse(time.request(3,2600));
+        assertFalse(time.needsRefresh(3,false,0,2700));
+        assertTrue(time.needsRefresh(view,false,0,2700));
+        assertFalse(time.needsRefresh(view,true,0,2700));
+        time.observe(3,2750);
+        assertEquals(-1,time.captured(3));
+        assertEquals(-1,time.captured(view));
+    }
     @Test public void idleHeartbeatDoesNotRefreshCaptureOrGrantWindowAccess() {
         TouchPolicy gate = new TouchPolicy();
         CaptureAge time = new CaptureAge();
         gate.reset(1);
         assertFalse(time.canConfirm(1,0,0));
+        time.bind(1,10);
         time.observe(1,100);
         assertFalse(time.canConfirm(1,0,90));
         assertTrue(time.canConfirm(1,0,350));
@@ -55,6 +86,20 @@ public final class SessionTest {
         gate.delivered(18,restricted,2800);
         assertFalse(gate.allowed(drag(restricted,18),2810));
         assertFalse(gate.allowed(drag(3,18),2811));
+    }
+    @Test public void legacyDisplayKeepsSideNavigationOutsideTheGestureArea() {
+        // API 29 three-button navigation moves to either edge when rotated.
+        int width = 1440;
+        int side = TouchPolicy.legacySideInset(width,720,1344,96);
+        assertEquals(96,side);
+        assertEquals(1344,width-side);
+        assertEquals(96,TouchPolicy.legacySideInset(width,720,width,96));
+        assertEquals(120,TouchPolicy.legacySideInset(width,720,1320,96));
+        assertEquals(0,TouchPolicy.legacySideInset(720,width,720,96));
+        assertEquals(48,TouchPolicy.legacySideInset(720,width,672,96));
+        // Geometry from the previous rotation must leave the rectangle empty.
+        assertTrue(TouchPolicy.legacySideInset(720,width,1344,96) >= 360);
+        assertTrue(TouchPolicy.legacySideInset(width,720,0,96) >= 720);
     }
     @Test public void refuseUnsafeGesturesAndPermissionScreens() {
         for (float invalid : new float[]{Float.NaN,-0.01f,1.05f,Float.POSITIVE_INFINITY}) {
@@ -171,10 +216,14 @@ public final class SessionTest {
         CaptureAge time = new CaptureAge();
         TouchPolicy policy = new TouchPolicy();
         policy.reset(6);
+        time.bind(6,0);
         time.observe(6,10);
+        assertFalse(time.needsRefresh(6,true,12,531));
+        assertTrue(time.needsRefresh(6,true,12,532));
         assertFalse(time.canConfirm(6,12,540));
         time.observe(6,552);
         assertTrue(time.canConfirm(6,12,565));
+        assertFalse(time.needsRefresh(6,true,12,565));
         policy.delivered(9,6,time.captured(6));
         assertFalse(time.canConfirm(6,565,590));
         assertTrue(policy.allowed(drag(6,9),565 + 850 + 1100));

@@ -41,7 +41,9 @@ import okhttp3.WebSocket;
 /** One Android MediaProjection, one OS confirmation and one visible Stop action per request. */
 public final class ShareService extends Service {
     private static final int NOTIFICATION = 214;
-    private static final long STILL_INTERVAL_MS = 520;
+    // A second system-bar layout can arrive ~600ms after a turn. Avoid
+    // advertising a transient, soon-invalid touch region as interactive.
+    private static final long ROTATION_SETTLE_MS = 720;
     private static final String CHANNEL = "live_share";
     private static final String STOP = "dev.pokyu.sosoremote.STOP";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -66,6 +68,7 @@ public final class ShareService extends Service {
     private ScreenFrames.Pixels reference;
     private long lastSent;
     private final Runnable replaceSurface = this::bindSurface;
+    private long rebindAfter;
     private volatile boolean pathReady;
     private long startBy;
 
@@ -87,7 +90,7 @@ public final class ShareService extends Service {
     private int missed;
     private Image pending;
     private int pendingRevision;
-    private long pendingTime, lastRefresh;
+    private long pendingTime;
     private final CaptureAge freshness = new CaptureAge();
     private boolean scheduled;
     private final Runnable render = () -> {
@@ -101,13 +104,27 @@ public final class ShareService extends Service {
             if (!stopped) worker.postDelayed(this,180);
         }
     };
+    private DisplayManager watchedDisplay;
+    private final DisplayManager.DisplayListener displayUpdates = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int displayId) { }
+        @Override public void onDisplayRemoved(int displayId) {
+            if (displayId == Display.DEFAULT_DISPLAY) stopSharing("屏幕不可用，共享已停止");
+        }
+        @Override public void onDisplayChanged(int displayId) {
+            if (displayId == Display.DEFAULT_DISPLAY) refreshDisplay(false);
+        }
+    };
     private final BroadcastReceiver locked = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { stopSharing("屏幕已关闭，共享已停止"); }
     };
     private final MediaProjection.Callback callback = new MediaProjection.Callback() {
         @Override public void onStop() { stopSharing("已停止屏幕共享"); }
         @Override public void onCapturedContentResize(int width, int height) {
-            if (!stopped && width > 0 && height > 0) configure(width,height);
+            if (stopped || width <= 0 || height <= 0) return;
+            try {
+                boolean moved = metrics();
+                resizeCapture(width,height,moved);
+            } catch (RuntimeException failure) { stopSharing("无法同步屏幕尺寸，请重新连接"); }
         }
         @Override public void onCapturedContentVisibilityChanged(boolean shown) {
             if (visible == shown) return;
@@ -151,8 +168,10 @@ public final class ShareService extends Service {
             encoder = new HandlerThread("SoSo screen encoder");
             encoder.start();
             worker = new Handler(encoder.getLooper());
+            watchedDisplay = getSystemService(DisplayManager.class);
+            watchedDisplay.registerDisplayListener(displayUpdates,main);
             metrics();
-            configure(originalWidth,originalHeight);
+            resizeCapture(originalWidth,originalHeight,true);
             if (!stopped) {
                 app.begin(this,session);
                 main.postDelayed(safety,1000);
@@ -186,16 +205,17 @@ public final class ShareService extends Service {
                 stopSharing("锁屏或通知已关闭，共享已停止");
                 return;
             }
-            if (Build.VERSION.SDK_INT < 34 && rotation != rotation()) {
-                metrics();
-                configure(originalWidth,originalHeight);
-            }
-            main.postDelayed(this,1000);
+            // A 180-degree flip can move the navigation bar without a
+            // configuration or capture-size callback. Recheck stable insets too.
+            refreshDisplay(false);
+            if (!stopped) main.postDelayed(this,1000);
         }
     };
 
     private int rotation() { return getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRotation(); }
-    private void metrics() {
+    private boolean metrics() {
+        int previousRotation = rotation, previousWidth = originalWidth, previousHeight = originalHeight;
+        Rect previous = new Rect(content);
         WindowManager manager = getSystemService(WindowManager.class);
         rotation = rotation();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -207,36 +227,62 @@ public final class ShareService extends Service {
             content.set(bars.left,bars.top,originalWidth-bars.right,originalHeight-bars.bottom);
         } else {
             DisplayMetrics metrics = new DisplayMetrics();
-            manager.getDefaultDisplay().getRealMetrics(metrics);
+            Display device = manager.getDefaultDisplay();
+            device.getRealMetrics(metrics);
             originalWidth = metrics.widthPixels;
             originalHeight = metrics.heightPixels;
-            int inset = (int)(metrics.density*48);
-            content.set(0,inset,originalWidth,originalHeight-inset);
+            int inset = (int)Math.ceil(metrics.density*48);
+            device.getMetrics(metrics);
+            int side = TouchPolicy.legacySideInset(originalWidth,originalHeight,metrics.widthPixels,inset);
+            content.set(side,inset,originalWidth-side,originalHeight-inset);
         }
+        boolean turned = previousRotation != rotation || previousWidth != originalWidth ||
+                previousHeight != originalHeight;
+        if (turned && previousWidth > 0) {
+            // Rotation generates several window and system-bar animations.
+            // Invalidate input immediately but skip transitional full images,
+            // which otherwise queue in front of the first usable picture.
+            long settle = app.control ? ROTATION_SETTLE_MS : (app.direct ? 150 : 480);
+            rebindAfter = SystemClock.elapsedRealtime() + settle;
+        }
+        return turned || !previous.equals(content);
     }
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        if (stopped || display == null) return;
-        windowChanged();
-        if (Build.VERSION.SDK_INT < 34 || app.control) {
-            metrics();
-            configure(originalWidth,originalHeight);
-        }
+        refreshDisplay(true);
     }
 
-    private void configure(int width,int height) {
-        if (stopped || projection == null || width < 1 || height < 1) return;
+    private void refreshDisplay(boolean force) {
+        if (stopped || display == null) return;
         try {
-            metrics();
-            // Reattaching a static surface can redeliver the same geometry.
-            // Do not invalidate the frame the viewer is actively touching.
-            if (display != null && sourceWidth == width && sourceHeight == height) return;
-            sourceWidth = width;
-            sourceHeight = height;
-            windowChanged();
-            main.removeCallbacks(replaceSurface);
-            bindSurface();
+            boolean changed = metrics();
+            if (!force && !changed) return;
+            // From API 34 the projection callback owns the captured size.
+            // Never substitute the display size for a selected single app.
+            if (Build.VERSION.SDK_INT >= 34) windowChanged();
+            else resizeCapture(originalWidth,originalHeight,true);
         } catch (RuntimeException error) { stopSharing("无法同步屏幕尺寸，请重新连接"); }
+    }
+
+    private void resizeCapture(int width, int height, boolean moved) {
+        if (stopped || projection == null || width < 1 || height < 1) return;
+        if (display != null && sourceWidth == width && sourceHeight == height) {
+            // Invalidate old gestures after a flip, but not after an identical
+            // resize callback triggered by reattaching a static surface.
+            if (moved) windowChanged();
+            return;
+        }
+        sourceWidth = width;
+        sourceHeight = height;
+        windowChanged();
+        scheduleSurface(0);
+    }
+
+    private void scheduleSurface(long minimumDelay) {
+        main.removeCallbacks(replaceSurface);
+        long delay = Math.max(minimumDelay,rebindAfter - SystemClock.elapsedRealtime());
+        if (delay > 0) main.postDelayed(replaceSurface,delay);
+        else bindSurface();
     }
 
     // Bind the revision to the producer, never to the time at which the
@@ -257,6 +303,7 @@ public final class ShareService extends Service {
             worker.post(()->{
                 releasePending();
                 if (old != null) old.close();
+                freshness.bind(epoch,SystemClock.elapsedRealtime());
                 reference = null;
                 pace.invalidate();
             });
@@ -299,15 +346,8 @@ public final class ShareService extends Service {
         if (app != null) app.networkEvent("New window " + version + " interactive " + ready);
         // Coalesce the group of window events during an app transition.
         // Keep the existing MediaProjection and change only its output.
-        main.removeCallbacks(replaceSurface);
-        if (worker != null && socket != null && visible) {
-            main.postDelayed(replaceSurface,90);
-            int current = revision;
-            worker.postDelayed(()->{
-                if (!stopped && visible && revision == current && pending == null &&
-                        (reference == null || reference.revision() != current)) requestFreshFrame(current);
-            },500);
-        }
+        if (worker != null && socket != null && visible) scheduleSurface(90);
+        else main.removeCallbacks(replaceSurface);
     }
     void touch(TouchPolicy.Touch gesture) {
         app.networkEvent("Input frame " + gesture.frame() + " revision " + gesture.revision() + "/" + revision
@@ -324,6 +364,7 @@ public final class ShareService extends Service {
     }
 
     private void requestFreshFrame(int rev) {
+        if (!freshness.request(rev,SystemClock.elapsedRealtime())) return;
         main.post(()->{
             if (stopped || !visible || rev != revision || display == null || reader == null) return;
             try {
@@ -362,10 +403,8 @@ public final class ShareService extends Service {
         long now = SystemClock.elapsedRealtime();
         // A stationary virtual display may stop issuing callbacks. Obtain
         // another real capture before a human can act on stale pixels.
-        if (pending == null && reference != null && reference.revision() == rev &&
-                TouchPolicy.acceptsInput(rev) && now-lastSent >= STILL_INTERVAL_MS && now-lastRefresh >= 500 &&
-                !freshness.canConfirm(rev,lastSent,now)) {
-            lastRefresh = now;
+        boolean hasBase = reference != null && reference.revision() == rev;
+        if (pending == null && freshness.needsRefresh(rev,hasBase,lastSent,now)) {
             requestFreshFrame(rev);
         }
         if ((!pathReady && now < startBy) || !pace.available(now) || channel.queueSize() > 128*1024) {
@@ -373,6 +412,14 @@ public final class ShareService extends Service {
                 scheduled = true;
                 worker.postDelayed(render,65);
             }
+            return;
+        }
+        // A changed image may have waited behind an unacknowledged frame.
+        // Do not spend the gesture lifetime encoding pixels that already sat
+        // in the send queue. Only a real recapture can replace that timestamp.
+        if (pending != null && TouchPolicy.acceptsInput(rev) && !CaptureAge.recent(pendingTime,now)) {
+            releasePending();
+            requestFreshFrame(rev);
             return;
         }
         try {
@@ -386,7 +433,7 @@ public final class ShareService extends Service {
                 finally { releasePending(); }
             }
             if (update == null) {
-                if (reference == null || reference.revision() != rev || now-lastSent < STILL_INTERVAL_MS) return;
+                if (reference == null || reference.revision() != rev || now-lastSent < CaptureAge.STILL_INTERVAL_MS) return;
                 if (TouchPolicy.acceptsInput(rev) &&
                         !freshness.canConfirm(rev,lastSent,SystemClock.elapsedRealtime())) return;
                 if (pace.awaiting()) return;
@@ -432,6 +479,10 @@ public final class ShareService extends Service {
         main.removeCallbacks(safety);
         main.removeCallbacks(replaceSurface);
         if (receiverRegistered) { unregisterReceiver(locked); receiverRegistered = false; }
+        if (watchedDisplay != null) {
+            watchedDisplay.unregisterDisplayListener(displayUpdates);
+            watchedDisplay = null;
+        }
         if (display != null) { display.release(); display = null; }
         if (projection != null) {
             projection.unregisterCallback(callback);

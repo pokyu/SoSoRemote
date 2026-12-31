@@ -112,13 +112,14 @@ public final class TouchAccess extends AccessibilityService {
     static void perform(ShareService owner, TouchPolicy.Touch touch, int width, int height) {
         TouchAccess service = instance;
         if (service == null || service.session != owner || service.dispatching ||
-                !owner.confirm(touch, width, height) ||
                 service.getSystemService(KeyguardManager.class).isDeviceLocked() ||
                 !service.getSystemService(PowerManager.class).isInteractive()) return;
         float x = touch.x()*(width-1), y = touch.y()*(height-1);
         float endX = touch.toX()*(width-1), endY = touch.toY()*(height-1);
         // Never open the notification shade, quick settings or navigation bar.
         if (!owner.inAppBounds(x,y) || !owner.inAppBounds(endX,endY)) return;
+        // Rejected touches outside the app must not consume the input rate limit.
+        if (!owner.confirm(touch, width, height)) return;
         Path line = new Path();
         line.moveTo(x,y);
         if (Math.hypot(endX-x,endY-y) > 2) line.lineTo(endX,endY);

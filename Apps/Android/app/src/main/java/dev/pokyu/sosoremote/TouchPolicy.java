@@ -61,6 +61,13 @@ final class TouchPolicy {
         lastInput = now;
         return true;
     }
+    // API 29 reports display size excluding persistent system decor, but
+    // not its side. Reserve both edges so either landscape rotation is safe.
+    static int legacySideInset(int width, int height, int usableWidth, int fallback) {
+        if (usableWidth <= 0 || usableWidth > width) return width;
+        return Math.max(width - usableWidth, width > height ? fallback : 0);
+    }
+
     static boolean sensitive(String name) {
         if (name == null || name.isEmpty() || name.equals("android") || name.equals("dev.pokyu.sosoremote")) return true;
         for (String part : new String[]{".systemui", ".settings", ".permissioncontroller", ".packageinstaller",
