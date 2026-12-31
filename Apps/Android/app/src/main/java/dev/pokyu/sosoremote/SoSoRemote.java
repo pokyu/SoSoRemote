@@ -107,6 +107,7 @@ public final class SoSoRemote extends Application {
     private volatile AssistCipher cipher;
     private ShareService service;
     private boolean heartbeatActive;
+    private boolean canPauseForSettings, returningFromSettings;
     void networkEvent(String value) {
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             android.util.Log.d("AssistTransport",value);
@@ -131,7 +132,20 @@ public final class SoSoRemote extends Application {
         changed();
     }
     void awaitSettings(Observer view) {
-        if (observer == view) { foreground = false; observer = null; }
+        if (observer != view) return;
+        foreground = false;
+        observer = null;
+        if (state != State.INCOMING || !control || !canPauseForSettings || session == null) return;
+        // The OS may freeze background apps before the owner returns.
+        // Leave only the unanswered invitation on a compatible gateway.
+        // Clear all local consent state. A return must authenticate afresh
+        // and display a new prompt, never automatically start projection.
+        returningFromSettings = true;
+        try {
+            if (socket != null)
+                socket.send(new JSONObject().put("type","settings").put("id",session.toString()).toString());
+        } catch (JSONException ignored) { }
+        clear(null);
     }
     void pause(Observer view) {
         if (observer != view) return;
@@ -191,6 +205,7 @@ public final class SoSoRemote extends Application {
         if (old == null) return;
         end(null);
         login = null;
+        returningFromSettings = false;
         disconnect();
         localName = Build.MODEL;
         store.clear();
@@ -319,6 +334,10 @@ public final class SoSoRemote extends Application {
                     if (!p.id().equals(login.device)) list.add(p);
                 }
                 boolean start = !ready;
+                if (returningFromSettings) {
+                    returningFromSettings = false;
+                    if (state == State.IDLE) notice = "原请求已结束，请对方重新发起协助";
+                }
                 if (!ready && failures > 0 && state == State.IDLE && "未连上协助服务，轻点重试".equals(notice)) notice = null;
                 failures = 0;
                 ready = true;
@@ -342,6 +361,9 @@ public final class SoSoRemote extends Application {
                 session = UUID.fromString(msg.getString("id"));
                 incomingKey = msg.getString("key");
                 control = "control".equals(msg.getString("mode"));
+                canPauseForSettings = control && msg.optBoolean("canPauseForSettings");
+                returningFromSettings = false;
+                notice = null;
                 state = State.INCOMING;
                 main.postDelayed(timeout,94000);
                 changed();
@@ -463,6 +485,7 @@ public final class SoSoRemote extends Application {
         incomingKey = null;
         image = null;
         control = false;
+        canPauseForSettings = false;
         pending = null;
         notice = message;
         if (old != null) old.shutdown();

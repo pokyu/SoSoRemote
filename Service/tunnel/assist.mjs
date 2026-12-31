@@ -46,8 +46,11 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
       if (s?.extension === c) finish(s,reason)
     } else if (online.get(id) === c) {
       online.delete(id)
-      // ReplayKit must continue independently when its containing app sleeps.
-      if (s && !(s.host.id === id && (s.ticket || s.extension))) finish(s,reason)
+      // A mobile host may explicitly leave to approve an OS permission.
+      // Keep only the original, unaccepted invitation until its deadline.
+      // ReplayKit may also run independently of its containing app.
+      const away = s?.host.id === id && (s.ticket || s.extension || (!s.active && s.inSettings))
+      if (s && !away) finish(s,reason)
       else roster(c.device.owner)
     }
   }
@@ -72,6 +75,11 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     for (const s of new Set(busy.values())) if (s.host.owner === owner) valid(s)
     if (changed) roster(owner)
   }
+  function incoming(c,s) {
+    const setup = s.mode === 'control' && s.host.platform === 'android'
+    send(c,{type:'incoming',id:s.id,mode:s.mode,key:s.viewerKey,peer:brief(s.viewer),
+      ...(setup ? {canPauseForSettings:true} : {})})
+  }
   function invite(c, msg) {
     const viewer = c.device
     const host = online.get(msg.target)?.device
@@ -90,7 +98,7 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     busy.set(viewer.id,s)
     busy.set(host.id,s)
     send(c,{type:'pending',id:s.id,mode:s.mode,peer:brief(host)})
-    send(online.get(host.id),{type:'incoming',id:s.id,mode:s.mode,key:s.viewerKey,peer:brief(viewer)})
+    incoming(online.get(host.id),s)
     roster(viewer.owner)
   }
   function signal(c, msg) {
@@ -135,6 +143,15 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     }
     if (s.active || c.device.id !== s.host.id) return
     const android = s.host.platform === 'android'
+    if (msg.type === 'settings' && android && s.mode === 'control' && !c.broadcast) {
+      // Android may freeze the app in Settings, so deliberately detach
+      // instead of relying on a background ping. No media or permission
+      // is retained and the invitation lifetime is never extended.
+      s.inSettings = true
+      detach(c,'disconnected')
+      c.ws.close(1000,'Settings')
+      return
+    }
     if (msg.type === 'prepare' && !android && !c.broadcast && !s.ticket && !s.extension) {
       s.ticket = randomBytes(32).toString('base64url')
       tickets.set(s.ticket,s)
@@ -196,8 +213,11 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
       if (previous) { detach(previous,'disconnected'); previous.ws.close(4002,'Replaced') }
       online.set(device.id,c)
       const s = busy.get(device.id)
-      if (s && s.host.id === device.id) {
-        send(c,{type:s.active ? 'sharing' : 'starting',id:s.id,peer:brief(s.viewer)})
+      if (s && s.host.id === device.id && valid(s)) {
+        if (!s.active && s.inSettings) {
+          delete s.inSettings
+          incoming(c,s)
+        } else send(c,{type:s.active ? 'sharing' : 'starting',id:s.id,peer:brief(s.viewer)})
       }
       roster(device.owner)
     }

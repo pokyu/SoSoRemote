@@ -237,3 +237,63 @@ test('single opaque path offer per endpoint, after acceptance only, never to ano
   assert(!outsider.queue.some(m=>m.type === 'candidate'))
   for (const c of [viewer,host,outsider]) assert(!c.queue.some(m=>m.type === 'fallback'))
 })
+
+test('only the Android host may pause an unapproved control request for Settings',async t=>{
+  const {add,open,advance} = await lab(t)
+  const user = await add('iPad','register'), peer = await add('android')
+  const viewer = await open(user), host = await open(peer)
+  const offer = key()
+  viewer.send({type:'request',mode:'control',target:peer.deviceID,key:offer})
+  const prompt = await host.take('incoming')
+  const {id} = prompt
+  assert.equal(prompt.canPauseForSettings,true)
+  viewer.send({type:'settings',id})
+  const left = once(host.ws,'close')
+  host.send({type:'settings',id})
+  await left
+  assert.equal(viewer.ws.readyState,WebSocket.OPEN)
+  advance(1400)
+  const other = await open(await add('android'))
+  await other.take('roster')
+  assert(!other.queue.some(m=>m.type === 'incoming'))
+  const returned = await open(peer)
+  assert.deepEqual(await returned.take('incoming'),prompt)
+  assert(!viewer.queue.some(m=>m.type === 'ended' || m.type === 'connected'))
+  viewer.send(packet(id,1))
+  returned.send({type:'accept',id,mode:'view',key:key()})
+  assert.equal((await viewer.take('connected')).mode,'view')
+  await returned.take('connected')
+  returned.send({type:'settings',id})
+  returned.send(packet(id,1))
+  assert.deepEqual(await viewer.take('binary'),packet(id,1))
+  assert(!returned.queue.some(m=>Buffer.isBuffer(m)))
+  returned.ws.close()
+  assert.equal((await viewer.take('ended')).reason,'disconnected')
+})
+
+test('a Settings return cannot revive expired, cancelled or revoked invitations',async t=>{
+  const {add,api,open,advance} = await lab(t)
+  const user = await add('android','register'), peer = await add('android')
+  const viewer = await open(user)
+  let host = await open(peer)
+  for (const reason of ['timeout','cancelled','revoked']) {
+    viewer.send({type:'request',mode:'control',target:peer.deviceID,key:key()})
+    const {id} = await host.take('incoming')
+    advance(1700)
+    const left = once(host.ws,'close')
+    host.send({type:'settings',id})
+    await left
+    if (reason === 'timeout') advance(305)
+    if (reason === 'cancelled') viewer.send({type:'end',id})
+    if (reason === 'revoked') await api('devices/'+peer.deviceID,null,user.token,'DELETE')
+    if (reason !== 'timeout') assert.equal((await viewer.take('ended')).reason,reason)
+    if (reason === 'revoked') {
+      await assert.rejects(open(peer),/403/)
+      break
+    }
+    host = await open(peer)
+    await host.take('roster')
+    if (reason === 'timeout') assert.equal((await viewer.take('ended')).reason,reason)
+    assert(!host.queue.some(m=>m.type === 'incoming' || m.type === 'connected'))
+  }
+})
