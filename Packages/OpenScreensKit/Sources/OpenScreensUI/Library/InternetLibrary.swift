@@ -194,6 +194,7 @@ private struct InternetGrid: View {
         }
     }
     private func status(_ d: AccountDevice) -> String {
+        if d.platform != .mac { return d.platformName + " · " + state(d).title }
         guard d.id == local else { return state(d).title }
         if account.relayController != nil { return "本机 · 正在接受控制" }
         if !online(d) { return "本机 · 正在同步" }
@@ -396,7 +397,7 @@ struct DeviceArtwork: View {
                             Circle().fill(.white.opacity(0.11)).frame(width:w*1.25).offset(x:-w*0.56,y:-w*0.79)
                             Circle().fill(.black.opacity(0.08)).frame(width:w*1.15).offset(x:w*0.31,y:w*0.24)
                         }
-                        Image(systemName:device.platform == .mac ? (local ? "laptopcomputer" : "desktopcomputer") : device.platform == .iPhone ? "iphone" : "ipad")
+                        Image(systemName:device.platform == .mac ? (local ? "laptopcomputer" : "desktopcomputer") : device.isAndroid ? "rectangle.portrait" : device.platform == .iPhone ? "iphone" : "ipad")
                             .font(.system(size:45,weight:.medium)).foregroundStyle(.white)
                             .shadow(color:.black.opacity(0.18),radius:6,y:4)
                     }

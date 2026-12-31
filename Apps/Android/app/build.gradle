@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'dev.pokyu.sosoremote'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.pokyu.sosoremote'
+        minSdk 29
+        targetSdk 36
+        versionCode 29
+        versionName '1.13.0'
+    }
+    buildTypes {
+        // Local, installable test distribution without a debugger or transport logs.
+        // The developer's signing material stays out of the repository.
+        preview {
+            initWith release
+            signingConfig signingConfigs.debug
+            debuggable false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}

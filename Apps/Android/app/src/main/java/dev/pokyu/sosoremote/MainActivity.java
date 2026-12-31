@@ -1,0 +1,480 @@
+package dev.pokyu.sosoremote;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.projection.MediaProjectionConfig;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.UUID;
+
+/** Native, foreground-only contact list. Every incoming session has its own consent flow. */
+public final class MainActivity extends Activity implements SoSoRemote.Observer {
+    private static final int NOTIFY = 17, CAPTURE = 18;
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    private SoSoRemote app;
+    private FrameLayout root;
+    private boolean dark, registering, editingLogin, visitingSettings;
+    private int bg, card, primary, muted, accent, soft, positive, danger, border;
+    private LinearLayout page;
+    private TextView error, waiting;
+    private Button submit;
+    private EditText user, password, invitation;
+    private ScreenView screen;
+    private AlertDialog dialog;
+    private UUID requested;
+    private SoSoRemote.State last;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        app = (SoSoRemote)getApplication();
+        root = new FrameLayout(this);
+        setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() |
+                        WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+                return insets;
+            });
+        }
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        visitingSettings = false;
+        app.resume(this);
+    }
+    @Override protected void onStop() {
+        if (visitingSettings && app.state == SoSoRemote.State.INCOMING) app.awaitSettings(this);
+        else app.pause(this);
+        super.onStop();
+    }
+    // API 33+ uses the platform OnBackInvokedDispatcher registered above.
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    @Override public void onBackPressed() { goBack(); }
+    private void goBack() {
+        if (app.login == null && registering) { showLogin(false); return; }
+        if (app.state == SoSoRemote.State.HOST || app.state == SoSoRemote.State.IDLE) moveTaskToBack(true);
+        else app.end("已结束协助");
+    }
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (app.login != null) refresh();
+    }
+    private void theme(boolean viewer) {
+        dark = viewer || (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        bg = viewer ? 0xff090d14 : dark ? 0xff10151f : 0xfff3f6fb;
+        card = dark ? 0xff1c2534 : Color.WHITE;
+        primary = dark ? 0xfff0f5ff : 0xff142239;
+        muted = dark ? 0xffaab9d0 : 0xff52647c;
+        accent = dark ? 0xff8bbfff : 0xff115acd;
+        soft = dark ? 0xff20395a : 0xffe3edff;
+        border = dark ? 0xff324157 : 0xffdbe4f1;
+        positive = dark ? 0xff53dfba : 0xff087c65;
+        danger = dark ? 0xffffa6a6 : 0xffbc253e;
+        root.setBackgroundColor(bg);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) controller.setSystemBarsAppearance(dark ? 0 : flags,flags);
+        }
+    }
+    private int dp(int value) { return Math.round(getResources().getDisplayMetrics().density*value); }
+    private GradientDrawable fill(int color,int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+    private LinearLayout stack(boolean row) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (row) box.setGravity(Gravity.CENTER_VERTICAL);
+        return box;
+    }
+    private <T extends View> T add(LinearLayout parent,T child,int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(MATCH,WRAP);
+        params.topMargin = dp(top);
+        parent.addView(child,params);
+        return child;
+    }
+    private TextView text(String title,int sp,int color,boolean bold) {
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextSize(sp);
+        label.setTextColor(color);
+        label.setLineSpacing(dp(2),1f);
+        if (bold) label.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        return label;
+    }
+    private Button action(String title, int background, int color, Runnable command) {
+        Button b = new Button(this,null,android.R.attr.borderlessButtonStyle);
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTextColor(color);
+        b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        b.setMinimumWidth(0);
+        b.setMinWidth(0);
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
+        b.setPadding(dp(14),dp(9),dp(14),dp(9));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x309bbcff),
+                fill(background,15),null));
+        b.setOnClickListener(v->command.run());
+        b.setFilterTouchesWhenObscured(true);
+        return b;
+    }
+    private Button call(String label,Runnable command) { return action(label,0xff1261de,Color.WHITE,command); }
+    private LinearLayout panel() {
+        LinearLayout box = stack(false);
+        box.setPadding(dp(18),dp(19),dp(18),dp(18));
+        box.setBackground(fill(card,22));
+        return box;
+    }
+    private void scaffold(boolean login) {
+        theme(false);
+        root.removeAllViews();
+        screen = null;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        FrameLayout layer = new FrameLayout(this);
+        scroll.addView(layer,new ScrollView.LayoutParams(MATCH,WRAP));
+        page = stack(false);
+        page.setGravity(login ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+        page.setPadding(dp(20),dp(22),dp(20),dp(30));
+        int w = Math.min(getResources().getDisplayMetrics().widthPixels,dp(login ? 488 : 620));
+        layer.addView(page,new FrameLayout.LayoutParams(w,login ? MATCH : WRAP,Gravity.CENTER_HORIZONTAL));
+        root.addView(scroll,new FrameLayout.LayoutParams(MATCH,MATCH));
+    }
+    private void brand(boolean account) {
+        LinearLayout heading = add(page,stack(true),0);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_app);
+        heading.addView(icon,dp(38),dp(38));
+        TextView name = text("SoSoRemote",19,primary,true);
+        name.setPadding(dp(10),0,0,0);
+        heading.addView(name,new LinearLayout.LayoutParams(0,WRAP,1));
+        if (account) heading.addView(action("账号",card,accent,this::account),WRAP,WRAP);
+    }
+    private EditText field(String hint,int type) {
+        EditText entry = new EditText(this);
+        entry.setHint(hint);
+        entry.setTextColor(primary);
+        entry.setHintTextColor(muted);
+        entry.setTextSize(16);
+        entry.setSingleLine(true);
+        entry.setInputType(type);
+        entry.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        entry.setPadding(dp(14),dp(15),dp(14),dp(15));
+        GradientDrawable background = fill(card,14);
+        background.setStroke(dp(1),border);
+        entry.setBackground(background);
+        return entry;
+    }
+    private void showLogin(boolean register) {
+        registering = register;
+        String previous = user == null ? "" : user.getText().toString();
+        editingLogin = true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        scaffold(true);
+        brand(false);
+        add(page,text(register ? "创建账号" : "手机协助",31,primary,true),28);
+        add(page,text("手机和平板登录同一账号，选择设备即可发起协助。",15,muted,false),7);
+        int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        user = add(page,field("用户名",type),24);
+        user.setText(previous);
+        user.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
+        password = add(page,field("密码",InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD),12);
+        password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
+        invitation = register ? add(page,field("邀请码",type),12) : null;
+        EditText finalField = register ? invitation : password;
+        finalField.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        finalField.setOnEditorActionListener((v,id,event)->{ if (id == EditorInfo.IME_ACTION_DONE) { authenticate(); return true; } return false; });
+        error = add(page,text(app.notice == null ? "" : app.notice,14,danger,false),9);
+        submit = add(page,call(register ? "注册并登录":"登录",this::authenticate),6);
+        submit.setEnabled(!app.authenticating);
+        add(page,action(register ? "已有账号，返回登录":"使用邀请码注册",Color.TRANSPARENT,accent,
+                ()->{ if (!app.authenticating) showLogin(!register); }),9);
+    }
+    private void authenticate() {
+        if (app.authenticating) return;
+        String name = user.getText().toString().trim(), secret = password.getText().toString();
+        String code = invitation == null ? "" : invitation.getText().toString().trim();
+        if (name.isEmpty() || secret.isEmpty() || (registering && code.isEmpty())) {
+            error.setText(registering ? "请输入用户名、密码和邀请码" : "请输入用户名和密码"); return;
+        }
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(password.getWindowToken(),0);
+        submit.setText("正在连接…");
+        submit.setEnabled(false);
+        error.setText("");
+        app.signIn(registering,name,secret,code);
+    }
+    @Override public void loginResult(String message) {
+        if (message == null) return;
+        submit.setEnabled(true);
+        submit.setText(registering ? "注册并登录":"登录");
+        error.setText(message);
+    }
+    @Override public void refresh() {
+        if (isFinishing() || isDestroyed()) return;
+        if (app.login == null) {
+            if (dialog != null) dialog.dismiss();
+            if (!editingLogin) showLogin(false);
+            else if (!app.authenticating && !submit.isEnabled()) loginResult("请重新登录");
+            return;
+        }
+        if (editingLogin) {
+            editingLogin = false;
+            password.setText("");
+            user = null;
+            password = null;
+            invitation = null;
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (last != app.state) {
+            if (dialog != null) dialog.dismiss();
+            last = app.state;
+        }
+        boolean awake = app.state == SoSoRemote.State.HOST || app.state == SoSoRemote.State.VIEWER;
+        if (awake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (app.state == SoSoRemote.State.VIEWER) { viewer(); return; }
+        scaffold(false);
+        brand(app.state == SoSoRemote.State.IDLE);
+        if (app.state == SoSoRemote.State.IDLE) home();
+        else session();
+    }
+
+    private void account() {
+        String[] options = {"修改本机名称",TouchAccess.enabled() ? "点按与滑动权限 · 已开启":"点按与滑动权限", "退出登录"};
+        dialog = new AlertDialog.Builder(this).setTitle(app.login.user).setItems(options,(d,i)->{
+            if (i==0) {
+                EditText input = field("本机名称",InputType.TYPE_CLASS_TEXT);
+                input.setText(app.localName);
+                input.selectAll();
+                dialog = new AlertDialog.Builder(this).setTitle("修改本机名称").setView(input)
+                        .setPositiveButton("保存",(sheet,which)->{
+                            String name = input.getText().toString().trim();
+                            if (!name.isEmpty() && name.length() <= 80) app.rename(name);
+                        }).setNegativeButton("取消",null).show();
+            } else if (i==1) explain();
+            else {
+                dialog = new AlertDialog.Builder(this).setTitle("退出此设备？")
+                        .setMessage("将清除本机的登录信息，并尝试从账号中移除本机。")
+                        .setPositiveButton("退出登录",(sheet,which)->app.signOut(false)).setNegativeButton("取消",null).show();
+            }
+        }).setNegativeButton("完成",null).show();
+    }
+    private void home() {
+        add(page,text("手机协助",30,primary,true),23);
+        String own = "本机  " + app.localName + "  ·  " + app.login.device.toString().substring(0,6).toUpperCase(java.util.Locale.ROOT);
+        add(page,text(own,14,muted,false),5);
+        if (app.notice != null) {
+            TextView message = add(page,text(app.notice,14,accent,true),13);
+            message.setBackground(fill(soft,13));
+            message.setPadding(dp(14),dp(12),dp(14),dp(12));
+            message.setOnClickListener(v->{ app.notice = null; app.connect(); refresh(); });
+        }
+        add(page,text(app.ready ? "在线设备  "+app.phones.size() : "正在连接互联网…",15,app.ready ? positive : muted,true),22);
+        for (SoSoRemote.Peer p : app.phones) {
+            LinearLayout box = add(page,panel(),11);
+            LinearLayout top = add(box,stack(true),0);
+            PhoneArt art = new PhoneArt(this,p.android(),p.platform().equals("iPad"));
+            top.addView(art,dp(58),dp(58));
+            LinearLayout info = stack(false);
+            info.setPadding(dp(14),0,0,0);
+            top.addView(info,new LinearLayout.LayoutParams(0,WRAP,1));
+            TextView title = add(info,text(p.name(),19,primary,true),0);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            add(info,text(p.label()+"  ·  "+p.code(),14,muted,false),4);
+            if (p.busy()) { add(box,text("协助中，稍后再试",14,muted,false),14); continue; }
+            LinearLayout actions = add(box,stack(true),16);
+            Button view = action("查看屏幕",soft,accent,()->app.request(p,false));
+            view.setContentDescription("查看屏幕 "+p.name());
+            actions.addView(view,new LinearLayout.LayoutParams(0,WRAP,1));
+            if (p.android()) {
+                Button operate = call("请求操作",()->app.request(p,true));
+                operate.setContentDescription("请求操作 "+p.name());
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,WRAP,1);
+                params.leftMargin = dp(10);
+                actions.addView(operate,params);
+            } else add(box,text("Apple 设备可共享屏幕，由对方操作。",13,muted,false),12);
+        }
+        if (app.phones.isEmpty()) {
+            LinearLayout guide = add(page,panel(),12);
+            add(guide,text("在另一台手机上打开 SoSoRemote",18,primary,true),0);
+            add(guide,text("登录同一账号并保持应用打开。对方确认后，你就可以查看屏幕，或请求操作 Android 设备。",15,muted,false),10);
+        }
+        add(page,text("对方确认后优先公网直连，双方可见公网地址。直连不通会自动使用加密中继。",13,muted,false),18);
+    }
+
+    private void session() {
+        boolean incoming = app.state == SoSoRemote.State.INCOMING;
+        boolean waitingForPeer = app.state == SoSoRemote.State.WAITING;
+        boolean active = app.state == SoSoRemote.State.HOST;
+        String title = incoming ? "收到协助请求" : waitingForPeer ? "等待对方确认" : active ? "正在共享屏幕" : "准备共享屏幕";
+        add(page,text(title,28,primary,true),30);
+        LinearLayout box = add(page,panel(),19);
+        add(box,text(app.peer.name(),22,primary,true),0);
+        add(box,text(app.peer.label()+"  ·  "+app.peer.code(),14,muted,false),5);
+        if (incoming) {
+            add(box,text(app.control ? "对方想查看你的屏幕，并在本机点按和滑动。" :
+                    "对方想查看你的屏幕，无法在本机操作。",17,primary,true),18);
+            add(box,text("请核对设备名称和编号，先关闭敏感页面。系统设置和本应用不可远程操作，可通过通知随时停止。",14,muted,false),12);
+            if (app.control) {
+                if (TouchAccess.enabled()) add(box,call("允许本次操作",()->allow(true)),18);
+                else {
+                    add(box,call("了解并开启点按权限",this::explain),18);
+                    add(box,text("首次操作需在系统中授权，返回后仍需你确认。",13,muted,false),8);
+                }
+            }
+            add(box,action("仅共享画面",soft,accent,()->allow(false)),12);
+            add(page,action("拒绝",card,danger,()->app.end("已拒绝请求")),16);
+        } else if (waitingForPeer) {
+            add(box,text(app.control ? "已请求点按和滑动。对方也可以只允许查看。" : "已请求查看对方的屏幕。",16,muted,false),18);
+            add(page,action("取消请求",card,danger,()->app.end("已取消请求")),16);
+        } else {
+            add(box,text(app.control ? "允许点按和滑动" : "仅观看",17,active ? positive : primary,true),20);
+            add(box,text(active ? "切换应用后继续共享。请避免显示密码、支付页面或敏感通知。锁屏或点击通知中的「停止共享」即可结束。" :
+                    "请在系统窗口确认本次屏幕共享。",15,muted,false),13);
+            add(page,action("停止共享",0xffc22945,Color.WHITE,()->app.end("已停止共享")),16);
+        }
+        add(page,text("本次协助最长 15 分钟。公网直连时，双方可见彼此的公网地址。",13,muted,false),18);
+    }
+
+    private void explain() {
+        dialog = new AlertDialog.Builder(this).setTitle("授权远程点按和滑动")
+                .setMessage("只有你在本机同意当次操作并开始共享后，对方才能点按和滑动。辅助功能会在本机判断前台应用名称，以暂停系统设置等敏感界面的操作。不会读取控件文字或保存应用记录。\n\n只需观看可跳过此步骤。要继续，请在系统辅助功能中选择「SoSoRemote · 远程点按与滑动」。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("前往系统设置",(d,which)->{
+                    visitingSettings = true;
+                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                    catch (RuntimeException failure) { visitingSettings = false; app.end("请从系统设置中打开辅助功能"); }
+                }).show();
+    }
+    private void allow(boolean control) {
+        if (app.state != SoSoRemote.State.INCOMING || !app.consent(app.session,control)) return;
+        requested = app.session;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY);
+        } else startProjection();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if (code == NOTIFY) startProjection();
+    }
+    private void startProjection() {
+        if (!app.canShare(requested)) return;
+        if (!ShareService.notificationsAllowed(this)) {
+            app.end("共享时需显示停止按钮，请在系统设置中允许通知");
+            return;
+        }
+        try {
+            MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
+            Intent capture = Build.VERSION.SDK_INT >= 34 && app.control
+                    ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    : manager.createScreenCaptureIntent();
+            startActivityForResult(capture,CAPTURE);
+        } catch (RuntimeException failure) { app.end("系统无法启动屏幕共享"); }
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data) {
+        super.onActivityResult(code,result,data);
+        if (code != CAPTURE || requested == null || !requested.equals(app.session)) return;
+        UUID id = requested;
+        requested = null;
+        if (result != RESULT_OK || data == null || !app.canShare(id)) {
+            app.end("已取消屏幕共享");
+            return;
+        }
+        try {
+            startForegroundService(new Intent(this,ShareService.class).putExtra("session",id.toString()).putExtra("projection",data));
+        } catch (RuntimeException failure) { app.end("无法保持共享，请重新发起"); }
+    }
+    private void viewer() {
+        theme(true);
+        root.removeAllViews();
+        LinearLayout body = stack(false);
+        root.addView(body,new FrameLayout.LayoutParams(MATCH,MATCH));
+        LinearLayout top = add(body,stack(true),0);
+        top.setPadding(dp(16),dp(6),dp(10),dp(6));
+        LinearLayout identity = stack(false);
+        top.addView(identity,new LinearLayout.LayoutParams(0,WRAP,1));
+        TextView label = add(identity,text(app.peer.name(),17,primary,true),0);
+        label.setMaxLines(1);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        add(identity,text((app.control ? "可操作" : "仅观看") + (app.direct ? "  ·  公网直连" : "  ·  加密中继"),12,app.control ? positive : accent,true),1);
+        top.addView(action("结束",card,danger,()->app.end("本次协助已结束")),WRAP,WRAP);
+        FrameLayout stage = new FrameLayout(this);
+        body.addView(stage,new LinearLayout.LayoutParams(MATCH,0,1));
+        screen = new ScreenView(this,app);
+        stage.addView(screen,MATCH,MATCH);
+        waiting = text("正在接收画面…",16,muted,false);
+        stage.addView(waiting,new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.CENTER));
+        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT) {
+            TextView help = add(body,text(app.control ? "在画面中点按或滑动" : "由对方在设备上操作",14,muted,false),0);
+            help.setPadding(dp(14),dp(12),dp(14),dp(12));
+            help.setGravity(Gravity.CENTER);
+        }
+        if (app.image != null) frame(app.image);
+    }
+    @Override public void frame(SoSoRemote.Image frame) {
+        if (screen == null || app.state != SoSoRemote.State.VIEWER) return;
+        waiting.setVisibility(View.GONE);
+        screen.update(frame);
+    }
+
+    private static final class PhoneArt extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final boolean tablet;
+        PhoneArt(Activity parent,boolean robot,boolean tablet) {
+            super(parent);
+            this.tablet = tablet;
+            GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    robot ? new int[]{0xff36bea6,0xff047382} : new int[]{0xff6caaff,0xff4a54c7});
+            background.setCornerRadius(parent.getResources().getDisplayMetrics().density*17);
+            setBackground(background);
+        }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            c.scale(getWidth()/58f,getHeight()/58f);
+            paint.setColor(Color.WHITE);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(2.4f);
+            c.drawRoundRect(tablet ? 16 : 19,12,tablet ? 42 : 39,46,4,4,paint);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            c.drawLine(26,41.8f,32,41.8f,paint);
+        }
+    }
+}

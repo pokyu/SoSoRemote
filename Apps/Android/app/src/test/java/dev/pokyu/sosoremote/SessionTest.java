@@ -1,0 +1,141 @@
+package dev.pokyu.sosoremote;
+
+import org.junit.Test;
+
+import java.security.GeneralSecurityException;
+import java.util.UUID;
+
+import static org.junit.Assert.*;
+
+public final class SessionTest {
+    private static TouchPolicy.Touch drag(int rev, long frame) {
+        return new TouchPolicy.Touch(0.25f,0.31f,0.9f,0.46f,230,rev,frame);
+    }
+    @Test public void touchNeedsVisibleRecentFrameOfCurrentWindow() throws Exception {
+        TouchPolicy gate = new TouchPolicy();
+        gate.reset(1);
+        assertFalse(gate.allowed(drag(1,2),1000));
+        gate.delivered(2,1,950);
+        assertFalse(gate.allowed(drag(1,2),900));
+        assertFalse(gate.allowed(drag(2,2),1000));
+        assertFalse(gate.allowed(drag(1,3),1000));
+        assertTrue(gate.allowed(TouchPolicy.Touch.decode(drag(1,2).encode()),1000));
+        assertFalse(gate.allowed(drag(1,2),1010));
+        assertFalse(gate.allowed(drag(1,2),950+TouchPolicy.MAX_AGE_MS+1));
+        gate.reset(2);
+        gate.delivered(3,1,4000);
+        assertFalse(gate.allowed(drag(1,2),4001));
+        assertFalse(gate.allowed(drag(1,3),4001));
+        gate.delivered(4,2,4000);
+        assertTrue(gate.allowed(drag(2,4),4010));
+        gate.reset(0);
+        assertFalse(gate.allowed(drag(2,4),4100));
+    }
+    @Test public void refuseUnsafeGesturesAndPermissionScreens() {
+        for (float invalid : new float[]{Float.NaN,-0.01f,1.05f,Float.POSITIVE_INFINITY}) {
+            assertFalse(new TouchPolicy.Touch(invalid,0,0,0,60,1,1).valid());
+            assertFalse(new TouchPolicy.Touch(0,0,0,invalid,60,1,1).valid());
+        }
+        assertFalse(new TouchPolicy.Touch(0,0,1,1,5000,1,1).valid());
+        assertFalse(new TouchPolicy.Touch(0,0,1,1,-1,1,1).valid());
+        assertTrue(TouchPolicy.sensitive("com.android.systemui"));
+        assertTrue(TouchPolicy.sensitive("com.android.settings"));
+        assertTrue(TouchPolicy.sensitive("com.google.android.permissioncontroller"));
+        assertTrue(TouchPolicy.sensitive(null));
+        assertFalse(TouchPolicy.sensitive("com.android.deskclock"));
+    }
+    @Test public void capBacklogAndRecoverFromStalledViewer() {
+        FramePacer sender = new FramePacer();
+        assertTrue(sender.available(0));
+        sender.sent(1,0,true);
+        assertFalse(sender.available(40));
+        assertFalse(sender.available(2000));
+        assertEquals(-1,sender.acknowledged(10,2001));
+        assertEquals(0,sender.base());
+        assertFalse(sender.available(2100));
+        assertEquals(2140,sender.acknowledged(1,2140));
+        assertEquals(1,sender.base());
+        assertTrue(sender.dimension() < 760);
+        assertTrue(sender.available(2200));
+        sender.sent(2,2200,false);
+        assertTrue(sender.available(2250));
+        assertEquals(-1,sender.acknowledged(2,3000));
+        assertEquals(1,sender.base());
+        sender.sent(3,3500,true);
+        assertFalse(sender.available(5600));
+        assertTrue(sender.available(10001));
+        assertEquals(0,sender.base());
+        assertEquals(-1,sender.acknowledged(3,10003));
+    }
+    @Test public void compareUnalignedScreenEdgesAndPreventInvalidCrop() {
+        int w=243,h=413;
+        int[] original = new int[w*h], state = new int[w*h];
+        assertNull(FrameRegion.changes(original,state,w,h));
+        state[w*h-1] = 10;
+        FrameRegion area = FrameRegion.changes(original,state,w,h);
+        assertEquals(new FrameRegion(240,400,3,13),area);
+        state[98*w+37] = 12;
+        assertEquals(new FrameRegion(32,96,211,317),FrameRegion.changes(original,state,w,h));
+        assertTrue(area.inside(w,h));
+        assertFalse(area.inside(w-1,h));
+        assertFalse(new FrameRegion(Integer.MAX_VALUE,0,8,8).inside(w,h));
+        assertFalse(new FrameRegion(0,0,0,5).inside(w,h));
+    }
+    @Test public void invitationsBindRolesAndMode() throws Exception {
+        AssistCipher.Offer viewer = new AssistCipher.Offer(), host = new AssistCipher.Offer();
+        UUID id = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID();
+        AssistCipher source = new AssistCipher(host,viewer.publicKey(),id,a,b,"control",true);
+        AssistCipher target = new AssistCipher(viewer,host.publicKey(),id,a,b,"control",false);
+        byte[] plain = {1,2,3};
+        byte[] first = source.seal(plain);
+        assertThrows(GeneralSecurityException.class,()->source.open(first));
+        assertThrows(GeneralSecurityException.class,()->new AssistCipher(viewer,host.publicKey(),id,b,a,"control",false).open(first));
+        AssistCipher guest = new AssistCipher(viewer,host.publicKey(),id,a,b,"view",false);
+        assertThrows(GeneralSecurityException.class,()->guest.open(first));
+        assertThrows(GeneralSecurityException.class,()->guest.seal(plain));
+        assertArrayEquals(plain,target.open(first));
+        assertThrows(GeneralSecurityException.class,()->target.open(first));
+        assertThrows(GeneralSecurityException.class,()->target.seal(new byte[2048]));
+        assertArrayEquals(plain,source.open(target.seal(plain)));
+    }
+
+    @Test public void rejectLanAndInvalidDiscoveryReplies() {
+        byte[] tx = new byte[12];
+        byte[] packet = java.nio.ByteBuffer.allocate(32).putInt(0x0101000c).putInt(0x2112a442)
+                .put(tx).putInt(0x00200008).putInt(0x00010bb8 ^ 0x2112).putInt(0x08080808 ^ 0x2112a442).array();
+        assertEquals(new PublicMapping(0x08080808,3000),PublicMapping.response(tx,packet,32));
+        assertNull(PublicMapping.response(tx,packet,31));
+        packet[8] = 1;
+        assertNull(PublicMapping.response(tx,packet,32));
+        for (int ip : new int[]{0,0x7f000001,0xa9fe0102,0xc0a80001,0x0a000005,0xac100101,
+                0x64400102,0xcb007113,0xe0000011,0xffffffff})
+            assertNull(PublicMapping.read(new PublicMapping(ip,3000).bytes()));
+        assertFalse(new PublicMapping(0x08080808,443).valid());
+    }
+
+    @Test public void reassembleSignedFragmentsOnceAndBindDirection() throws Exception {
+        AssistCipher.Offer viewer = new AssistCipher.Offer(), host = new AssistCipher.Offer();
+        UUID id = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID();
+        AssistCipher source = new AssistCipher(host,viewer.publicKey(),id,a,b,"view",true);
+        AssistCipher target = new AssistCipher(viewer,host.publicKey(),id,a,b,"view",false);
+        byte[] candidate = new PublicMapping(0x08080808,3000).bytes();
+        String sealed = source.datagrams.sealHint(candidate);
+        assertEquals(48,sealed.length());
+        assertArrayEquals(candidate,target.datagrams.openHint(sealed));
+        assertThrows(GeneralSecurityException.class,()->source.datagrams.openHint(sealed));
+        DatagramRecords receiver = new DatagramRecords(AssistCipher.FRAME_LIMIT);
+        byte[] frame = source.seal(new byte[2300]);
+        for (int i : new int[]{2,0,2,1,0}) {
+            byte[] datagram = source.datagrams.sign(DatagramRecords.chunk(frame,1,i));
+            assertTrue(target.datagrams.verified(datagram,datagram.length));
+            assertFalse(source.datagrams.verified(datagram,datagram.length));
+            byte[] result = receiver.add(datagram,datagram.length);
+            if (i == 1) assertArrayEquals(frame,result);
+            else assertNull(result);
+            datagram[15] ^= 1;
+            assertFalse(target.datagrams.verified(datagram,datagram.length));
+        }
+        byte[] oversized = source.datagrams.sign(DatagramRecords.chunk(frame,2,0));
+        assertNull(new DatagramRecords(2048).add(oversized,oversized.length));
+    }
+}

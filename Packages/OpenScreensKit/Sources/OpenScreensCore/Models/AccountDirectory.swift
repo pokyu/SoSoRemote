@@ -4,6 +4,11 @@ import Foundation
 public struct AccountDevice: Codable, Equatable, Identifiable, Sendable {
     public enum Platform: String, Codable, Sendable { case mac, iPhone, iPad }
     public enum RelayStatus: String, Sendable { case ready, busy, off, unsupported }
+    // Older directories encode all non-Apple handsets under the iPhone
+    // compatibility value. The optional kind is presentation-only.
+    public private(set) var deviceKind: String? = nil
+    public var isAndroid: Bool { platform == .iPhone && deviceKind == "android" }
+    public var platformName: String { isAndroid ? "Android" : (platform == .mac ? "Mac" : platform.rawValue) }
     public private(set) var relayHint: String? = nil
     public var relayStatus: RelayStatus? {
         guard platform == .mac, let relayHint else { return nil }
@@ -13,7 +18,7 @@ public struct AccountDevice: Codable, Equatable, Identifiable, Sendable {
     // Decode the hint as a string so future network types cannot break login.
     public private(set) var networkHint: String? = nil
     private enum CodingKeys: String, CodingKey {
-        case id, name, platform, canHost, onlineUntil, lastSeenAt, pictureKey
+        case id, name, platform, canHost, onlineUntil, lastSeenAt, pictureKey, deviceKind
         case networkHint = "network"
         case relayHint = "relayStatus"
     }

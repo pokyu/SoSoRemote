@@ -1192,11 +1192,11 @@ struct AccountPanel: View {
                                         let online = account.directory?.isOnline(device, at: time.date) == true
                                         HStack {
                                             Image(systemName: device.platform == .mac ? "desktopcomputer" :
-                                                  device.platform == .iPad ? "ipad" : "iphone")
+                                                  device.isAndroid ? "rectangle.portrait" : device.platform == .iPad ? "ipad" : "iphone")
                                                 .frame(width: 28)
                                             VStack(alignment: .leading) {
                                                 Text(device.name).font(.headline).lineLimit(2).truncationMode(.middle)
-                                                Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.displayCode)
+                                                Text((account.statusUnconfirmed ? "状态待确认" : (online ? "在线" : "离线")) + " · " + device.platformName + " · " + device.displayCode)
                                                     .foregroundStyle(.secondary).font(.caption)
                                                     .monospacedDigit()
                                                 if DirectoryClient.internetOnly, online, !account.statusUnconfirmed, device.id != login.session.deviceID,
