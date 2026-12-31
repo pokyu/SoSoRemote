@@ -210,7 +210,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     requireValue(body && typeof body === 'object' && !Array.isArray(body))
     if (route === 'GET /v1/status') {
       query('SELECT 1 FROM accounts LIMIT 1').get()
-      return { service: 'SoSoRemote-Directory', api: 1, registration, relay: Boolean(relay), assistVersion: assist ? 1 : undefined }
+      return { service: 'SoSoRemote-Directory', api: 1, registration, relay: Boolean(relay), assistVersion: assist ? 1 : undefined, macViewer: assist ? true : undefined }
     }
     let now = clock()
     if (['POST /v1/register', 'POST /v1/login'].includes(route)) {
@@ -496,7 +496,7 @@ export function directory(file, clock = Date.now, tls, registration = tls ? 'inv
     // The bridge never holds a directory credential. Revocation deletes a
     // device row, and a fresh login always gets a different random device ID.
     const peer = 'SELECT d.id,d.owner,d.name,coalesce(k.kind,d.platform) AS platform ' +
-      'FROM devices d LEFT JOIN mobile_kinds k ON k.device=d.id WHERE d.platform<>\'mac\' AND d.expires>? AND '
+      'FROM devices d LEFT JOIN mobile_kinds k ON k.device=d.id WHERE d.expires>? AND '
     const identify = query(peer + 'd.token=?')
     const member = query(peer + 'd.id=? AND d.owner=?')
     assist.bind(header => {

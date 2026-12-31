@@ -2,6 +2,9 @@ import {randomBytes,randomUUID} from 'node:crypto'
 import {WebSocketServer,WebSocket} from 'ws'
 
 const frameLimit = 512 * 1024
+// macOS is an initiator only. Older phone clients reject the entire
+// roster if a desktop appears, and cannot decode a desktop invitation.
+const isPhone = device => ['android','iPhone','iPad'].includes(device.platform)
 const brief = ({id,name,platform}) => ({id,name,platform})
 function publicKey(value) {
   if (typeof value !== 'string' || value.length !== 88) return false
@@ -25,8 +28,12 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
   function roster(owner) {
     if (stopped) return
     const group = Array.from(online.values()).filter(c => c.device.owner === owner)
-    const peers = group.map(({device}) => ({...brief(device),busy:busy.has(device.id)}))
-    for (const c of group) send(c,{type:'roster',peers:peers.filter(p => p.id !== c.device.id)})
+    const phones = group.filter(c => isPhone(c.device))
+    const peers = phones.map(({device}) => ({...brief(device),busy:busy.has(device.id)}))
+    const targets = peers.map((p,i) => ({...p,acceptsMac:phones[i].macViewer}))
+    for (const c of group) {
+      send(c,{type:'roster',peers:c.device.platform === 'mac' ? targets : peers.filter(p => p.id !== c.device.id)})
+    }
   }
   function finish(s, reason) {
     if (!s || busy.get(s.viewer.id) !== s) return
@@ -82,12 +89,14 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
   }
   function invite(c, msg) {
     const viewer = c.device
-    const host = online.get(msg.target)?.device
+    const target = online.get(msg.target)
+    const host = target?.device
     const fail = reason => send(c,{type:'unavailable',reason})
-    if (!host || host.id === viewer.id || host.owner !== viewer.owner || !member(host) ||
+    if (!host || !isPhone(host) || host.id === viewer.id || host.owner !== viewer.owner || !member(host) ||
         !publicKey(msg.key) || (msg.mode !== 'view' && !(msg.mode === 'control' && host.platform === 'android'))) {
       return fail('offline')
     }
+    if (viewer.platform === 'mac' && !target.macViewer) return fail('upgrade')
     if (busy.has(viewer.id) || busy.has(host.id)) return fail('busy')
     const now = clock()
     const recent = (invites.get(viewer.id) ?? []).filter(t => now - t < 60000)
@@ -186,8 +195,8 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     if (peer.ws.bufferedAmount > (viewer ? 8192 : 131072)) return
     peer.ws.send(data,{binary:true})
   }
-  function attach(ws, device, broadcast) {
-    const c = {ws,device,broadcast:!!broadcast,last:clock(),window:clock(),count:0}
+  function attach(ws, device, broadcast, macViewer) {
+    const c = {ws,device,macViewer,broadcast:!!broadcast,last:clock(),window:clock(),count:0}
     ws.on('error',()=>ws.terminate())
     ws.on('close',()=>detach(c,'disconnected'))
     ws.on('pong',()=>{ c.last = clock() })
@@ -214,6 +223,9 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
       online.set(device.id,c)
       const s = busy.get(device.id)
       if (s && s.host.id === device.id && valid(s)) {
+        // A replacement connection may be an older build. Never redeliver
+        // a Mac request or broadcast status to an incompatible host.
+        if (s.viewer.platform === 'mac' && !c.macViewer) return finish(s,'upgrade')
         if (!s.active && s.inSettings) {
           delete s.inSettings
           incoming(c,s)
@@ -256,8 +268,11 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
       const s = ticket ? tickets.get(ticket) : undefined
       if (ticket && (!s || !valid(s) || s.extension || s.active)) return reject()
       const device = ticket ? s.host : authenticate(header)
-      if (!device) return reject()
-      server.handleUpgrade(req,socket,head,ws=>attach(ws,device,s))
+      const macViewer = req.headers['x-sosoremote-assist'] === 'mac-viewer'
+      // The capability only signals wire compatibility. The authenticated
+      // directory entry decides the role, never a field from the client.
+      if (!device || (!isPhone(device) && !(device.platform === 'mac' && macViewer && !ticket))) return reject()
+      server.handleUpgrade(req,socket,head,ws=>attach(ws,device,s,macViewer))
     },
     close() {
       stopped = true
