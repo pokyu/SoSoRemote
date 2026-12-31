@@ -25,57 +25,66 @@ struct InternetSignIn: View {
     }
 
     var body: some View {
-        GeometryReader { bounds in
-            ScrollView {
-                VStack(spacing: 24) {
-                    VStack(spacing: 12) {
-                        Image(systemName: "macbook.and.iphone")
-                            .font(.system(size: 38, weight: .medium)).foregroundStyle(.white)
-                            .frame(width: 80, height: 80)
-                            .background(LinearGradient(colors: [.cyan, .blue], startPoint: .topLeading,
-                                                       endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 21))
-                            .shadow(color: .blue.opacity(0.18), radius: 10, y: 5)
-                            .accessibilityHidden(true)
-                        Text("SoSoRemote").font(.largeTitle.bold())
-                        Text(register ? "只需注册一次，其他设备用同一账号登录" : "登录同一账号，随时连接你的 Mac")
-                            .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    if account.needsServiceChange {
-                        VStack(spacing: 14) {
-                            Text(account.needsNewIdentity ? "请重新登录一次" : "旧版登录属于其他服务").font(.headline)
-                            Text(account.needsNewIdentity
-                                 ? "旧版保存的设备身份与本版不兼容。请清除本机旧登录，再用原账号登录并检查远控设置。"
-                                 : "请先清除这台设备上的旧登录，再登录当前服务。旧账号和其他设备将保留。")
-                            Button("清除本机旧登录") { confirmChange = true }
-                                .buttonStyle(.bordered)
-                                .confirmationDialog("清除这台设备上的旧登录？", isPresented: $confirmChange) {
-                                    Button("清除旧登录", role: .destructive) { account.forgetPreviousService() }
-                                }
-                        }
-                    } else if DirectoryClient.internetPreset == nil {
-                        Text("安装包缺少服务地址，请重新安装互联网版。")
-                    } else {
-                        credentials
-                    }
-                    if let message = account.message {
-                        Label(message, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: 356)
-                .padding(.horizontal, 24).padding(.vertical, 28)
-                .frame(maxWidth: .infinity, minHeight: bounds.size.height)
-            }
+        Group {
             #if os(iOS)
-            .scrollDismissesKeyboard(.interactively)
+            MobileWelcome(register:register) {
+                VStack(spacing:16) { access }
+            }
+            #else
+            GeometryReader { bounds in
+                ScrollView {
+                    VStack(spacing: 24) {
+                        VStack(spacing: 12) {
+                            Image(systemName: "macbook.and.iphone")
+                                .font(.system(size: 38, weight: .medium)).foregroundStyle(.white)
+                                .frame(width: 80, height: 80)
+                                .background(LinearGradient(colors: [.cyan, .blue], startPoint: .topLeading,
+                                                           endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 21))
+                                .shadow(color: .blue.opacity(0.18), radius: 10, y: 5)
+                                .accessibilityHidden(true)
+                            Text("SoSoRemote").font(.largeTitle.bold())
+                            Text(register ? "只需注册一次，其他设备用同一账号登录" : "登录同一账号，随时连接你的 Mac")
+                                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        access
+                    }
+                    .frame(maxWidth: 356)
+                    .padding(.horizontal, 24).padding(.vertical, 28)
+                    .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+                }
+            }
+            .background(Color.blue.opacity(0.025))
             #endif
         }
-        .background(Color.blue.opacity(0.025))
         .task(id: check) {
             guard register, let endpoint = DirectoryClient.internetPreset else { return }
             let result = try? await DirectoryClient(endpoint: endpoint).checkService()
             guard register, !Task.isCancelled else { return }
             policy = result?.registration
             probing = false
+        }
+    }
+
+    @ViewBuilder private var access: some View {
+        if account.needsServiceChange {
+            VStack(spacing: 14) {
+                Text(account.needsNewIdentity ? "请重新登录一次" : "旧版登录属于其他服务").font(.headline)
+                Text(account.needsNewIdentity
+                     ? "旧版保存的设备身份与本版不兼容。请清除本机旧登录，再用原账号登录并检查远控设置。"
+                     : "请先清除这台设备上的旧登录，再登录当前服务。旧账号和其他设备将保留。")
+                Button("清除本机旧登录") { confirmChange = true }
+                    .buttonStyle(.bordered)
+                    .confirmationDialog("清除这台设备上的旧登录？", isPresented: $confirmChange) {
+                        Button("清除旧登录", role: .destructive) { account.forgetPreviousService() }
+                    }
+            }
+        } else if DirectoryClient.internetPreset == nil {
+            Text("安装包缺少服务地址，请重新安装互联网版。")
+        } else {
+            credentials
+        }
+        if let message = account.message {
+            Label(message, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -87,15 +96,24 @@ struct InternetSignIn: View {
                         .textContentType(.username).focused($focus, equals: .name)
                         .submitLabel(.next).onSubmit { focus = .password }
                         .accessibilityIdentifier("internet.username")
+                        #if os(iOS)
+                        .modifier(MobileLoginField(symbol:"person",focused:focus == .name))
+                        #endif
                     SecureField("密码", text: $password)
                         .textContentType(register ? .newPassword : .password).focused($focus, equals: .password)
                         .submitLabel(needsCode ? .next : .go)
                         .onSubmit { if needsCode { focus = .invitation } else { submit() } }
                         .accessibilityIdentifier("internet.password")
+                        #if os(iOS)
+                        .modifier(MobileLoginField(symbol:"lock",focused:focus == .password))
+                        #endif
                     if register && !probing && policy != "open" {
                         SecureField(needsCode ? "一次性邀请码" : "邀请码（按需填写）", text: $invitation)
                             .focused($focus, equals: .invitation).submitLabel(.go).onSubmit(submit)
                             .accessibilityIdentifier("internet.invitation")
+                            #if os(iOS)
+                            .modifier(MobileLoginField(symbol:"ticket",focused:focus == .invitation))
+                            #endif
                     }
                 }
                 .textFieldStyle(.roundedBorder).controlSize(.large).autocorrectionDisabled()
@@ -122,7 +140,13 @@ struct InternetSignIn: View {
                     Text(account.busy ? "请稍候…" : register ? "注册并登录" : "登录")
                         .fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 3)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(!valid)
+                .buttonStyle(.borderedProminent)
+                #if os(iOS)
+                .buttonBorderShape(.roundedRectangle(radius:16)).controlSize(.extraLarge)
+                #else
+                .controlSize(.large)
+                #endif
+                .disabled(!valid)
                 .accessibilityIdentifier("internet.submit")
             }
             Button(register ? "已有账号，直接登录" : "创建账号") {
