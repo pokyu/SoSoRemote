@@ -40,7 +40,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private SoSoRemote app;
     private FrameLayout root;
-    private boolean dark, registering, editingLogin, visitingSettings;
+    private boolean dark, registering, editingLogin, visitingSettings, resumed;
     private int bg, card, primary, muted, accent, soft, positive, danger, border;
     private LinearLayout page;
     private TextView error, waiting;
@@ -56,6 +56,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         app = (SoSoRemote)getApplication();
         root = new FrameLayout(this);
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -73,7 +74,21 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         visitingSettings = false;
         app.resume(this);
     }
+    @Override protected void onPause() {
+        resumed = false;
+        concealScreen();
+        super.onPause();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (app.state == SoSoRemote.State.VIEWER && app.image != null) frame(app.image);
+    }
+    private void concealScreen() {
+        if (screen != null) screen.clear();
+    }
     @Override protected void onStop() {
+        concealScreen();
         if (visitingSettings && app.state == SoSoRemote.State.INCOMING) app.awaitSettings(this);
         else app.pause(this);
         super.onStop();
@@ -261,7 +276,13 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             password = null;
             invitation = null;
         }
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (app.state == SoSoRemote.State.VIEWER && Build.VERSION.SDK_INT < 33)
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (app.state != SoSoRemote.State.VIEWER) {
+            concealScreen();
+            screen = null;
+        }
         if (last != app.state) {
             if (dialog != null) dialog.dismiss();
             last = app.state;
@@ -352,7 +373,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         if (incoming) {
             add(box,text(app.control ? "对方想查看你的屏幕，并在本机点按和滑动。" :
                     "对方想查看你的屏幕，无法在本机操作。",17,primary,true),18);
-            add(box,text("请核对设备名称和编号，先关闭敏感页面。系统设置和本应用不可远程操作，可通过通知随时停止。",14,muted,false),12);
+            add(box,text("请核对设备编号并关闭敏感页面。分屏或无法确认操作窗口时仅观看。可通过通知随时停止。",14,muted,false),12);
             if (app.control) {
                 if (TouchAccess.enabled()) add(box,call("允许本次操作",()->allow(true)),18);
                 else {
@@ -376,7 +397,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
 
     private void explain() {
         dialog = new AlertDialog.Builder(this).setTitle("授权远程点按和滑动")
-                .setMessage("只有你在本机同意当次操作并开始共享后，对方才能点按和滑动。辅助功能会在本机判断前台应用名称，以暂停系统设置等敏感界面的操作。不会读取控件文字或保存应用记录。\n\n只需观看可跳过此步骤。要继续，请在系统辅助功能中选择「SoSoRemote · 远程点按与滑动」。")
+                .setMessage("只有你在本机同意当次操作并开始共享后，对方才能点按和滑动。系统辅助功能需要读取窗口的权限。协助时只在本机核对应用名称、窗口编号、类型和位置，遇到分屏、遮挡或系统设置等界面会暂停操作。不读取控件文字，不记录应用历史。\n\n只需观看可跳过此步骤。要继续，请在系统辅助功能中选择「SoSoRemote · 远程点按与滑动」。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("前往系统设置",(d,which)->{
                     visitingSettings = true;
@@ -450,7 +471,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         if (app.image != null) frame(app.image);
     }
     @Override public void frame(SoSoRemote.Image frame) {
-        if (screen == null || app.state != SoSoRemote.State.VIEWER) return;
+        if (!resumed || screen == null || app.state != SoSoRemote.State.VIEWER) return;
         waiting.setVisibility(View.GONE);
         screen.update(frame);
     }

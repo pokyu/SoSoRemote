@@ -31,6 +31,28 @@ public final class SessionTest {
         gate.reset(0);
         assertFalse(gate.allowed(drag(2,4),4100));
     }
+    @Test public void idleHeartbeatDoesNotRefreshCaptureOrGrantWindowAccess() {
+        TouchPolicy gate = new TouchPolicy();
+        CaptureAge time = new CaptureAge();
+        gate.reset(1);
+        assertTrue(time.needsCapture(1,0));
+        time.observe(1,100);
+        assertFalse(time.needsCapture(1,600));
+        assertTrue(time.needsCapture(1,1070));
+        gate.delivered(15,1,time.captured(1));
+        assertFalse(gate.allowed(drag(1,15),2700));
+        time.observe(1,2750);
+        gate.delivered(16,1,time.captured(1));
+        assertTrue(gate.allowed(drag(1,16),2760));
+        gate.reset(2);
+        gate.delivered(17,2,time.captured(2));
+        assertFalse(gate.allowed(drag(2,17),2770));
+        int restricted = TouchPolicy.VIEW_ONLY | 3;
+        gate.reset(restricted);
+        gate.delivered(18,restricted,2800);
+        assertFalse(gate.allowed(drag(restricted,18),2810));
+        assertFalse(gate.allowed(drag(3,18),2811));
+    }
     @Test public void refuseUnsafeGesturesAndPermissionScreens() {
         for (float invalid : new float[]{Float.NaN,-0.01f,1.05f,Float.POSITIVE_INFINITY}) {
             assertFalse(new TouchPolicy.Touch(invalid,0,0,0,60,1,1).valid());

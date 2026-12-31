@@ -1,10 +1,15 @@
 package dev.pokyu.sosoremote;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Build;
+import android.view.Display;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -15,7 +20,8 @@ import android.view.accessibility.AccessibilityEvent;
  */
 public final class TouchAccess extends AccessibilityService {
     private static TouchAccess instance;
-    private boolean blocked = true;
+    private ShareService session;
+    private int target = -1;
     private boolean dispatching;
 
     static boolean enabled() { return instance != null; }
@@ -25,21 +31,78 @@ public final class TouchAccess extends AccessibilityService {
         ((SoSoRemote)getApplication()).changed();
     }
 
+    // Android requires the window-content capability even for getWindows().
+    // Subscribe to window geometry only during an approved control session.
+    // No application nodes, window titles or view text are read.
+    static boolean begin(ShareService owner) {
+        TouchAccess service = instance;
+        if (service == null || service.session != null) return false;
+        try {
+            AccessibilityServiceInfo info = service.getServiceInfo();
+            if (info == null || (info.getCapabilities() & AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) == 0)
+                return false;
+            service.target = -1;
+            info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            service.setServiceInfo(info);
+            service.session = owner;
+            return true;
+        } catch (RuntimeException failure) { return false; }
+    }
+    static void end(ShareService owner) {
+        TouchAccess service = instance;
+        if (service == null || service.session != owner) return;
+        service.session = null;
+        service.target = -1;
+        try {
+            AccessibilityServiceInfo info = service.getServiceInfo();
+            if (info == null) return;
+            info.flags &= ~AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            service.setServiceInfo(info);
+        } catch (RuntimeException ignored) { /* Session has already been cleared. */ }
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
-        CharSequence app = event.getPackageName();
-        boolean next = TouchPolicy.sensitive(app == null ? null : app.toString());
-        // Any new window invalidates in-flight input addressed to the previous one.
-        if (instance == this) ((SoSoRemote)getApplication()).windowChanged();
-        blocked = next;
+        if (session == null || instance != this) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            CharSequence app = event.getPackageName();
+            target = TouchPolicy.sensitive(app == null ? null : app.toString()) ? -1 : event.getWindowId();
+        } else if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            int changes = event.getWindowChanges();
+            if ((changes & (AccessibilityEvent.WINDOWS_CHANGE_ADDED | AccessibilityEvent.WINDOWS_CHANGE_REMOVED |
+                    AccessibilityEvent.WINDOWS_CHANGE_BOUNDS | AccessibilityEvent.WINDOWS_CHANGE_ACTIVE |
+                    AccessibilityEvent.WINDOWS_CHANGE_FOCUSED | AccessibilityEvent.WINDOWS_CHANGE_LAYER |
+                    AccessibilityEvent.WINDOWS_CHANGE_PIP)) == 0) return;
+            if (event.getWindowId() == target && (changes & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0) target = -1;
+        } else return;
+        session.windowChanged();
+    }
+
+    static boolean allowed(ShareService owner, Rect content) {
+        TouchAccess service = instance;
+        if (service == null || service.session != owner || service.target < 0 || content.isEmpty()) return false;
+        try {
+            Rect bounds = new Rect();
+            int count = 0;
+            for (AccessibilityWindowInfo window : service.getWindows()) {
+                if (Build.VERSION.SDK_INT >= 33 && window.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
+                window.getBoundsInScreen(bounds);
+                if (!Rect.intersects(content,bounds)) continue;
+                if (++count != 1 || window.getId() != service.target ||
+                        window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION ||
+                        !window.isActive() || !window.isFocused() || window.isInPictureInPictureMode() ||
+                        !bounds.contains(content)) return false;
+            }
+            return count == 1;
+        } catch (RuntimeException failure) { return false; }
     }
     @Override public void onInterrupt() {
         // Android interrupts accessibility feedback on ordinary window transitions,
         // including the system capture picker. Only unbinding revokes the service.
-        ((SoSoRemote)getApplication()).windowChanged();
+        if (session != null) session.windowChanged();
     }
     private void disconnected() {
         if (instance != this) return;
+        session = null;
+        target = -1;
         instance = null;
         ((SoSoRemote)getApplication()).controlLost();
     }
@@ -48,8 +111,7 @@ public final class TouchAccess extends AccessibilityService {
 
     static void perform(ShareService owner, TouchPolicy.Touch touch, int width, int height) {
         TouchAccess service = instance;
-        if (service != null && service.blocked) ((SoSoRemote)service.getApplication()).networkEvent("Protected window");
-        if (service == null || service.blocked || service.dispatching ||
+        if (service == null || service.session != owner || service.dispatching ||
                 !owner.confirm(touch, width, height) ||
                 service.getSystemService(KeyguardManager.class).isDeviceLocked() ||
                 !service.getSystemService(PowerManager.class).isInteractive()) return;
@@ -71,7 +133,7 @@ public final class TouchAccess extends AccessibilityService {
         };
         try { service.dispatching = service.dispatchGesture(gesture,callback,null); }
         catch (RuntimeException failure) {
-            service.blocked = true;
+            service.target = -1;
             ((SoSoRemote)service.getApplication()).controlLost();
         }
     }

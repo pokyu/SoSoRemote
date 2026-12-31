@@ -80,7 +80,8 @@ public final class ShareService extends Service {
     private int missed;
     private Image pending;
     private int pendingRevision;
-    private long pendingTime;
+    private long pendingTime, lastRefresh;
+    private final CaptureAge freshness = new CaptureAge();
     private boolean scheduled;
     private final Runnable render = () -> {
         scheduled = false;
@@ -102,6 +103,7 @@ public final class ShareService extends Service {
             if (!stopped && width > 0 && height > 0) configure(width,height);
         }
         @Override public void onCapturedContentVisibilityChanged(boolean shown) {
+            if (visible == shown) return;
             visible = shown;
             windowChanged();
         }
@@ -219,7 +221,9 @@ public final class ShareService extends Service {
         if (stopped || projection == null || width < 1 || height < 1) return;
         try {
             metrics();
-            if (display != null && sourceWidth == width && sourceHeight == height) { windowChanged(); return; }
+            // Reattaching a static surface can redeliver the same geometry.
+            // Do not invalidate the frame the viewer is actively touching.
+            if (display != null && sourceWidth == width && sourceHeight == height) return;
             sourceWidth = width;
             sourceHeight = height;
             double factor = Math.min(1.0,1280.0/Math.max(width,height));
@@ -261,7 +265,12 @@ public final class ShareService extends Service {
     }
     void windowChanged() {
         if (stopped) return;
-        touches.reset(++revision);
+        int version = (revision & (TouchPolicy.VIEW_ONLY-1)) + 1;
+        boolean ready = app != null && app.controls(this) && visible &&
+                sourceWidth == originalWidth && sourceHeight == originalHeight && TouchAccess.allowed(this,content);
+        revision = ready ? version : version | TouchPolicy.VIEW_ONLY;
+        touches.reset(revision);
+        if (app != null) app.networkEvent("New window " + version + " interactive " + ready);
         // Some devices do not emit a frame on a stationary screen. Reattach
         // only the surface, never obtain a new projection behind the prompt.
         if (worker != null && socket != null) {
@@ -273,14 +282,15 @@ public final class ShareService extends Service {
         }
     }
     void touch(TouchPolicy.Touch gesture) {
-        app.networkEvent("Input frame " + gesture.frame() + " revision " + (gesture.revision() == revision)
+        app.networkEvent("Input frame " + gesture.frame() + " revision " + gesture.revision() + "/" + revision
                 + " size " + (sourceWidth == originalWidth && sourceHeight == originalHeight) + " visible " + visible);
         if (!stopped && visible && app.controls(this)) TouchAccess.perform(this,gesture,originalWidth,originalHeight);
     }
     boolean inAppBounds(float x,float y) { return content.contains((int)x,(int)y); }
     boolean confirm(TouchPolicy.Touch gesture, int width, int height) {
         boolean ok = !stopped && visible && app.controls(this) && width == sourceWidth && height == sourceHeight &&
-                rotation == rotation() && touches.allowed(gesture,SystemClock.elapsedRealtime());
+                rotation == rotation() && TouchAccess.allowed(this,content) &&
+                touches.allowed(gesture,SystemClock.elapsedRealtime());
         app.networkEvent("Current frame " + ok);
         return ok;
     }
@@ -323,6 +333,13 @@ public final class ShareService extends Service {
         int rev = revision;
         if (pending != null && pendingRevision != rev) releasePending();
         long now = SystemClock.elapsedRealtime();
+        // A stationary virtual display may stop issuing callbacks. Obtain
+        // another real capture before a human can act on stale pixels.
+        if (pending == null && reference != null && reference.revision() == rev &&
+                TouchPolicy.acceptsInput(rev) && freshness.needsCapture(rev,now) && now-lastRefresh >= 750) {
+            lastRefresh = now;
+            requestFreshFrame(rev);
+        }
         if ((!pathReady && now < startBy) || !pace.available(now) || channel.queueSize() > 128*1024) {
             if (pending != null && !scheduled) {
                 scheduled = true;
@@ -333,11 +350,16 @@ public final class ShareService extends Service {
         try {
             ScreenFrames.Update update = null;
             if (pending != null) {
-                try { update = ScreenFrames.encode(pending,rev,pace,reference); }
+                try {
+                    update = ScreenFrames.encode(pending,rev,pace,reference);
+                    // A matching capture is fresh. Merely sending a heartbeat is not.
+                    freshness.observe(rev,pendingTime);
+                }
                 finally { releasePending(); }
             }
             if (update == null) {
                 if (reference == null || reference.revision() != rev || now-lastSent < 520) return;
+                if (TouchPolicy.acceptsInput(rev) && freshness.needsCapture(rev,now)) return;
                 if (pace.base() == 0) {
                     reference = null;
                     requestFreshFrame(rev);
@@ -357,7 +379,7 @@ public final class ShareService extends Service {
             lastSent = SystemClock.elapsedRealtime();
             latestPacket = update != null ? sealed : null;
             pace.sent(sequence,lastSent,update != null);
-            touches.delivered(sequence,rev,update == null ? now : pendingTime);
+            touches.delivered(sequence,rev,freshness.captured(rev));
             if (sequence <= 3 || sequence%12 == 0) app.networkEvent("Frame sent " + sealed.length);
             missed = 0;
         } catch (Exception failure) {
@@ -377,6 +399,7 @@ public final class ShareService extends Service {
         socket = null;
         crypto = null;
         touches.reset(0);
+        TouchAccess.end(this);
         main.removeCallbacks(safety);
         if (receiverRegistered) { unregisterReceiver(locked); receiverRegistered = false; }
         if (display != null) { display.release(); display = null; }

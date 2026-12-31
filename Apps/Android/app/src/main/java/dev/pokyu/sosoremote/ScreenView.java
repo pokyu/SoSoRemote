@@ -32,6 +32,14 @@ final class ScreenView extends View {
         setBackgroundColor(Color.BLACK);
         setContentDescription(app.control ? "对方屏幕，可点按或滑动" : "对方屏幕，仅观看");
     }
+    void clear() {
+        tracking = false;
+        mark = 0;
+        frame = null;
+        image.setEmpty();
+        removeCallbacks(check);
+        invalidate();
+    }
     void update(SoSoRemote.Image next) {
         if (frame == null || next.revision() != frame.revision() ||
                 next.bitmap().getWidth() != frame.bitmap().getWidth() || next.bitmap().getHeight() != frame.bitmap().getHeight()) {
@@ -64,7 +72,8 @@ final class ScreenView extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (frame != null) canvas.drawBitmap(frame.bitmap(),null,image,pixels);
-        if (app.control && frame != null && SystemClock.elapsedRealtime()-frame.shown() > 1800) {
+        boolean stale = frame != null && SystemClock.elapsedRealtime()-frame.shown() > 1800;
+        if (app.control && frame != null && (stale || !TouchPolicy.acceptsInput(frame.revision()))) {
             float density = getResources().getDisplayMetrics().density;
             dot.setColor(0xdc182638);
             float w = Math.min(getWidth()/2f,102*density), mid = getWidth()/2f;
@@ -72,7 +81,7 @@ final class ScreenView extends View {
             dot.setColor(Color.WHITE);
             dot.setTextSize(13*density);
             dot.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText("正在刷新画面，操作已暂停",mid,32*density,dot);
+            canvas.drawText(stale ? "正在刷新画面，操作已暂停" : "仅观看，请对方打开全屏应用",mid,32*density,dot);
             return;
         }
         float amount = (SystemClock.elapsedRealtime()-mark)/300f;
@@ -86,7 +95,8 @@ final class ScreenView extends View {
     // A synthetic accessibility click must not create a remote touch at an arbitrary coordinate.
     @Override public boolean performClick() { return super.performClick(); }
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (frame == null || !app.control) return false;
+        if (frame == null || !app.control || !TouchPolicy.acceptsInput(frame.revision())
+                || SystemClock.elapsedRealtime()-frame.shown() > 1800) { tracking = false; return false; }
         x = event.getX();
         y = event.getY();
         if (event.getPointerCount() != 1 || !image.contains(x,y) || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {

@@ -10,6 +10,13 @@ import java.util.Map;
 /** Freshness is measured on the sharer's monotonic clock, never the viewer's clock. */
 final class TouchPolicy {
     static final long MAX_AGE_MS = 2500;
+    // Keep the revision positive and compatible with earlier viewers.
+    // The host also enforces this flag independently of viewer behavior.
+    static final int VIEW_ONLY = 1 << 30;
+
+    static boolean acceptsInput(int revision) {
+        return revision > 0 && (revision & VIEW_ONLY) == 0;
+    }
     private final Map<Long, Long> frames = new LinkedHashMap<>();
     private int revision;
     private long lastInput = -1;
@@ -21,7 +28,7 @@ final class TouchPolicy {
     }
 
     synchronized void delivered(long frame, int revision, long captured) {
-        if (revision <= 0 || revision != this.revision) return;
+        if (!acceptsInput(revision) || revision != this.revision || captured < 0) return;
         frames.put(frame, captured);
         while (frames.size() > 40) frames.remove(frames.keySet().iterator().next());
     }

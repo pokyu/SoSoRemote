@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">SoSoRemote</string>
     <string name="touch_name">SoSoRemote · 远程点按与滑动</string>
-    <string name="touch_explanation">仅在你同意当次远程操作并启动屏幕共享后，将对方的点按和滑动传给本机。用前台应用名称暂停系统设置等界面的操作，不读取控件内容，不记录应用历史。可在共享通知中随时停止，也可在此关闭服务。仅观看无需开启。</string>
+    <string name="touch_explanation">仅在你同意当次远程操作并启动屏幕共享后，将对方的点按和滑动传给本机。为识别分屏、遮挡和设置界面，系统会授予读取窗口的能力。仅在协助时核对应用名称、窗口编号、类型和位置，不读取控件文字，不记录应用历史。可在共享通知中随时停止，也可在此关闭服务。仅观看无需开启。</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F2F5FB</item>
         <item name="android:fontFamily">sans</item>

@@ -293,7 +293,9 @@ public final class SoSoRemote extends Application {
             control = operate;
             notice = null;
             state = State.WAITING;
-            main.postDelayed(timeout,100000);
+            // The invitation window is 90 s. An Apple sharer may then take
+            // up to 60 s to confirm in the system broadcast panel.
+            main.postDelayed(timeout,target.android() ? 100000 : 160000);
             send(new JSONObject().put("type","request").put("key",offer.publicKey())
                     .put("mode",operate ? "control":"view").put("target",peer.id().toString()));
             changed();
@@ -406,6 +408,10 @@ public final class SoSoRemote extends Application {
     void begin(ShareService source, UUID id) {
         if (!canShare(id)) { source.shutdown(); return; }
         service = source;
+        if (control && !TouchAccess.begin(source)) {
+            end("无法确认操作窗口。请重新授权点按与滑动，或选择仅共享画面。");
+            return;
+        }
         state = State.STARTING;
         try {
             offer = new AssistCipher.Offer();
@@ -421,7 +427,6 @@ public final class SoSoRemote extends Application {
         if ((hosting() || state == State.CONSENT) && control) end("本机已关闭点按权限，共享已停止");
         else changed();
     }
-    void windowChanged() { if (service != null) service.windowChanged(); }
     void end(String message) {
         if (state == State.IDLE) return;
         boolean unbound = state == State.WAITING && session == null;
