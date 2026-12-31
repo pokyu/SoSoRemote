@@ -20,6 +20,7 @@ binary="$app/$(read_key CFBundleExecutable)"
 xcrun lipo "$binary" -verify_arch arm64
 xcrun vtool -show-build "$binary" | grep -Eq 'platform IOS$'
 bash scripts/check-ios-app.sh "$app"
+/usr/bin/python3 scripts/check-ios-broadcast.py "$app" "$mode"
 case "$mode" in
   signed)
     test -s "$app/embedded.mobileprovision"

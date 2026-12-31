@@ -44,7 +44,9 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     assert {name.split('/')[1] for name in z.namelist()} == {'安装资源','安装到iPhone或iPad.command','真机安装说明.md'}
     assert z.read('SoSoRemote/安装资源/账号服务.txt').decode().strip() == 'https://remote.sosobase.com'
-    for name in ['安装到iPhone或iPad.command','真机安装说明.md','Config/Base.xcconfig','scripts/check-device-build.sh']:
+    for name in ['安装到iPhone或iPad.command','真机安装说明.md','Config/Base.xcconfig','scripts/check-device-build.sh',
+                 'Apps/Broadcast/Info.plist','Apps/Broadcast/SampleHandler.swift','Apps/iOS/Internet.entitlements',
+                 'scripts/check-ios-broadcast.py','scripts/profile-covers.py']:
         assert z.read('SoSoRemote/安装资源/'+name) == Path(name).read_bytes()
     assert not any(name.endswith(('/lab.json','/accounts.sqlite','/Signing.xcconfig','.p12','.mobileprovision')) for name in z.namelist())
 print("PASS: iPhone/iPad installer and bundled preset")
@@ -64,6 +66,7 @@ if [[ -f "$out/SoSoRemote-Simulator.zip" ]]; then
     done
     codesign --verify --strict --deep "$binary"
     xcrun lipo "$binary/OpenScreens" -verify_arch arm64
+    /usr/bin/python3 scripts/check-ios-broadcast.py "$binary" simulator
     # Run each extracted launcher through the system Bash, including localized output.
     # Intercept Simulator operations so release validation never touches the user's devices.
     mkdir "$work/stubs"

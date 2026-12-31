@@ -11,6 +11,7 @@ let package = Package(
     ],
     products: [
         .library(name: "OpenScreensCore", targets: ["OpenScreensCore"]),
+        .library(name: "MobileAssist", targets: ["MobileAssist"]),
         .library(name: "OpenScreensUI", targets: ["OpenScreensUI"]),
         // For the apps' interface tests, which run their own server for the
         // app under test to connect to.
@@ -49,11 +50,15 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
 
+        // Small, extension-safe client for attended phone sessions. No Mac or UI dependencies.
+        .target(name: "MobileAssist", swiftSettings: [.swiftLanguageMode(.v6)]),
+
         // SwiftUI interface, session controller and the platform remote canvases.
         .target(
             name: "OpenScreensUI",
             dependencies: [
                 "OpenScreensCore",
+                .target(name: "MobileAssist", condition: .when(platforms: [.iOS])),
                 .product(name: "rootshellVNC", package: "rootshell-vnc"),
                 .product(name: "RFBProtocol", package: "rootshell-vnc"),
                 .product(name: "RFBTransport", package: "rootshell-vnc"),

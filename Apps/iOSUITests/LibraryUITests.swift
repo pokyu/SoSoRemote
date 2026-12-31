@@ -398,6 +398,133 @@ extension LibraryUITests {
         add(capture)
     }
 
+    /// External counterparts must be isolated fixtures. Operates only the
+    /// DeskClock stopwatch and timer in the approved Android emulator session.
+    func testPhoneAssistance() async throws {
+        try XCTSkipUnless(Bundle(for:LibraryUITests.self).bundleIdentifier?.hasPrefix("dev.pokyu.assistcheck.") == true)
+        continueAfterFailure = false
+        enum Failure:Error { case timeout, missingControl, badFixture }
+        let root = URL.documentsDirectory
+        func signal(_ name:String) throws {
+            try Data([1]).write(to:root.appendingPathComponent(name),options:.atomic)
+        }
+        func waitFor(_ name:String, seconds:Int = 65) async throws {
+            for _ in 0..<(seconds*5) {
+                if FileManager.default.fileExists(atPath:root.appendingPathComponent(name).path) { return }
+                try await Task.sleep(for:.milliseconds(200))
+            }
+            XCTFail("Timed out at "+name)
+            throw Failure.timeout
+        }
+        func tap(_ item:XCUIElement, seconds:Double = 10) throws {
+            guard item.waitForExistence(timeout:seconds), item.isHittable else { throw Failure.missingControl }
+            item.tap()
+        }
+        func capture(_ name:String) throws {
+            try app.screenshot().pngRepresentation.write(to:root.appendingPathComponent(name+".png"),options:.atomic)
+        }
+        try signal("assist-ready")
+        defer { try? signal("stop-record") }
+        app.launch()
+        let name = app.textFields["internet.username"].firstMatch
+        let password = app.secureTextFields["internet.password"].firstMatch
+        guard name.waitForExistence(timeout:20) else { throw Failure.missingControl }
+        try await waitFor("lab.json")
+        let file = root.appendingPathComponent("lab.json")
+        let fields = try JSONDecoder().decode([String].self,from:Data(contentsOf:file))
+        try FileManager.default.removeItem(at:file)
+        guard fields.count == 2, fields[0].range(of:"^lab[0-9a-f]{32}$",options:.regularExpression) != nil,
+              fields[1].range(of:"^[0-9a-f]{32}$",options:.regularExpression) != nil else { throw Failure.badFixture }
+        try tap(name)
+        name.typeText(fields[0])
+        try tap(password)
+        password.typeText(fields[1])
+        let login = app.buttons["internet.submit"].firstMatch
+        if !login.isHittable { app.swipeUp() }
+        try tap(login)
+        let home = app.buttons["internet.shelf.all"].firstMatch
+        guard home.waitForExistence(timeout:45) else { throw Failure.missingControl }
+        for source in [XCUIApplication(bundleIdentifier:"com.apple.springboard"),app!] {
+            let offer = source.buttons.matching(NSPredicate(format:"label IN %@",["Not Now","以后再说","暂不","现在不要"])).firstMatch
+            if offer.waitForExistence(timeout:1.2) && offer.isHittable { offer.tap(); break }
+        }
+        let receiving = FileManager.default.fileExists(atPath:root.appendingPathComponent("receive").path)
+        let broadcast = FileManager.default.fileExists(atPath:root.appendingPathComponent("broadcast").path)
+        let onlyView = FileManager.default.fileExists(atPath:root.appendingPathComponent("readonly").path)
+        let request = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@ AND label CONTAINS %@",
+            broadcast ? "phone.view." : "phone.control.",broadcast ? "Lab Broadcast" : "Pixel B")).firstMatch
+        try signal("library")
+        if receiving {
+            let share = app.buttons["phone.share"].firstMatch
+            guard share.waitForExistence(timeout:120) else { throw Failure.timeout }
+            try capture("incoming")
+            try signal("confirmed")
+            try tap(app.buttons["phone.end"].firstMatch)
+            try await Task.sleep(for:.seconds(1))
+            XCTAssertFalse(share.exists)
+            try signal("verified")
+            return
+        }
+        guard request.waitForExistence(timeout:45) else {
+            try capture("unavailable")
+            throw Failure.missingControl
+        }
+        try capture("phones")
+        try signal("record")
+        try await Task.sleep(for:.seconds(1.6))
+        try tap(request)
+        try signal("invited")
+        try await Task.sleep(for:.milliseconds(700))
+        try capture("pending")
+        let screen = app.descendants(matching:.any)["phone.screen"].firstMatch
+        let end = app.buttons["phone.end"].firstMatch
+        guard screen.waitForExistence(timeout:broadcast ? 160 : 95) else {
+            try capture("noscreen")
+            throw Failure.timeout
+        }
+        let mode = app.staticTexts["phone.mode"].firstMatch
+        XCTAssertTrue(mode.label.hasPrefix(onlyView || broadcast ? "仅观看" : "可操作"))
+        try signal("frame")
+        try capture("first")
+        if broadcast {
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                            "phone.control.","Lab Broadcast")).firstMatch.exists)
+            try await Task.sleep(for:.seconds(3))
+            try capture("broadcast-screen")
+        } else {
+            try await waitFor("clock-ready",seconds:95)
+            try capture("clock")
+            func point(_ dx:Double,_ dy:Double) -> XCUICoordinate {
+                screen.coordinate(withNormalizedOffset:CGVector(dx:dx,dy:dy))
+            }
+            for index in 1...8 {
+                let next = "step-\(index)"
+                try await waitFor(next,seconds:95)
+                let step = try String(contentsOf:root.appendingPathComponent(next),encoding:.utf8)
+                if step == "finish" { break }
+                guard screen.exists, end.isHittable else { throw Failure.missingControl }
+                switch step {
+                case "stopwatch": point(0.777,0.104).tap()
+                case "play": point(0.50,0.872).tap()
+                case "timer": point(0.553,0.104).tap()
+                case "swipe": point(0.18,0.54).press(forDuration:0.08,thenDragTo:point(0.82,0.54),
+                                                        withVelocity:.fast,thenHoldForDuration:0)
+                default: throw Failure.badFixture
+                }
+                try signal("sent-\(index)")
+                try await Task.sleep(for:.seconds(2))
+                try capture("after-\(index)")
+            }
+            try capture("result")
+        }
+        try tap(end)
+        XCTAssertTrue(screen.waitForNonExistence(timeout:8))
+        try signal("stop-record")
+        XCTAssertTrue(home.waitForExistence(timeout:10))
+        try capture("back")
+        try signal("verified")
+    }
+
     /// The runner receives the same temporary desktop fixture as mobile-lab.
     /// This test uses only the visible UI, including a real sign-in and device removal.
     func testInternetJourney() async throws {

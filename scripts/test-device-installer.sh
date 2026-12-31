@@ -30,15 +30,20 @@ case "$1" in
     find-certificate) cat certs; exit ;;
 esac
 [[ "$1" == cms ]] || exit 1
-/usr/bin/python3 - <<'PYTHON'
+/usr/bin/python3 - "$4" <<'PYTHON'
 import datetime, os, plistlib, sys
 mode = os.environ['PROFILE']
+extension = sys.argv[1].endswith('/SoSoBroadcast.appex/embedded.mobileprovision')
+if extension and mode == 'expired-extension': mode = 'expired'
+if extension and mode == 'extension-single': mode = 'single'
 team = os.environ['DEVELOPMENT_TEAM']
 if mode == 'bad': sys.exit(1)
 entitlements = {
     'get-task-allow': mode != 'distribution',
     'com.apple.developer.team-identifier': team,
     'application-identifier': team + '.dev.pokyu.sosoremote.t' + (team if mode != 'wrong-app' else 'OTHER')
+        + ('.broadcast' if extension else ''),
+    'keychain-access-groups': ['OTHER.*'] if mode == 'wrong-group' and extension else [team+'.*']
 }
 plistlib.dump({
     'Entitlements': entitlements,
@@ -81,6 +86,8 @@ cat >usr/bin/xcodebuild <<'MOCK'
 #!/bin/bash
 set -eu
 [[ " $* " == *" SOSOREMOTE_DIRECTORY_URL=$EXPECTED "* ]] || exit 42
+[[ " $* " == *" SOSO_IOS_ENTITLEMENTS=Apps/iOS/Internet.entitlements "* ]] || exit 43
+[[ " $* " != *" CODE_SIGN_ENTITLEMENTS="* ]] || exit 44
 for option in "$@"; do
     if [[ $option == platform=iOS,id=* ]]; then
         id=${option##*=}
@@ -165,7 +172,7 @@ for address in 'http://example.org' 'https://127.0.0.1' 'https://user:pw@example
 done
 check_run '' '1 2' y 0 'build AA,check AA,install AA,check AA,install CC' '' shared
 check_run reuse '1 2' y 0 'build AA,check AA,install AA,check AA,install CC,build CC,check CC,install CC' '' shared
-for profile in expired distribution bad wrong-app wrong-team; do
+for profile in expired distribution bad wrong-app wrong-team wrong-group expired-extension extension-single; do
     check_run '' '1 2' y 0 'build AA,check AA,install AA,build CC,check CC,install CC' '' "$profile"
 done
 for failure in redirect offline wrong; do

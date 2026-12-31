@@ -13,6 +13,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as work:
     with zipfile.ZipFile(source) as original, zipfile.ZipFile(ready, "w") as archive:
         archive.comment = original.comment
         for entry in original.infolist():
+            if entry.filename.startswith("SoSoRemote/Apps/Android/"):
+                continue
             data = original.read(entry)
             # macOS unzip converts non-ASCII names from a DOS code page on
             # plain files from git archive, even when the UTF-8 flag is set.
@@ -39,7 +41,8 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert archive.read("SoSoRemote/真机安装说明.md") == pathlib.Path("真机安装说明.md").read_bytes()
     assert all(f.create_system == 3 for f in archive.infolist() if not f.filename.isascii())
     for file in ["安装到iPhone或iPad.command", "真机安装说明.md", "scripts/check-device-build.sh", "scripts/profile-covers.py", "scripts/development-teams.py", "scripts/validate-directory.py", "scripts/device-archive.py",
-                 "OpenScreens.xcodeproj/project.pbxproj", "Vendor/rootshell-vnc/Package.swift"]:
+                 "Apps/Broadcast/Info.plist", "Apps/Broadcast/SampleHandler.swift", "Apps/iOS/Internet.entitlements",
+                 "scripts/check-ios-broadcast.py", "OpenScreens.xcodeproj/project.pbxproj", "Vendor/rootshell-vnc/Package.swift"]:
         entry = archive.getinfo("SoSoRemote/安装资源/" + file)
         assert archive.read(entry) == pathlib.Path(file).read_bytes()
         if file.endswith(".command"):

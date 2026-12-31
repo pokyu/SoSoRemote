@@ -1,0 +1,308 @@
+#if os(iOS)
+import Foundation
+import MobileAssist
+import Observation
+import OpenScreensCore
+
+/// A phone invitation belongs to a single visible library and signed-in
+/// device. It never grants access to a Mac or turns on unattended control.
+@MainActor @Observable
+final class PhoneAssistance {
+    enum Stage { case idle, requesting, incoming, preparing, picker, sharing, viewing }
+    enum Availability { case connecting, ready, unavailable, otherWindow }
+    private(set) var stage = Stage.idle
+    private(set) var availability = Availability.connecting
+    private(set) var peers: [AssistPeer] = []
+    private(set) var peer: AssistPeer?
+    private(set) var image: AssistImage?
+    private(set) var operates = false
+    private(set) var direct = false
+    private(set) var sending = false
+    private(set) var shown: ContinuousClock.Instant?
+    var notice: String?
+    var retry = 0
+    @ObservationIgnored private static weak var owner: PhoneAssistance?
+    @ObservationIgnored private var socket: AssistConnection?
+    @ObservationIgnored private var session: UUID?
+    @ObservationIgnored private var offer: AssistOffer?
+    @ObservationIgnored private var cipher: AssistCipher?
+    @ObservationIgnored private var pixels: AssistPixels?
+    @ObservationIgnored private var incomingKey: String?
+    @ObservationIgnored private var timer: Task<Void,Never>?
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var canInvite = false
+
+    var presenting: Bool { stage != .idle }
+    var fresh: Bool { shown.map { .now - $0 < .milliseconds(1800) } ?? false }
+
+    func listen(account: DeviceAccount, login: DeviceAccount.Login) async {
+        let token = UUID()
+        generation = token
+        while !Task.isCancelled, let owner = Self.owner, owner !== self {
+            availability = .otherWindow
+            try? await Task.sleep(for:.seconds(1))
+        }
+        guard !Task.isCancelled, generation == token else { return }
+        Self.owner = self
+        defer {
+            if generation == token {
+                reset(preserveBroadcast:true)
+                detach()
+                if Self.owner === self { Self.owner = nil }
+            }
+        }
+        var delay = 1
+        while !Task.isCancelled, generation == token, account.login?.session.deviceID == login.session.deviceID {
+            do {
+                let connection = try AssistConnection(endpoint:login.server,credential:.account(login.session.token))
+                socket = connection
+                try await withTaskCancellationHandler {
+                    while !Task.isCancelled {
+                        let event = try await connection.next()
+                        guard !Task.isCancelled, generation == token, connection === socket,
+                              account.login?.session.deviceID == login.session.deviceID else { return }
+                        try await handle(event,connection:connection,account:account,login:login)
+                        delay = 1
+                    }
+                } onCancel: { connection.close() }
+            } catch {
+                guard generation == token, !Task.isCancelled else { return }
+                if presenting { notice = "连接中断，请重新发起协助。" }
+                reset(preserveBroadcast:true)
+                detach()
+                availability = .unavailable
+                try? await Task.sleep(for:.seconds(delay))
+                delay = min(delay*2,20)
+            }
+        }
+    }
+
+    func permissions(available: Bool) { canInvite = available }
+
+    func request(_ device:AccountDevice, operate:Bool) {
+        guard canInvite, stage == .idle, availability == .ready, let socket,
+              let target = peers.first(where:{ $0.id == device.id && $0.busy != true }),
+              device.platform != .mac, Self.matches(device,target), !operate || target.isAndroid else { return }
+        let pending = AssistOffer()
+        notice = nil
+        peer = target
+        offer = pending
+        operates = operate
+        stage = .requesting
+        expire(after:target.isAndroid ? 100 : 160)
+        Task {
+            do { try await socket.request(target.id,operate:operate,key:pending.publicKey) }
+            catch { socket.close() }
+        }
+    }
+
+    func prepare() {
+        guard stage == .incoming, let session, let socket else { return }
+        stage = .preparing
+        Task {
+            do { try await socket.prepare(session) }
+            catch { socket.close() }
+        }
+    }
+    func end(_ reason: String? = nil) {
+        guard presenting else { return }
+        if let socket, let session {
+            Task {
+                do { try await socket.end(session) }
+                catch { socket.close() }
+            }
+        } else { socket?.close() }
+        let sharing = stage == .sharing || stage == .picker
+        reset()
+        notice = sharing ? "已请求停止共享。若屏幕顶部仍有直播指示，请点它并选择「停止」。" : reason
+    }
+    func checkMembers(_ devices:[AccountDevice]) {
+        guard let peer, presenting else { return }
+        if !devices.contains(where:{ Self.matches($0,peer) }) { end("对方设备已从账号移除。") }
+    }
+    private static func matches(_ device: AccountDevice, _ peer: AssistPeer) -> Bool {
+        device.id == peer.id && device.platform != .mac && device.platformName == peer.label
+    }
+    private func expire(after seconds:Int) {
+        timer?.cancel()
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(seconds)) } catch { return }
+            guard let self else { return }
+            end(stage == .viewing ? "未收到新画面，已结束查看。" : "请求已超时，可以重新发起。")
+        }
+    }
+    private func detach() {
+        socket?.close()
+        socket = nil
+        peers = []
+        availability = .connecting
+    }
+    private func reset(preserveBroadcast:Bool = false) {
+        if !preserveBroadcast, let session, stage == .picker || stage == .preparing || stage == .sharing {
+            BroadcastPermit.revoke(session)
+        }
+        socket?.disablePath()
+        timer?.cancel()
+        timer = nil
+        stage = .idle
+        operates = false
+        sending = false
+        direct = false
+        peer = nil
+        session = nil
+        offer = nil
+        incomingKey = nil
+        image = nil
+        shown = nil
+        pixels = nil
+        cipher = nil
+    }
+
+    private func handle(_ event:AssistMessage,connection:AssistConnection,
+                        account:DeviceAccount,login:DeviceAccount.Login) async throws {
+        switch event {
+        case .record(let data):
+            guard stage == .viewing, let cipher, let pixels, let session, data.count >= 61 else { return }
+            let sequence = data.dropFirst(36).prefix(8).reduce(UInt64.zero) { ($0 << 8) | UInt64($1) }
+            if let previous = image, sequence <= previous.sequence {
+                if sequence == previous.sequence { try await connection.displayed(session,frame:sequence) }
+                return
+            }
+            let record = try cipher.open(data)
+            let screen = try await pixels.render(record)
+            guard !Task.isCancelled, self.cipher === cipher, connection === socket, stage == .viewing else { return }
+            image = screen
+            shown = .now
+            expire(after:25)
+            try await connection.displayed(session,frame:screen.sequence)
+        case .route(let id,let active):
+            if session == id, stage == .viewing { direct = active }
+        case .peerEnded(let id):
+            if session == id { end("对方已结束协助。") }
+        case .delivered: break
+        case .signal(let msg):
+            try await signal(msg,connection:connection,account:account,login:login)
+        }
+    }
+    private func signal(_ msg: AssistSignal,connection:AssistConnection,
+                        account:DeviceAccount,login:DeviceAccount.Login) async throws {
+        let local = login.session.deviceID
+        switch msg.type {
+        case "roster":
+            guard let list = msg.peers, Set(list.map(\.id)).count == list.count,
+                  list.allSatisfy({ $0.isPhone && $0.id != local }) else { throw AssistError.peer }
+            availability = .ready
+            peers = list
+        case "pending":
+            guard stage == .requesting, session == nil, let id = msg.id,
+                  msg.peer?.id == peer?.id, msg.mode == (operates ? "control" : "view") else {
+                if let id = msg.id { try await connection.end(id) }
+                return
+            }
+            session = id
+        case "incoming":
+            guard let id = msg.id, let remote = msg.peer, remote.id != local,
+                  remote.isPhone, let key = msg.key, msg.mode == "view" else { throw AssistError.peer }
+            if account.directory?.devices.contains(where:{ Self.matches($0,remote) }) != true {
+                await account.refresh()
+            }
+            guard !Task.isCancelled, connection === socket, stage == .idle, canInvite,
+                  account.directory?.devices.contains(where:{ Self.matches($0,remote) }) == true else {
+                try await connection.end(id)
+                return
+            }
+            notice = nil
+            session = id
+            peer = remote
+            incomingKey = key
+            stage = .incoming
+            expire(after:94)
+        case "prepared":
+            guard let id = msg.id, id == session, stage == .preparing, let peer,
+                  let key = incomingKey, let ticket = msg.ticket, let ttl = msg.ttl else { return }
+            do {
+                let permit = try BroadcastPermit(endpoint:login.server,session:id,viewer:peer.id,host:local,
+                                                 viewerKey:key,ticket:ticket,ttl:ttl)
+                try permit.save()
+                stage = .picker
+                expire(after:max(1,ttl/1000))
+            } catch {
+                end("无法开启共享。请用同一签名安装 App 和屏幕直播扩展，在真机上重试。")
+            }
+        case "starting", "sharing":
+            guard let id = msg.id, let remote = msg.peer, remote.id != local, remote.isPhone,
+                  (session == nil && stage == .idle) || (session == id && peer?.id == remote.id)
+            else { throw AssistError.peer }
+            guard BroadcastPermit.approved(id) else {
+                try await connection.end(id)
+                if session == id { reset() }
+                return
+            }
+            timer?.cancel()
+            peer = remote
+            session = id
+            if msg.type == "sharing" {
+                stage = .sharing
+            } else {
+                stage = .picker
+                expire(after:60)
+            }
+        case "connected":
+            guard stage == .requesting, let id = msg.id, id == session, let peer, msg.peer?.id == peer.id,
+                  let offer, let key = msg.key, let mode = msg.mode, mode == "view" || (mode == "control" && operates && peer.isAndroid),
+                  account.directory?.devices.contains(where:{ Self.matches($0,peer) }) == true else {
+                if let id = msg.id { try await connection.end(id) }
+                reset()
+                return
+            }
+            let active = try offer.session(peer:key,id:id,viewer:local,host:peer.id,mode:mode,isHost:false)
+            self.offer = nil
+            operates = mode == "control"
+            pixels = AssistPixels()
+            cipher = active
+            stage = .viewing
+            connection.enablePath(id,cipher:active,host:false)
+            expire(after:25)
+        case "ended":
+            guard let id = msg.id, id == session else { return }
+            reset()
+            notice = switch msg.reason {
+            case "declined": "对方拒绝了请求。"
+            case "cancelled": "对方取消了请求。"
+            case "revoked": "设备已从账号移除。"
+            case "timeout": "协助已超时，可以重新发起。"
+            case "disconnected": "对方已离开，本次协助结束。"
+            default: "本次协助已结束。"
+            }
+        case "unavailable":
+            guard stage == .requesting else { return }
+            reset()
+            notice = msg.reason == "slow" ? "请求太频繁，请稍后再试。" :
+                     msg.reason == "busy" ? "对方正在协助中。" : "对方设备已离线，请重新打开 App。"
+        default: throw AssistError.protocolViolation
+        }
+    }
+
+    struct Touch: Encodable {
+        let x, y, toX, toY: Double
+        let ms: Int
+        let revision: UInt32
+        let frame: UInt64
+    }
+    func gesture(_ touch: Touch) {
+        guard !sending, stage == .viewing, operates, fresh, peer?.isAndroid == true,
+              let image, image.allowsInput, touch.revision == image.revision, touch.frame == image.sequence,
+              [touch.x,touch.y,touch.toX,touch.toY].allSatisfy({ (0...1).contains($0) }),
+              (40...700).contains(touch.ms), let socket, let cipher else { return }
+        do {
+            let record = try cipher.seal(JSONEncoder().encode(touch))
+            sending = true
+            Task {
+                do { try await socket.send(record) }
+                catch { socket.close() }
+                if self.cipher === cipher { sending = false }
+            }
+        } catch { end("无法发送操作，请重新连接。") }
+    }
+}
+#endif

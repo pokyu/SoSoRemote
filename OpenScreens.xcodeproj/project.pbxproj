@@ -18,8 +18,12 @@
 		33C31112E4BF4D10A0EB1D18 /* OpenScreensUI in Frameworks */ = {isa = PBXBuildFile; productRef = 6CBFB62E94001AE5A77A8AB6 /* OpenScreensUI */; };
 		36B09FB48D0A989126A51747 /* SessionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B38BF83644E851B10DD4C16D /* SessionUITests.swift */; };
 		394B63C54EEE3765928C7674 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9D1B1FE9A421BC617637517E /* Assets.xcassets */; };
+		4EB624779419D86ECF860FCA /* SoSoBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 366197E82ADC7B057370FF42 /* SoSoBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5484314CABCE1FAF180A0AE4 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3A4A0E4A161C3C6B6A920730 /* AppIcon.icon */; };
+		58CF9E26BC64A2BBFD1B0575 /* MobileAssist in Frameworks */ = {isa = PBXBuildFile; productRef = E3E15BB5DBB0ED00C63DD245 /* MobileAssist */; };
 		5C81EA75A89DA19FDA120F57 /* SettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE9BF709A8D959A52232562B /* SettingsUITests.swift */; };
+		63C26CEDCCE65EBF4667DB6B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DFBFEF18A160FF6EB209740A /* PrivacyInfo.xcprivacy */; };
+		76F5667DE406BBEBD266FC2E /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5B239F3E1B3CD07018AD201 /* SampleHandler.swift */; };
 		7E40CB226B3C815E24C84280 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3A4A0E4A161C3C6B6A920730 /* AppIcon.icon */; };
 		8E8F7CE4701B4D06C02EABCE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DFBFEF18A160FF6EB209740A /* PrivacyInfo.xcprivacy */; };
 		918EE7675431C6AEA9E45582 /* LibraryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0DDBB5353ABF5AEDAF74F2 /* LibraryUITests.swift */; };
@@ -43,19 +47,44 @@
 			remoteGlobalIDString = DFD5A882D62A986B4C60E02E;
 			remoteInfo = "OpenScreens iOS";
 		};
+		D9002552D012CCD49CB9E45E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F0B2FF0D5B099A65047FBF0D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F4752C36C9EBED53346AF896;
+			remoteInfo = SoSoBroadcast;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A708B474FD82BBC1A94B9365 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				4EB624779419D86ECF860FCA /* SoSoBroadcast.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		02D2E54FE83AADCCA52E6560 /* DemoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoUITests.swift; sourceTree = "<group>"; };
 		09FFA95AEF8BCFF5C17022BD /* OpenScreens.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenScreens.entitlements; sourceTree = "<group>"; };
 		1680445B37496010451BDF55 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		229C5CD1669A54EC3020EC86 /* Broadcast.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Broadcast.entitlements; sourceTree = "<group>"; };
 		230C1AE52C5A1FD5AAC08529 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		2F650A4F1918DB34B1820F72 /* AppShortcuts.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AppShortcuts.xcstrings; sourceTree = "<group>"; };
+		366197E82ADC7B057370FF42 /* SoSoBroadcast.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SoSoBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		3A4A0E4A161C3C6B6A920730 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		4FB7365D6A878D69B1ADF882 /* Internet.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Internet.entitlements; sourceTree = "<group>"; };
 		53AA2E1792258B059AFA1E10 /* OpenScreensKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = OpenScreensKit; path = Packages/OpenScreensKit; sourceTree = SOURCE_ROOT; };
 		5667D7A07CC8C4897DA52F09 /* OpenScreensApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenScreensApp.swift; sourceTree = "<group>"; };
 		5C1C9DF7AEE4CB77B07FD7CA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		75CD210FDF59A5BDC4D63C89 /* OpenScreens.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenScreens.entitlements; sourceTree = "<group>"; };
+		8039715A94C217A9B80320AD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		89A76B607EEA613512764E6A /* SupportUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportUITests.swift; sourceTree = "<group>"; };
 		93BE105A91D0B8EA596D1134 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		9435DCF3227A4B7B8F8D2DB7 /* OpenScreens.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenScreens.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -65,6 +94,7 @@
 		A0937001AED5B5953955D719 /* OpenScreens iOS UITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = "OpenScreens iOS UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B38BF83644E851B10DD4C16D /* SessionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionUITests.swift; sourceTree = "<group>"; };
 		BD0DDBB5353ABF5AEDAF74F2 /* LibraryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryUITests.swift; sourceTree = "<group>"; };
+		C5B239F3E1B3CD07018AD201 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		C745C133F3E103C9B3E9DC77 /* OpenScreens iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "OpenScreens iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		DFBFEF18A160FF6EB209740A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		E2BF213BE8A90354C517D92D /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -79,6 +109,14 @@
 			files = (
 				33C31112E4BF4D10A0EB1D18 /* OpenScreensUI in Frameworks */,
 				DD4FF19E6D178AB96AE066A5 /* OpenScreensCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2EF3BB181E17D3239DE0390B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				58CF9E26BC64A2BBFD1B0575 /* MobileAssist in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -105,6 +143,7 @@
 		4855F235CB5295CC48ADD951 /* Apps */ = {
 			isa = PBXGroup;
 			children = (
+				C56BC9398CB18B51C19AC914 /* Broadcast */,
 				4F338962DDEADF0779C43422 /* iOS */,
 				C70807A877BC7E8BA9187A58 /* iOSUITests */,
 				633439486FE23EB40FECE532 /* macOS */,
@@ -118,6 +157,7 @@
 			children = (
 				5C1C9DF7AEE4CB77B07FD7CA /* Info.plist */,
 				1680445B37496010451BDF55 /* InfoPlist.xcstrings */,
+				4FB7365D6A878D69B1ADF882 /* Internet.entitlements */,
 				75CD210FDF59A5BDC4D63C89 /* OpenScreens.entitlements */,
 				9E7349B5B05A9A64AABCEBCF /* OpenScreensApp.swift */,
 			);
@@ -174,6 +214,16 @@
 			path = Intents;
 			sourceTree = "<group>";
 		};
+		C56BC9398CB18B51C19AC914 /* Broadcast */ = {
+			isa = PBXGroup;
+			children = (
+				229C5CD1669A54EC3020EC86 /* Broadcast.entitlements */,
+				8039715A94C217A9B80320AD /* Info.plist */,
+				C5B239F3E1B3CD07018AD201 /* SampleHandler.swift */,
+			);
+			path = Broadcast;
+			sourceTree = "<group>";
+		};
 		C70807A877BC7E8BA9187A58 /* iOSUITests */ = {
 			isa = PBXGroup;
 			children = (
@@ -200,6 +250,7 @@
 				A0937001AED5B5953955D719 /* OpenScreens iOS UITests.xctest */,
 				C745C133F3E103C9B3E9DC77 /* OpenScreens iOS.app */,
 				9435DCF3227A4B7B8F8D2DB7 /* OpenScreens.app */,
+				366197E82ADC7B057370FF42 /* SoSoBroadcast.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -255,10 +306,12 @@
 				ED47B4CD6B699DE413BEDB1A /* Sources */,
 				996A74BEC5A8BB8835E0EFA4 /* Resources */,
 				459D805A3F40A7177B52D65E /* Frameworks */,
+				A708B474FD82BBC1A94B9365 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7D9B717C9F8BCAE929CC60EC /* PBXTargetDependency */,
 			);
 			name = "OpenScreens iOS";
 			packageProductDependencies = (
@@ -269,6 +322,26 @@
 			productReference = C745C133F3E103C9B3E9DC77 /* OpenScreens iOS.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F4752C36C9EBED53346AF896 /* SoSoBroadcast */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FD96AB577AC280E322F8FD0C /* Build configuration list for PBXNativeTarget "SoSoBroadcast" */;
+			buildPhases = (
+				FEE232A94ED2EBCF84A7D5DE /* Sources */,
+				6F3AB04251BEFD16CCC3DA4D /* Resources */,
+				2EF3BB181E17D3239DE0390B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SoSoBroadcast;
+			packageProductDependencies = (
+				E3E15BB5DBB0ED00C63DD245 /* MobileAssist */,
+			);
+			productName = SoSoBroadcast;
+			productReference = 366197E82ADC7B057370FF42 /* SoSoBroadcast.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -276,7 +349,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					AC105D4899BDD195609106D3 = {
 						ProvisioningStyle = Automatic;
@@ -286,6 +359,9 @@
 						ProvisioningStyle = Automatic;
 					};
 					DFD5A882D62A986B4C60E02E = {
+						ProvisioningStyle = Automatic;
+					};
+					F4752C36C9EBED53346AF896 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -310,6 +386,7 @@
 			targets = (
 				CBC80993B877F70B11D25A27 /* OpenScreens */,
 				DFD5A882D62A986B4C60E02E /* OpenScreens iOS */,
+				F4752C36C9EBED53346AF896 /* SoSoBroadcast */,
 				AC105D4899BDD195609106D3 /* OpenScreens iOS UITests */,
 			);
 		};
@@ -326,6 +403,14 @@
 				F56515B261561A1201183117 /* InfoPlist.xcstrings in Resources */,
 				0888CFC5B8A06442B9BDFBAE /* Localizable.xcstrings in Resources */,
 				1135A02A79006ADA057D51C9 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6F3AB04251BEFD16CCC3DA4D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				63C26CEDCCE65EBF4667DB6B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -375,9 +460,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FEE232A94ED2EBCF84A7D5DE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				76F5667DE406BBEBD266FC2E /* SampleHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		7D9B717C9F8BCAE929CC60EC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F4752C36C9EBED53346AF896 /* SoSoBroadcast */;
+			targetProxy = D9002552D012CCD49CB9E45E /* PBXContainerItemProxy */;
+		};
 		96843C66719786545FAA10FB /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = DFD5A882D62A986B4C60E02E /* OpenScreens iOS */;
@@ -389,7 +487,7 @@
 		24C01A35A022375921496861 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Apps/iOS/OpenScreens.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(SOSO_IOS_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Apps/iOS/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -399,6 +497,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(OPENSCREENS_BUNDLE_ID)";
 				PRODUCT_NAME = OpenScreens;
 				SDKROOT = iphoneos;
+				SOSO_IOS_ENTITLEMENTS = Apps/iOS/OpenScreens.entitlements;
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -460,6 +559,27 @@
 			};
 			name = Release;
 		};
+		6AA15CCD85662444B62F2CEF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_ENTITLEMENTS = Apps/Broadcast/Broadcast.entitlements;
+				INFOPLIST_FILE = Apps/Broadcast/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OPENSCREENS_BUNDLE_ID).broadcast";
+				PRODUCT_NAME = SoSoBroadcast;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		7A57CC92D67A6FCA316B4C26 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -476,6 +596,27 @@
 				TEST_TARGET_NAME = "OpenScreens iOS";
 			};
 			name = Debug;
+		};
+		99780BAB3819C6663763AB32 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_ENTITLEMENTS = Apps/Broadcast/Broadcast.entitlements;
+				INFOPLIST_FILE = Apps/Broadcast/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OPENSCREENS_BUNDLE_ID).broadcast";
+				PRODUCT_NAME = SoSoBroadcast;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
 		};
 		A3799C928A9574F209943256 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -558,7 +699,7 @@
 		D238B8D0443B86CF9D815D5C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Apps/iOS/OpenScreens.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(SOSO_IOS_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Apps/iOS/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -568,6 +709,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(OPENSCREENS_BUNDLE_ID)";
 				PRODUCT_NAME = OpenScreens;
 				SDKROOT = iphoneos;
+				SOSO_IOS_ENTITLEMENTS = Apps/iOS/OpenScreens.entitlements;
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -648,6 +790,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		FD96AB577AC280E322F8FD0C /* Build configuration list for PBXNativeTarget "SoSoBroadcast" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6AA15CCD85662444B62F2CEF /* Debug */,
+				99780BAB3819C6663763AB32 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -673,6 +824,10 @@
 		A88694B4833703268CD9139F /* RFBTestServer */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RFBTestServer;
+		};
+		E3E15BB5DBB0ED00C63DD245 /* MobileAssist */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MobileAssist;
 		};
 		EAEF0BF6A02CC4E68BB2097E /* OpenScreensCore */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -21,12 +21,13 @@ struct MobileTarget: Identifiable {
 }
 
 enum MobileShelf: Hashable {
-    case all, ready, favorites, recent, group(String)
+    case all, phones, ready, favorites, recent, group(String)
 
     static let standard: [Self] = [.all, .ready, .favorites, .recent]
     var title: String {
         switch self {
-        case .all: "全部电脑"
+        case .all: "全部设备"
+        case .phones: "手机协助"
         case .ready: "可连接"
         case .favorites: "我的收藏"
         case .recent: "最近连接"
@@ -36,6 +37,7 @@ enum MobileShelf: Hashable {
     var symbol: String {
         switch self {
         case .all: "desktopcomputer"
+        case .phones: "ipad.and.iphone"
         case .ready: "dot.radiowaves.left.and.right"
         case .favorites: "star"
         case .recent: "clock"
@@ -45,6 +47,7 @@ enum MobileShelf: Hashable {
     var identifier: String {
         switch self {
         case .all: "all"
+        case .phones: "phones"
         case .ready: "ready"
         case .favorites: "favorites"
         case .recent: "recent"
@@ -93,6 +96,7 @@ struct MobileInventory {
     func hosts(_ shelf: MobileShelf, query: String = "") -> [AccountDevice] {
         switch shelf {
         case .all: return matches(computers,query)
+        case .phones: return []
         case .ready: return matches(computers.filter { ready.contains($0.id) },query)
         case .favorites: return matches(computers.filter { favorites.contains($0.id) },query)
         case .recent: return matches(recent,query)

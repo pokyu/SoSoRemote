@@ -16,6 +16,8 @@ def source_key(team, endpoint):
         if not root.is_dir():
             raise ValueError("安装工程不完整")
         for path in sorted(root.rglob("*")):
+            if path.parts[:2] == ("Apps", "Android"):
+                continue
             if set(path.parts).intersection({".build", ".git", "xcuserdata", ".DS_Store"}):
                 continue
             if path.is_symlink():

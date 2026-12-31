@@ -35,7 +35,28 @@ struct MobileDevices: View {
     @State private var adding: UUID?
     @State private var deleting: String?
     @State private var clearHistory = false
-    @State private var controllersExpanded = false
+    @State private var assistance = PhoneAssistance()
+    @Environment(\.scenePhase) private var phase
+    @Environment(AppModel.self) private var model
+    private var listening: Bool {
+        phase != .background && !model.isLocked && selected == nil &&
+            account.login?.session.deviceID == local && !managesAccount
+    }
+    private var available: Bool {
+        listening && phase == .active && rename == nil && explanation == nil && !creating &&
+            deleting == nil && !forget && !clearHistory && account.directory?.revision != nil
+    }
+    private var listener: String? {
+        listening ? local.uuidString+"-"+String(assistance.retry) : nil
+    }
+    private func shelves(_ index:MobileInventory) -> [MobileShelf] {
+        guard index.controllers().contains(where:{ $0.id != local }) else { return MobileShelf.standard }
+        return [.all,.phones,.ready,.favorites,.recent]
+    }
+    private func count(_ item:MobileShelf, _ index:MobileInventory) -> Int {
+        let phones = index.controllers().filter { $0.id != local }.count
+        return index.hosts(item).count + (item == .all || item == .phones ? phones : 0)
+    }
     @AppStorage("mobileQuality") private var quality = NativeQuality.balanced
     @AppStorage("internet.listLayout") private var list = false
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -109,6 +130,23 @@ struct MobileDevices: View {
                 }
             }
         }
+        .onChange(of:available,initial:true) { assistance.permissions(available:available) }
+        .onChange(of:account.directory?.devices) {
+            if let devices = account.directory?.devices {
+                assistance.checkMembers(devices)
+                if shelf == .phones && !devices.contains(where:{ $0.id != local && $0.platform != .mac }) {
+                    select(.all)
+                }
+            }
+        }
+        .onChange(of:model.isLocked) { if model.isLocked { assistance.end() } }
+        .task(id:listener) {
+            guard listening else { return }
+            await assistance.listen(account:account,login:login)
+        }
+        .fullScreenCover(isPresented:Binding(get:{ assistance.presenting },set:{ if !$0 { assistance.end() } })) {
+            PhoneSession(assistance:assistance)
+        }
         .onChange(of:groups) {
             if case .group(let name) = shelf, !groups.contains(name) { select(.all) }
         }
@@ -158,8 +196,8 @@ struct MobileDevices: View {
     private func sidebar(_ index: MobileInventory) -> some View {
         ScrollView {
             VStack(alignment:.leading,spacing:4) {
-                ForEach(MobileShelf.standard,id:\.self) { item in
-                    sideButton(item,count:index.hosts(item).count)
+                ForEach(shelves(index),id:\.self) { item in
+                    sideButton(item,count:count(item,index))
                 }
                 HStack {
                     Text("分组").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -209,7 +247,7 @@ struct MobileDevices: View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing:8) {
-                    ForEach(MobileShelf.standard,id:\.self) { item in
+                    ForEach(shelves(index),id:\.self) { item in
                         let chosen = item == shelf
                         Button { select(item) } label: {
                             HStack(spacing:5) {
@@ -309,6 +347,15 @@ struct MobileDevices: View {
                 if searching { search }
                 if !wide { compactFilters(index) }
                 notifications
+                if let message = assistance.notice {
+                    HStack {
+                        Text(message).font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                        Button { assistance.notice = nil } label: {
+                            Image(systemName:"xmark.circle.fill").frame(width:44,height:44)
+                        }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("关闭提示")
+                    }
+                }
                 if account.directory?.revision == nil && !account.statusUnconfirmed {
                     ProgressView("正在同步设备").frame(maxWidth:.infinity).padding(.top,60)
                 } else {
@@ -323,11 +370,13 @@ struct MobileDevices: View {
                                 }
                             }
                         }
-                    } else if !filtering || controllers.isEmpty || shelf != .all {
+                    } else if (shelf != .all && shelf != .phones) || (filtering && controllers.isEmpty) ||
+                                (shelf == .all && !filtering && controllers.allSatisfy({ $0.id == local })) {
                         empty
                     }
-                    if shelf == .all && !controllers.isEmpty {
-                        controllerList(controllers,now:now).padding(.top,6)
+                    if (shelf == .all || shelf == .phones) && (!controllers.isEmpty || (!filtering && shelf == .phones)) {
+                        PhoneSection(assistance:assistance,devices:controllers,local:local,filtering:filtering,
+                                     showAll:shelf == .phones) { rename = $0 }.padding(.top,6)
                     }
                 }
             }.padding(.horizontal,wide ? 22 : 16).padding(.top,wide ? 14 : 4).padding(.bottom,24)
@@ -460,35 +509,6 @@ struct MobileDevices: View {
         }
     }
 
-    private func controllerList(_ devices: [AccountDevice], now: Date) -> some View {
-        VStack(alignment:.leading,spacing:6) {
-            Button { controllersExpanded.toggle() } label: {
-                HStack {
-                    Image(systemName:"ipad.and.iphone")
-                    Text("控制设备")
-                    Text(String(devices.count)).font(.subheadline).monospacedDigit()
-                    Spacer()
-                    Image(systemName:(controllersExpanded || filtering) ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.bold))
-                }.foregroundStyle(.secondary).font(.subheadline.weight(.semibold))
-                    .frame(minHeight:44).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(filtering)
-            if controllersExpanded || filtering {
-                ForEach(devices) { device in
-                    HStack(spacing:10) {
-                        Image(systemName:device.platform == .iPad ? "ipad" : "iphone")
-                            .foregroundStyle(.secondary).frame(width:25)
-                        Text(device.name).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Text(device.id == local ? "本机" : state(device,now).title).font(.caption).foregroundStyle(.secondary)
-                        Button { rename = device } label: { Image(systemName:"pencil").frame(width:44,height:44) }
-                            .accessibilityLabel("重命名 " + device.name)
-                    }.padding(.leading,14).padding(.vertical,4)
-                        .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:14))
-                }
-            }
-        }
-    }
 }
 
 private struct MobileAvailability: View {

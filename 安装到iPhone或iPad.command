@@ -196,7 +196,9 @@ fi
 mkdir "$work/packages"
 profile_covers() {
     security cms -D -i "$1/embedded.mobileprovision" 2>/dev/null |
-        /usr/bin/python3 scripts/profile-covers.py "$team" "$bundle" "$2"
+        /usr/bin/python3 scripts/profile-covers.py "$team" "$bundle" "$2" || return 1
+    security cms -D -i "$1/PlugIns/SoSoBroadcast.appex/embedded.mobileprovision" 2>/dev/null |
+        /usr/bin/python3 scripts/profile-covers.py "$team" "$bundle.broadcast" "$2"
 }
 install_verified() {
     local candidate=$1 device=$2
@@ -234,7 +236,7 @@ install_device() (
     xcodebuild -project OpenScreens.xcodeproj -scheme 'OpenScreens iOS' -configuration Release \
         -destination "platform=iOS,id=$udid" -derivedDataPath "$build" \
         -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-        "SOSOREMOTE_DIRECTORY_URL=$directory" "DEVELOPMENT_TEAM=$team" "OPENSCREENS_BUNDLE_ID=$bundle" CODE_SIGN_ENTITLEMENTS= \
+        "SOSOREMOTE_DIRECTORY_URL=$directory" "DEVELOPMENT_TEAM=$team" "OPENSCREENS_BUNDLE_ID=$bundle" SOSO_IOS_ENTITLEMENTS=Apps/iOS/Internet.entitlements \
         CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' -quiet build
     bash scripts/check-device-build.sh "$app" signed "$directory" "$bundle"
     touch "$work/verified"
