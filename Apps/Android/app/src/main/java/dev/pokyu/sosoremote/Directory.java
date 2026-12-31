@@ -41,6 +41,7 @@ final class Directory {
         }
     }
     WebSocket connect(AccountStore.Login login, WebSocketListener listener) {
-        return client.newWebSocket(request("assist",login).build(),listener);
+        return client.newWebSocket(request("assist",login)
+                .header("X-SoSoRemote-Assist","mac-viewer").build(),listener);
     }
 }

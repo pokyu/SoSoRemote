@@ -28,15 +28,18 @@ import okio.ByteString;
 public final class SoSoRemote extends Application {
     enum State { IDLE, WAITING, INCOMING, CONSENT, STARTING, VIEWER, HOST }
     record Peer(UUID id, String name, String platform, boolean busy) {
-        static Peer read(JSONObject value) throws JSONException {
+        static Peer read(JSONObject value) throws JSONException { return read(value,false); }
+        // Macs may send an invitation, never appear as a phone to control.
+        static Peer read(JSONObject value, boolean viewer) throws JSONException {
             String platform = value.getString("platform");
-            if (!List.of("android","iPhone","iPad").contains(platform)) throw new JSONException("Platform");
+            if (!List.of("android","iPhone","iPad").contains(platform) &&
+                    !(viewer && platform.equals("mac"))) throw new JSONException("Platform");
             String name = value.getString("name").replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
             return new Peer(UUID.fromString(value.getString("id")),name.isEmpty() ? platform : name,platform,
                     value.optBoolean("busy"));
         }
         boolean android() { return platform.equals("android"); }
-        String label() { return android() ? "Android" : platform; }
+        String label() { return android() ? "Android" : platform.equals("mac") ? "Mac" : platform; }
         String code() { return id.toString().substring(0,6).toUpperCase(Locale.ROOT); }
     }
     record Image(Bitmap bitmap, int revision, long sequence, long base, long shown) {}
@@ -356,7 +359,7 @@ public final class SoSoRemote extends Application {
                     send(new JSONObject().put("type","end").put("id",msg.getString("id")));
                     return;
                 }
-                peer = Peer.read(msg.getJSONObject("peer"));
+                peer = Peer.read(msg.getJSONObject("peer"),true);
                 if (peer.id().equals(login.device)) throw new JSONException("Self");
                 session = UUID.fromString(msg.getString("id"));
                 incomingKey = msg.getString("key");
@@ -376,10 +379,13 @@ public final class SoSoRemote extends Application {
                 });
             }
             case "connected" -> {
-                if (!matches(msg) || !(state == State.WAITING || state == State.STARTING) ||
-                        !peer.id().equals(Peer.read(msg.getJSONObject("peer")).id())) throw new JSONException("Session");
                 boolean host = state == State.STARTING;
+                if (!matches(msg) || !(state == State.WAITING || host)) throw new JSONException("Session");
+                Peer remote = Peer.read(msg.getJSONObject("peer"),host);
+                if (!peer.id().equals(remote.id()) || !peer.platform().equals(remote.platform()))
+                    throw new JSONException("Peer");
                 String mode = msg.getString("mode");
+                if (!mode.equals("view") && !mode.equals("control")) throw new JSONException("Mode");
                 if (("control".equals(mode) && !control) || (host && (!incomingKey.equals(msg.getString("key"))
                         || service == null || control != mode.equals("control")))) throw new JSONException("Consent");
                 if (!host && !foreground) { end(null); return; }

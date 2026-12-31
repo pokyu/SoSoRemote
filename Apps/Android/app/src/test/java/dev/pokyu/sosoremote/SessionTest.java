@@ -8,6 +8,22 @@ import java.util.UUID;
 import static org.junit.Assert.*;
 
 public final class SessionTest {
+    @Test public void onlyAnInvitationMayNameAMacAsItsViewer() throws Exception {
+        UUID id = UUID.randomUUID();
+        var source = new org.json.JSONObject().put("id",id.toString()).put("name","Studio").put("platform","mac");
+        assertThrows(org.json.JSONException.class,() -> SoSoRemote.Peer.read(source));
+        SoSoRemote.Peer mac = SoSoRemote.Peer.read(source,true);
+        assertEquals(id,mac.id());
+        assertEquals("Mac",mac.label());
+        assertFalse(mac.android());
+        for (String kind : java.util.List.of("android","iPhone","iPad")) {
+            source.put("platform",kind);
+            assertEquals(kind,SoSoRemote.Peer.read(source).platform());
+            assertEquals(kind,SoSoRemote.Peer.read(source,true).platform());
+        }
+        source.put("platform","other");
+        assertThrows(org.json.JSONException.class,() -> SoSoRemote.Peer.read(source,true));
+    }
     private static TouchPolicy.Touch drag(int rev, long frame) {
         return new TouchPolicy.Touch(0.25f,0.31f,0.9f,0.46f,230,rev,frame);
     }

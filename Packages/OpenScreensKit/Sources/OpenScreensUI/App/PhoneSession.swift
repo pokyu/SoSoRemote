@@ -22,7 +22,7 @@ struct PhoneSession: View {
         ScrollView {
             VStack(spacing:18) {
                 PhoneSymbol(android:peer.isAndroid,symbol:peer.isAndroid ? "rectangle.portrait" :
-                              peer.platform == "iPad" ? "ipad" : "iphone",size:78)
+                              peer.isMac ? "desktopcomputer" : peer.platform == "iPad" ? "ipad" : "iphone",size:78)
                 VStack(spacing:6) {
                     Text(peer.displayName).font(.title2.bold()).lineLimit(3).truncationMode(.middle)
                     Text(peer.label+" · "+peer.code).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)

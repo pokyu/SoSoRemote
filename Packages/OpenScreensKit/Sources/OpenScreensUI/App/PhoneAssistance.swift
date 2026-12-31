@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import Foundation
 import MobileAssist
 import Observation
@@ -71,11 +71,15 @@ final class PhoneAssistance {
                 // Only intentional suspension can leave the upload extension
                 // active. A foreground network failure revokes local consent
                 // even when the extension has a different live socket.
+                #if os(iOS)
                 let live = BroadcastPermit.current
                 if let live { BroadcastPermit.revoke(live) }
                 if live != nil || stage == .sharing || stage == .picker {
                     notice = "连接中断，已请求停止共享。若仍有直播指示，请点它并选择「停止」。"
                 } else if presenting { notice = "连接中断，请重新发起协助。" }
+                #else
+                if presenting { notice = "连接中断，请重新发起协助。" }
+                #endif
                 reset()
                 detach()
                 availability = .unavailable
@@ -91,6 +95,9 @@ final class PhoneAssistance {
         guard canInvite, stage == .idle, availability == .ready, let socket,
               let target = peers.first(where:{ $0.id == device.id && $0.busy != true }),
               device.platform != .mac, Self.matches(device,target), !operate || target.isAndroid else { return }
+        #if os(macOS)
+        guard target.acceptsMac == true else { notice = "请先更新对方的 SoSoRemote，再发起协助。"; return }
+        #endif
         let pending = AssistOffer()
         notice = nil
         peer = target
@@ -104,6 +111,7 @@ final class PhoneAssistance {
         }
     }
 
+    #if os(iOS)
     func prepare() {
         guard stage == .incoming, let session, let socket else { return }
         stage = .preparing
@@ -112,6 +120,7 @@ final class PhoneAssistance {
             catch { socket.close() }
         }
     }
+    #endif
     func end(_ reason: String? = nil) {
         guard presenting else { return }
         if let socket, let session {
@@ -129,7 +138,7 @@ final class PhoneAssistance {
         if !devices.contains(where:{ Self.matches($0,peer) }) { end("对方设备已从账号移除。") }
     }
     private static func matches(_ device: AccountDevice, _ peer: AssistPeer) -> Bool {
-        device.id == peer.id && device.platform != .mac && device.platformName == peer.label
+        device.id == peer.id && peer.isViewer && device.platformName == peer.label
     }
     private func expire(after seconds:Int) {
         timer?.cancel()
@@ -146,9 +155,11 @@ final class PhoneAssistance {
         availability = .connecting
     }
     private func reset(preserveBroadcast:Bool = false) {
+        #if os(iOS)
         if !preserveBroadcast, let session, stage == .picker || stage == .preparing || stage == .sharing {
             BroadcastPermit.revoke(session)
         }
+        #endif
         socket?.disablePath()
         timer?.cancel()
         timer = nil
@@ -199,11 +210,13 @@ final class PhoneAssistance {
         case "roster":
             guard let list = msg.peers, Set(list.map(\.id)).count == list.count,
                   list.allSatisfy({ $0.isPhone && $0.id != local }) else { throw AssistError.peer }
+            #if os(iOS)
             // A resumed host receives "starting"/"sharing" before its first
             // roster. Otherwise the old extension is no longer attached.
             if availability != .ready, stage == .idle, let live = BroadcastPermit.current {
                 BroadcastPermit.revoke(live)
             }
+            #endif
             availability = .ready
             peers = list
         case "pending":
@@ -213,9 +226,10 @@ final class PhoneAssistance {
                 return
             }
             session = id
+        #if os(iOS)
         case "incoming":
             guard let id = msg.id, let remote = msg.peer, remote.id != local,
-                  remote.isPhone, let key = msg.key, msg.mode == "view" else { throw AssistError.peer }
+                  remote.isViewer, let key = msg.key, msg.mode == "view" else { throw AssistError.peer }
             if account.directory?.devices.contains(where:{ Self.matches($0,remote) }) != true {
                 await account.refresh()
             }
@@ -243,7 +257,7 @@ final class PhoneAssistance {
                 end("无法开启共享。请用同一签名安装 App 和屏幕直播扩展，在真机上重试。")
             }
         case "starting", "sharing":
-            guard let id = msg.id, let remote = msg.peer, remote.id != local, remote.isPhone,
+            guard let id = msg.id, let remote = msg.peer, remote.id != local, remote.isViewer,
                   (session == nil && stage == .idle) || (session == id && peer?.id == remote.id)
             else { throw AssistError.peer }
             guard BroadcastPermit.approved(id) else {
@@ -260,8 +274,10 @@ final class PhoneAssistance {
                 stage = .picker
                 expire(after:60)
             }
+        #endif
         case "connected":
-            guard stage == .requesting, let id = msg.id, id == session, let peer, msg.peer?.id == peer.id,
+            guard stage == .requesting, let id = msg.id, id == session, let peer, peer.isPhone,
+                  msg.peer?.id == peer.id, msg.peer?.platform == peer.platform,
                   let offer, let key = msg.key, let mode = msg.mode, mode == "view" || (mode == "control" && operates && peer.isAndroid),
                   account.directory?.devices.contains(where:{ Self.matches($0,peer) }) == true else {
                 if let id = msg.id { try await connection.end(id) }
@@ -280,6 +296,7 @@ final class PhoneAssistance {
             guard let id = msg.id, id == session else { return }
             reset()
             notice = switch msg.reason {
+            case "upgrade": "请先更新对方的 SoSoRemote，再发起协助。"
             case "declined": "对方拒绝了请求。"
             case "cancelled": "对方取消了请求。"
             case "revoked": "设备已从账号移除。"
@@ -290,8 +307,12 @@ final class PhoneAssistance {
         case "unavailable":
             guard stage == .requesting else { return }
             reset()
-            notice = msg.reason == "slow" ? "请求太频繁，请稍后再试。" :
-                     msg.reason == "busy" ? "对方正在协助中。" : "对方设备已离线，请重新打开 App。"
+            notice = switch msg.reason {
+            case "slow": "请求太频繁，请稍后再试。"
+            case "busy": "对方正在协助中。"
+            case "upgrade": "请先更新对方的 SoSoRemote，再发起协助。"
+            default: "请在对方设备上重新打开 SoSoRemote。"
+            }
         default: throw AssistError.protocolViolation
         }
     }

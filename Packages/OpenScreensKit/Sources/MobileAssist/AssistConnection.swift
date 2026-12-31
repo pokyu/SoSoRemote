@@ -6,9 +6,12 @@ public struct AssistPeer: Codable, Sendable, Identifiable, Equatable {
     public let name: String
     public let platform: String
     public let busy: Bool?
+    public let acceptsMac: Bool?
+    public var isMac: Bool { platform == "mac" }
+    public var isViewer: Bool { isMac || isPhone }
     public var isAndroid: Bool { platform == "android" }
     public var isPhone: Bool { isAndroid || platform == "iPhone" || platform == "iPad" }
-    public var label: String { isAndroid ? "Android" : platform }
+    public var label: String { isAndroid ? "Android" : isMac ? "Mac" : platform }
     public var code: String { String(id.uuidString.prefix(6)) }
     public var displayName: String {
         let clean = name.unicodeScalars.filter {
@@ -66,7 +69,10 @@ public final class AssistConnection: Sendable {
         var req = URLRequest(url:target,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:18)
         let scheme: String, value: String
         switch credential {
-        case .account(let token): scheme = "Bearer"; value = token
+        case .account(let token):
+            scheme = "Bearer"
+            value = token
+            req.setValue("mac-viewer",forHTTPHeaderField:"X-SoSoRemote-Assist")
         case .broadcast(let ticket): scheme = "Broadcast"; value = ticket
         }
         guard value.wholeMatch(of:/[A-Za-z0-9_-]{43}/) != nil else { throw AssistError.credentials }

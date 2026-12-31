@@ -227,7 +227,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         scaffold(true);
         brand(false);
         add(page,text(register ? "创建账号" : "手机协助",31,primary,true),28);
-        add(page,text("手机和平板登录同一账号，选择设备即可发起协助。",15,muted,false),7);
+        add(page,text("用手机、平板或 Mac 登录同一账号即可发起协助。",15,muted,false),7);
         int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         user = add(page,field("用户名",type),24);
         user.setText(previous);
@@ -357,8 +357,8 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         }
         if (app.phones.isEmpty()) {
             LinearLayout guide = add(page,panel(),12);
-            add(guide,text("在另一台手机上打开 SoSoRemote",18,primary,true),0);
-            add(guide,text("登录同一账号并保持应用打开。对方确认后，你就可以查看屏幕，或请求操作 Android 设备。",15,muted,false),10);
+            add(guide,text("在另一台设备上打开 SoSoRemote",18,primary,true),0);
+            add(guide,text("两台手机登录同一账号后可在这里发起协助。用 Mac 操作本机时，请在电脑上选择这台设备。",15,muted,false),10);
         }
         add(page,text("对方确认后优先公网直连，双方可见公网地址。直连不通会自动使用加密中继。",13,muted,false),18);
     }
