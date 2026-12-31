@@ -1438,9 +1438,11 @@ struct AccountPanel: View {
             .sheet(item: $editingDevice) { device in
                 RenameAccountDevice(account: account, device: device)
             }
-            .confirmationDialog("从账号移除此设备？", isPresented: Binding(
+            // Avoid stacking a second anchored popover over the device menu on iPad.
+            .alert("从账号移除此设备？", isPresented: Binding(
                 get: { removal != nil }, set: { if !$0 { removal = nil } }
-            ), titleVisibility: .visible, presenting: removal) { device in
+            ), presenting: removal) { device in
+                Button("取消", role: .cancel) {}
                 Button("移除 " + device.name, role: .destructive) { Task { await account.remove(device.id) } }
             } message: { device in
                 Text("设备编号 " + device.displayCode + "。该设备的远控连接将结束，再次使用需重新登录。")

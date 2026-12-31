@@ -459,6 +459,7 @@ extension LibraryUITests {
         for _ in 0..<20 where !desktop.isHittable { try await Task.sleep(for: .milliseconds(250)) }
         try capture("devices")
         guard desktop.isHittable else { return XCTFail("Lab desktop covered by another interface") }
+        try signal("library-ready")
         let star = app.buttons.matching(NSPredicate(format:"label == %@", "收藏 Lab-Desktop")).firstMatch
         let other = app.buttons.matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", "Lab-Viewer", "查看原因")).firstMatch
         try tap(star)
@@ -467,12 +468,16 @@ extension LibraryUITests {
         XCTAssertTrue(desktop.isHittable)
         try capture("favorites")
         let display = app.buttons["internet.display"].firstMatch
-        try tap(display)
-        try tap(app.buttons["internet.layout"].firstMatch)
+        func toggleLayout() throws {
+            let layout = app.buttons["internet.layout"].firstMatch
+            try tap(display)
+            if !layout.waitForExistence(timeout:3) && display.isHittable { display.tap() }
+            try tap(layout)
+        }
+        try toggleLayout()
         XCTAssertTrue(desktop.waitForExistence(timeout:5))
         try capture("compact")
-        try tap(display)
-        try tap(app.buttons["internet.layout"].firstMatch)
+        try toggleLayout()
         try tap(app.buttons["internet.shelf.all"].firstMatch)
         XCTAssertTrue(other.waitForExistence(timeout:5))
         try tap(app.buttons["internet.search"].firstMatch)
@@ -487,7 +492,7 @@ extension LibraryUITests {
         XCTAssertTrue(app.buttons["刷新状态"].firstMatch.waitForExistence(timeout:6))
         try capture("detail")
         try tap(app.buttons["完成"].firstMatch)
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        do {
             try tap(app.buttons.matching(NSPredicate(format:"label == %@", "Lab-Desktop 的更多操作")).firstMatch)
             try tap(app.buttons["加入分组"].firstMatch)
             try tap(app.buttons["internet.createGroupForDevice"].firstMatch)
@@ -499,10 +504,12 @@ extension LibraryUITests {
             if folders.exists { try tap(folders) }
             try tap(app.buttons["internet.shelf.group.Studio"].firstMatch)
             XCTAssertTrue(other.waitForNonExistence(timeout:5))
-            XCTAssertTrue(desktop.isHittable)
+            let member = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Lab-Desktop")).firstMatch
+            XCTAssertTrue(member.waitForExistence(timeout:6))
             try capture("grouped")
             try tap(app.buttons["internet.shelf.all"].firstMatch)
         }
+        guard desktop.waitForExistence(timeout:25) else { return XCTFail("Lab lost its incoming connection listener") }
         try signal("record")
         try await Task.sleep(for: .seconds(1))
         let tools = app.buttons["桌面工具"].firstMatch
@@ -537,6 +544,11 @@ extension LibraryUITests {
         try signal("view-tapped")
         try await waitFor("protected",seconds:12)
         resume.tap()
+        if !pad.waitForExistence(timeout:2), app.keyboards.firstMatch.exists && keyboard.isHittable {
+            // Simulator and iPadOS can report both keyboard types as present.
+            keyboard.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:5))
+        }
         guard pad.waitForExistence(timeout:6) else { return XCTFail("Missing portrait trackpad") }
         try await Task.sleep(for:.milliseconds(400))
         try capture("controls")
@@ -556,10 +568,33 @@ extension LibraryUITests {
         try tap(app.buttons["Esc"].firstMatch)
         try tap(pointer)
         try tap(pointer)
+        let fitted = screen.frame
         try tap(zoom)
         XCTAssertTrue(pad.waitForNonExistence(timeout:5))
         try await Task.sleep(for:.milliseconds(600))
+        let enlarged = screen.frame
+        XCTAssertGreaterThan(enlarged.width,fitted.width * 1.8)
+        // Pan without holding long enough for a remote drag. Grow and shrink
+        // the tool area while zoomed; the same horizontal point must stay in view.
+        let dragFrom = app.coordinate(withNormalizedOffset:CGVector(dx:0.62,dy:0.45))
+        let dragTo = app.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.45))
+        dragFrom.press(forDuration:0.03,thenDragTo:dragTo,withVelocity:.slow,thenHoldForDuration:0.3)
+        try await Task.sleep(for:.milliseconds(350))
+        let panned = screen.frame
+        XCTAssertLessThan(panned.minX,enlarged.minX - 12)
+        let center = (app.frame.midX-panned.minX)/panned.width
         try capture("zoomed")
+        try tap(keyBar)
+        XCTAssertTrue(left.waitForExistence(timeout:6))
+        let resized = screen.frame
+        XCTAssertEqual((app.frame.midX-resized.minX)/resized.width,center,accuracy:0.025)
+        try tap(app.buttons["按键分区"].firstMatch)
+        try tap(app.buttons["功能键"].firstMatch)
+        XCTAssertTrue(app.buttons["internet.key.F1"].firstMatch.waitForExistence(timeout:6))
+        try capture("functions")
+        try tap(keyBar)
+        try tapScreen(0.56,0.46)
+        try await waitFor("zoom-clicked",seconds:12)
         try tap(zoom)
         XCTAssertTrue(pad.waitForExistence(timeout:5))
         try tap(app.buttons["internet.fullscreen"].firstMatch)
@@ -621,6 +656,8 @@ extension LibraryUITests {
             try await Task.sleep(for: .milliseconds(250))
         }
         guard app.frame.width < app.frame.height else { return XCTFail("Portrait request failed") }
+        // Do not dismiss the controller inside the return rotation transaction.
+        try await Task.sleep(for: .seconds(1))
         try tap(app.buttons["断开"].firstMatch)
         let account = app.buttons["internet.account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 8))

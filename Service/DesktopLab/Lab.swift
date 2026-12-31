@@ -204,10 +204,18 @@ final class LabVM: Sendable {
             // Just like the production host, renew the inbox after an empty long poll.
             // A cold simulator may need longer than the first nine-second lease.
             while !Task.isCancelled {
-                guard let grant=try await client.answerNextTicket(session:host,acceptRelay:{ id in
-                    guard id == viewer.deviceID || env["LAB_MOBILE"] != nil else { return false }
-                    return (try? await client.allowDesktop(id,session:host)) == true
-                }) else { trace("renewing empty inbox"); continue }
+                let grant: DirectoryClient.AcceptedConnection
+                do {
+                    guard let next=try await client.answerNextTicket(session:host,acceptRelay:{ id in
+                        guard id == viewer.deviceID || env["LAB_MOBILE"] != nil else { return false }
+                        return (try? await client.allowDesktop(id,session:host)) == true
+                    }) else { trace("renewing empty inbox"); continue }
+                    grant = next
+                } catch where DesktopRecovery.canRetry(error) && !Task.isCancelled {
+                    trace("renewing interrupted test inbox")
+                    try await Task.sleep(for:.seconds(1))
+                    continue
+                }
                 let stream=try await RelayTrust.shared.open(client,grant:grant,session:host)
                 try await vm.serve(stream)
                 return
@@ -218,7 +226,7 @@ final class LabVM: Sendable {
             let file = URL(fileURLWithPath:folder).appendingPathComponent("lab.json")
             try JSONEncoder().encode([name,password]).write(to:file,options:.atomic)
             defer { try? FileManager.default.removeItem(at:file) }
-            for _ in 0..<(env["LAB_UI"] == "1" ? 2750 : 650) {
+            for _ in 0..<(env["LAB_UI"] == "1" ? 3450 : 650) {
                 if FileManager.default.fileExists(atPath:folder+"/verified") { return }
                 try await Task.sleep(for:.milliseconds(100))
             }

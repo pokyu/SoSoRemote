@@ -12,6 +12,9 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
     var frameSizeChanged: ((CGSize) -> Void)?
     var zoomChanged: ((Bool) -> Void)?
     var keyboardChanged: ((Bool) -> Void)?
+    // Some iPads show both a connected hardware keyboard and the on-screen
+    // keyboard. Respect an explicit dismissal across taps and temporary sheets.
+    private var manualFocus = false
     private var zoomed = false
     private var visibleCenter = CGPoint(x:0.5,y:0.5)
     private var relayout = false
@@ -262,6 +265,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
             resetFingers()
             updateMode()
         }
+        if note.name == .GCKeyboardDidConnect || note.name == .GCKeyboardDidDisconnect { manualFocus = false }
         if note.name == .GCKeyboardDidDisconnect {
             keyboard.resignFirstResponder()
             hardwareChanged?(false)
@@ -270,7 +274,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         }
     }
     private func focusHardware() {
-        let active = GCKeyboard.coalesced != nil
+        let active = GCKeyboard.coalesced != nil && !manualFocus
         hardwareChanged?(active)
         if active && !viewing && image != nil && !keyboard.isFirstResponder { keyboard.becomeFirstResponder() }
     }
@@ -320,6 +324,7 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
         writer = nil
         image = nil
         screen.isHidden = true
+        manualFocus = false
         previousSize = .zero
         visibleCenter = CGPoint(x:0.5,y:0.5)
         cursor = visibleCenter
@@ -503,8 +508,15 @@ final class TouchDesktop: UIScrollView, UIScrollViewDelegate, UIGestureRecognize
     }
     func toggleKeyboard() {
         guard input?.canOperate == true, image != nil else { return }
-        if keyboard.isFirstResponder { keyboard.resignFirstResponder() }
-        else { keyboard.becomeFirstResponder() }
+        if keyboard.isFirstResponder {
+            manualFocus = true
+            hardwareChanged?(false)
+            keyboard.resignFirstResponder()
+        } else {
+            manualFocus = false
+            hardwareChanged?(GCKeyboard.coalesced != nil)
+            keyboard.becomeFirstResponder()
+        }
     }
     func key(_ code:Int,flags:UInt64 = 0) {
         for event in DesktopInput.tap(code,flags:flags) { send(event) }

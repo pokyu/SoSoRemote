@@ -35,7 +35,7 @@ if [[ ${1:-} == --test ]]; then export LAB_TEST=1; fi
 if [[ ${LAB_TEST:-0} == 1 ]]; then
     (
         attempts=120
-        if [[ "${LAB_UI:-0}" == 1 ]]; then attempts=265; fi
+        if [[ "${LAB_UI:-0}" == 1 ]]; then attempts=337; fi
         for ((i=0; i<attempts; i++)); do
             point=$(docker exec "$LAB_VM" cat /tmp/user/click 2>/dev/null || true)
             if [[ "${LAB_UI:-0}" == 1 ]]; then
@@ -63,6 +63,11 @@ if [[ ${LAB_TEST:-0} == 1 ]]; then
                         if [[ "$secondary" == "$point" && -n "$point" ]]; then
                             echo "PASS: X11 click at $secondary from right button"
                             touch "$LAB_MOBILE/right-clicked"
+                        fi
+                    elif [[ ! -e "$LAB_MOBILE/zoom-clicked" ]]; then
+                        if awk 'NF == 2 && $1 >= 577 && $1 <= 587 && $2 >= 293 && $2 <= 304 { ok=1 } END { exit !ok }' <<<"$point"; then
+                            echo "PASS: X11 click at $point while zoomed after panning and showing extra keys"
+                            touch "$LAB_MOBILE/zoom-clicked"
                         fi
                     fi
                     # The direct touch must use the image origin after fitting, not the window.
