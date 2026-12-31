@@ -43,7 +43,8 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
     private boolean dark, registering, editingLogin, visitingSettings, resumed;
     private int bg, card, primary, muted, accent, soft, positive, danger, border;
     private LinearLayout page;
-    private TextView error, waiting;
+    private TextView error, waiting, mode, help;
+    private final Runnable checkFreshness = this::updateMode;
     private Button submit;
     private EditText user, password, invitation;
     private ScreenView screen;
@@ -85,6 +86,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         if (app.state == SoSoRemote.State.VIEWER && app.image != null) frame(app.image);
     }
     private void concealScreen() {
+        root.removeCallbacks(checkFreshness);
         if (screen != null) screen.clear();
     }
     @Override protected void onStop() {
@@ -445,6 +447,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
     }
     private void viewer() {
         theme(true);
+        concealScreen();
         root.removeAllViews();
         LinearLayout body = stack(false);
         root.addView(body,new FrameLayout.LayoutParams(MATCH,MATCH));
@@ -455,7 +458,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         TextView label = add(identity,text(app.peer.name(),17,primary,true),0);
         label.setMaxLines(1);
         label.setEllipsize(TextUtils.TruncateAt.END);
-        add(identity,text((app.control ? "可操作" : "仅观看") + (app.direct ? "  ·  公网直连" : "  ·  加密中继"),12,app.control ? positive : accent,true),1);
+        mode = add(identity,text("",12,accent,true),1);
         top.addView(action("结束",card,danger,()->app.end("本次协助已结束")),WRAP,WRAP);
         FrameLayout stage = new FrameLayout(this);
         body.addView(stage,new LinearLayout.LayoutParams(MATCH,0,1));
@@ -463,17 +466,38 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         stage.addView(screen,MATCH,MATCH);
         waiting = text("正在接收画面…",16,muted,false);
         stage.addView(waiting,new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.CENTER));
+        help = null;
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT) {
-            TextView help = add(body,text(app.control ? "在画面中点按或滑动" : "由对方在设备上操作",14,muted,false),0);
+            help = add(body,text("",14,muted,false),0);
             help.setPadding(dp(14),dp(12),dp(14),dp(12));
             help.setGravity(Gravity.CENTER);
         }
+        updateMode();
         if (app.image != null) frame(app.image);
+    }
+    private void updateMode() {
+        if (screen == null || app.state != SoSoRemote.State.VIEWER) return;
+        SoSoRemote.Image current = app.image;
+        boolean stale = current != null && android.os.SystemClock.elapsedRealtime()-current.shown() >= 1800;
+        boolean interactive = app.control && current != null && !stale && TouchPolicy.acceptsInput(current.revision());
+        String title = !app.control ? "仅观看" : current == null ? "等待画面" :
+                interactive ? "可操作" : stale ? "操作暂停 · 正在刷新" : "操作暂停 · 仅观看";
+        title += app.direct ? "  ·  公网直连" : "  ·  加密中继";
+        if (title.contentEquals(mode.getText())) return;
+        mode.setText(title);
+        mode.setTextColor(interactive ? positive : app.control && current != null ? 0xffffc66d : accent);
+        screen.setContentDescription(interactive ? "对方屏幕，可点按或滑动" : "对方屏幕，仅观看");
+        if (help != null) help.setText(!app.control ? "由对方在设备上操作" :
+                current == null ? "正在连接对方设备" : stale ? "画面更新后可继续操作" :
+                interactive ? "在画面中点按或滑动" : "请对方打开可操作的全屏应用");
     }
     @Override public void frame(SoSoRemote.Image frame) {
         if (!resumed || screen == null || app.state != SoSoRemote.State.VIEWER) return;
         waiting.setVisibility(View.GONE);
         screen.update(frame);
+        updateMode();
+        root.removeCallbacks(checkFreshness);
+        if (app.control) root.postDelayed(checkFreshness,Math.max(10,1810-(android.os.SystemClock.elapsedRealtime()-frame.shown())));
     }
 
     private static final class PhoneArt extends View {

@@ -74,6 +74,11 @@ public struct BroadcastPermit: Codable, Sendable {
               approved(value.session) else { throw AssistError.credentials }
         return value
     }
+    public static var current: UUID? {
+        guard let marker = try? read(.consent),
+              let id = UUID(uuidString:String(decoding:marker,as:UTF8.self)), approved(id) else { return nil }
+        return id
+    }
     public static func approved(_ id: UUID) -> Bool {
         (try? read(.consent,session:id)) == Data(id.uuidString.utf8)
     }

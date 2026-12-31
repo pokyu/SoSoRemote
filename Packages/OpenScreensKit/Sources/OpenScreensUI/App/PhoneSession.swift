@@ -82,9 +82,15 @@ struct PhoneSession: View {
             HStack(spacing:10) {
                 VStack(alignment:.leading,spacing:3) {
                     Text(peer.displayName).font(.headline).lineLimit(1).truncationMode(.middle)
-                    Text((assistance.operates ? "可操作" : "仅观看") + (assistance.direct ? " · 公网直连" : " · 加密中继"))
-                        .font(.caption.weight(.semibold)).foregroundStyle(assistance.operates ? Color.mint : Color.cyan)
-                        .accessibilityIdentifier("phone.mode")
+                    TimelineView(.periodic(from:.now,by:0.35)) { _ in
+                        let ready = assistance.image?.allowsInput == true && assistance.fresh
+                        let mode = !assistance.operates ? "仅观看" : assistance.image == nil ? "等待画面" :
+                            ready ? "可操作" : assistance.fresh ? "操作暂停 · 仅观看" : "操作暂停 · 正在刷新"
+                        Text(mode + (assistance.direct ? " · 公网直连" : " · 加密中继"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(!assistance.operates ? Color.cyan : ready ? Color.mint : Color.orange)
+                            .accessibilityIdentifier("phone.mode")
+                    }
                 }
                 Spacer(minLength:0)
                 Button(role:.destructive) { assistance.end() } label: {
@@ -102,17 +108,6 @@ struct PhoneSession: View {
                             PhoneCanvas(assistance:assistance,image:image)
                                 .frame(width:w*scale,height:h*scale)
                                 .accessibilityIdentifier("phone.screen")
-                            if assistance.operates {
-                                TimelineView(.periodic(from:.now,by:0.35)) { _ in
-                                    if !assistance.fresh || !image.allowsInput {
-                                        Label(!assistance.fresh ? "正在刷新画面，操作已暂停" : "仅观看，请对方打开全屏应用",
-                                              systemImage:!assistance.fresh ? "clock.arrow.circlepath" : "lock")
-                                            .font(.footnote.weight(.medium)).padding(.horizontal,14).padding(.vertical,10)
-                                            .background(.ultraThinMaterial,in:Capsule()).padding(.top,12)
-                                            .frame(maxHeight:.infinity,alignment:.top)
-                                    }
-                                }.allowsHitTesting(false)
-                            }
                         } else {
                             ProgressView("正在接收画面…").tint(.white)
                         }
@@ -121,6 +116,8 @@ struct PhoneSession: View {
             }
             if !assistance.operates {
                 Text("由对方在设备上操作").font(.footnote).foregroundStyle(.secondary).padding(12)
+            } else if assistance.image?.allowsInput == false {
+                Text("请对方打开可操作的全屏应用").font(.footnote).foregroundStyle(.secondary).padding(12)
             }
         }.foregroundStyle(.white).background(Color(red:0.035,green:0.05,blue:0.08))
             .preferredColorScheme(.dark)

@@ -483,7 +483,8 @@ extension LibraryUITests {
             throw Failure.timeout
         }
         let mode = app.staticTexts["phone.mode"].firstMatch
-        XCTAssertTrue(mode.label.hasPrefix(onlyView || broadcast ? "仅观看" : "可操作"))
+        if onlyView || broadcast { XCTAssertTrue(mode.label.hasPrefix("仅观看")) }
+        else { XCTAssertTrue(mode.label.hasPrefix("可操作") || mode.label.hasPrefix("操作暂停")) }
         try signal("frame")
         try capture("first")
         if broadcast {
@@ -493,6 +494,10 @@ extension LibraryUITests {
             try capture("broadcast-screen")
         } else {
             try await waitFor("clock-ready",seconds:95)
+            if !onlyView {
+                let active = NSPredicate(format:"label BEGINSWITH %@", "可操作")
+                guard app.staticTexts.matching(active).firstMatch.waitForExistence(timeout:12) else { throw Failure.missingControl }
+            }
             try capture("clock")
             func point(_ dx:Double,_ dy:Double) -> XCUICoordinate {
                 screen.coordinate(withNormalizedOffset:CGVector(dx:dx,dy:dy))

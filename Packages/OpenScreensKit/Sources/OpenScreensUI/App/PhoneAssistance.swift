@@ -46,7 +46,8 @@ final class PhoneAssistance {
         Self.owner = self
         defer {
             if generation == token {
-                reset(preserveBroadcast:true)
+                let sameLogin = account.login?.session.deviceID == login.session.deviceID
+                reset(preserveBroadcast:Task.isCancelled && sameLogin)
                 detach()
                 if Self.owner === self { Self.owner = nil }
             }
@@ -67,8 +68,15 @@ final class PhoneAssistance {
                 } onCancel: { connection.close() }
             } catch {
                 guard generation == token, !Task.isCancelled else { return }
-                if presenting { notice = "连接中断，请重新发起协助。" }
-                reset(preserveBroadcast:true)
+                // Only intentional suspension can leave the upload extension
+                // active. A foreground network failure revokes local consent
+                // even when the extension has a different live socket.
+                let live = BroadcastPermit.current
+                if let live { BroadcastPermit.revoke(live) }
+                if live != nil || stage == .sharing || stage == .picker {
+                    notice = "连接中断，已请求停止共享。若仍有直播指示，请点它并选择「停止」。"
+                } else if presenting { notice = "连接中断，请重新发起协助。" }
+                reset()
                 detach()
                 availability = .unavailable
                 try? await Task.sleep(for:.seconds(delay))
@@ -191,6 +199,11 @@ final class PhoneAssistance {
         case "roster":
             guard let list = msg.peers, Set(list.map(\.id)).count == list.count,
                   list.allSatisfy({ $0.isPhone && $0.id != local }) else { throw AssistError.peer }
+            // A resumed host receives "starting"/"sharing" before its first
+            // roster. Otherwise the old extension is no longer attached.
+            if availability != .ready, stage == .idle, let live = BroadcastPermit.current {
+                BroadcastPermit.revoke(live)
+            }
             availability = .ready
             peers = list
         case "pending":

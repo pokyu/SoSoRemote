@@ -64,7 +64,7 @@ public final class ShareService extends Service {
     private final FramePacer pace = new FramePacer();
     private ScreenFrames.Pixels reference;
     private long lastSent;
-    private byte[] latestPacket;
+    private final Runnable replaceSurface = this::bindSurface;
     private volatile boolean pathReady;
     private long startBy;
 
@@ -73,8 +73,13 @@ public final class ShareService extends Service {
         if (stopped || worker == null) return;
         worker.post(()->{
             pace.path(active);
-            if (active && !stopped && latestPacket != null && socket != null)
-                app.sendFrame(crypto,socket,latestPacket);
+            // A path change must never revive an older window. Start the
+            // direct stream with a fresh independent image.
+            if (active && !stopped && visible && socket != null) {
+                pace.invalidate();
+                reference = null;
+                if (pending == null || pendingRevision != revision) requestFreshFrame(revision);
+            }
             sendLatest();
         });
     }
@@ -227,15 +232,34 @@ public final class ShareService extends Service {
             if (display != null && sourceWidth == width && sourceHeight == height) return;
             sourceWidth = width;
             sourceHeight = height;
+            windowChanged();
+            main.removeCallbacks(replaceSurface);
+            bindSurface();
+        } catch (RuntimeException error) { stopSharing("无法同步屏幕尺寸，请重新连接"); }
+    }
+
+    // Bind the revision to the producer, never to the time at which the
+    // worker dequeues a buffer. A queued image from another window cannot
+    // grant a touch or become a patch for the new window.
+    private void bindSurface() {
+        if (stopped || projection == null || !visible) return;
+        int epoch = revision, width = sourceWidth, height = sourceHeight;
+        if (width < 1 || height < 1) return;
+        try {
             double factor = Math.min(1.0,1280.0/Math.max(width,height));
             int w = Math.max(2,(int)Math.round(width*factor)), h = Math.max(2,(int)Math.round(height*factor));
             int dpi = getResources().getDisplayMetrics().densityDpi;
             ImageReader old = reader;
             ImageReader next = ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,4);
             reader = next;
-            windowChanged();
-            if (old != null) worker.post(()->{ releasePending(); old.close(); });
-            next.setOnImageAvailableListener(this::acquire,worker);
+            if (old != null) old.setOnImageAvailableListener(null,null);
+            worker.post(()->{
+                releasePending();
+                if (old != null) old.close();
+                reference = null;
+                pace.invalidate();
+            });
+            next.setOnImageAvailableListener(source -> acquire(source,epoch),worker);
             if (display == null) {
                 display = projection.createVirtualDisplay("SoSoRemote",w,h,dpi,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,next.getSurface(),null,main);
@@ -259,7 +283,6 @@ public final class ShareService extends Service {
             long now = SystemClock.elapsedRealtime();
             if (regions) pace.enableRegions();
             long ms = pace.acknowledged(sequence,now);
-            if (ms >= 0 && !pace.awaiting()) latestPacket = null;
             if (sequence <= 3 || sequence%12 == 0 || ms > 1600)
                 app.networkEvent("Frame " + sequence + " return ms " + ms + " long edge " + pace.dimension());
             sendLatest();
@@ -273,9 +296,11 @@ public final class ShareService extends Service {
         revision = ready ? version : version | TouchPolicy.VIEW_ONLY;
         touches.reset(revision);
         if (app != null) app.networkEvent("New window " + version + " interactive " + ready);
-        // Some devices do not emit a frame on a stationary screen. Reattach
-        // only the surface, never obtain a new projection behind the prompt.
-        if (worker != null && socket != null) {
+        // Coalesce the group of window events during an app transition.
+        // Keep the existing MediaProjection and change only its output.
+        main.removeCallbacks(replaceSurface);
+        if (worker != null && socket != null && visible) {
+            main.postDelayed(replaceSurface,90);
             int current = revision;
             worker.postDelayed(()->{
                 if (!stopped && visible && revision == current && pending == null &&
@@ -310,9 +335,8 @@ public final class ShareService extends Service {
         if (pending != null) pending.close();
         pending = null;
     }
-    private void acquire(ImageReader owner) {
-        if (stopped || owner != reader) return;
-        int rev = revision;
+    private void acquire(ImageReader owner, int rev) {
+        if (stopped || owner != reader || rev != revision) return;
         Image frame = owner.acquireLatestImage();
         if (frame == null) return;
         if (!visible || socket == null || crypto == null || rev != revision) {
@@ -380,7 +404,6 @@ public final class ShareService extends Service {
             if (update != null) reference = update.pixels();
             long sequence = AssistCipher.sequence(sealed);
             lastSent = SystemClock.elapsedRealtime();
-            latestPacket = update != null ? sealed : null;
             pace.sent(sequence,lastSent,update != null,sealed.length,update == null ? null : update.damage());
             touches.delivered(sequence,rev,freshness.captured(rev));
             if (sequence <= 3 || sequence%12 == 0) app.networkEvent("Frame sent " + sealed.length);
@@ -404,6 +427,7 @@ public final class ShareService extends Service {
         touches.reset(0);
         TouchAccess.end(this);
         main.removeCallbacks(safety);
+        main.removeCallbacks(replaceSurface);
         if (receiverRegistered) { unregisterReceiver(locked); receiverRegistered = false; }
         if (display != null) { display.release(); display = null; }
         if (projection != null) {
@@ -416,7 +440,7 @@ public final class ShareService extends Service {
         if (worker != null) {
             worker.removeCallbacks(refreshFrame);
             worker.removeCallbacks(render);
-            worker.post(()->{ releasePending(); reference = null; latestPacket = null; if (last != null) last.close(); });
+            worker.post(()->{ releasePending(); reference = null; if (last != null) last.close(); });
         }
         if (encoder != null) encoder.quitSafely();
         stopForeground(STOP_FOREGROUND_REMOVE);

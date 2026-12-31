@@ -41,6 +41,9 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert archive.read("SoSoRemote/真机安装说明.md") == pathlib.Path("真机安装说明.md").read_bytes()
     assert all(f.create_system == 3 for f in archive.infolist() if not f.filename.isascii())
     for file in ["安装到iPhone或iPad.command", "真机安装说明.md", "scripts/check-device-build.sh", "scripts/profile-covers.py", "scripts/development-teams.py", "scripts/validate-directory.py", "scripts/device-archive.py",
+                 "Packages/OpenScreensKit/Sources/OpenScreensUI/App/PhoneSession.swift",
+                 "Packages/OpenScreensKit/Sources/OpenScreensUI/App/PhoneAssistance.swift",
+                 "Packages/OpenScreensKit/Sources/MobileAssist/BroadcastPermit.swift",
                  "Apps/Broadcast/Info.plist", "Apps/Broadcast/SampleHandler.swift", "Apps/iOS/Internet.entitlements",
                  "scripts/check-ios-broadcast.py", "OpenScreens.xcodeproj/project.pbxproj", "Vendor/rootshell-vnc/Package.swift"]:
         entry = archive.getinfo("SoSoRemote/安装资源/" + file)

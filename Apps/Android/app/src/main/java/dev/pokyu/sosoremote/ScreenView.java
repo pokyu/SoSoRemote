@@ -37,7 +37,6 @@ final class ScreenView extends View {
         mark = 0;
         frame = null;
         image.setEmpty();
-        removeCallbacks(check);
         invalidate();
     }
     void update(SoSoRemote.Image next) {
@@ -46,17 +45,8 @@ final class ScreenView extends View {
             tracking = false;
         }
         frame = next;
-        if (app.control) {
-            removeCallbacks(check);
-            postDelayed(check,1850);
-        }
         fit();
         invalidate();
-    }
-    private final Runnable check = this::invalidate;
-    @Override protected void onDetachedFromWindow() {
-        removeCallbacks(check);
-        super.onDetachedFromWindow();
     }
     private void fit() {
         if (frame == null) return;
@@ -72,18 +62,6 @@ final class ScreenView extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (frame != null) canvas.drawBitmap(frame.bitmap(),null,image,pixels);
-        boolean stale = frame != null && SystemClock.elapsedRealtime()-frame.shown() > 1800;
-        if (app.control && frame != null && (stale || !TouchPolicy.acceptsInput(frame.revision()))) {
-            float density = getResources().getDisplayMetrics().density;
-            dot.setColor(0xdc182638);
-            float w = Math.min(getWidth()/2f,102*density), mid = getWidth()/2f;
-            canvas.drawRoundRect(mid-w,10*density,mid+w,44*density,17*density,17*density,dot);
-            dot.setColor(Color.WHITE);
-            dot.setTextSize(13*density);
-            dot.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(stale ? "正在刷新画面，操作已暂停" : "仅观看，请对方打开全屏应用",mid,32*density,dot);
-            return;
-        }
         float amount = (SystemClock.elapsedRealtime()-mark)/300f;
         if (tracking || amount < 1) {
             dot.setColor(0xff40d5ff);

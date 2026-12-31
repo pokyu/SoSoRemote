@@ -164,6 +164,19 @@ public final class SessionTest {
         assertFalse(FrameRegion.matches(FrameRegion.CUMULATIVE,5,4));
         assertFalse(FrameRegion.matches(FrameRegion.CUMULATIVE,0,4));
     }
+    @Test public void newWindowAndNewPathCannotReuseOldImageOrDelayedAck() {
+        FramePacer sender = new FramePacer();
+        sender.enableRegions();
+        sender.sent(1,0,true,7000,null);
+        sender.acknowledged(1,700);
+        FrameRegion patch = new FrameRegion(16,16,16,16);
+        sender.sent(2,750,true,900,patch);
+        sender.invalidate();
+        assertTrue(sender.available(754));
+        assertEquals(-1,sender.acknowledged(2,1400));
+        assertEquals(0,sender.anchor());
+        assertNull(sender.covering(patch));
+    }
     @Test public void compareUnalignedScreenEdgesAndPreventInvalidCrop() {
         int w=243,h=413;
         int[] original = new int[w*h], state = new int[w*h];

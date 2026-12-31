@@ -39,6 +39,11 @@ final class FramePacer {
         }
         return next;
     }
+    void invalidate() {
+        pending.clear();
+        buffered = 0;
+        confirmed = next = 0;
+    }
     void path(boolean direct) {
         if (this.direct == direct) return;
         this.direct = direct;
@@ -53,9 +58,7 @@ final class FramePacer {
         long age = now-pending.values().iterator().next().sent();
         if (age >= 6500) {
             // Recover using a full image and ignore later, stale ACKs.
-            pending.clear();
-            buffered = 0;
-            confirmed = 0;
+            invalidate();
             tier = WIDTH.length-1;
             window = 1;
             smallRun = lateRun = stable = 0;
