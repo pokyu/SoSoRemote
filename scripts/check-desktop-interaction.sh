@@ -63,6 +63,38 @@ import Foundation
             if let input = single.next(item) { codes.append(input.code) }
         }
         precondition(codes == [0,5])
+        // Keep the writer paused while the user types, saves, then hides the keyboard.
+        // Dropping the pending text at a normal end of editing fails this test.
+        let slow = DesktopInputQueue()
+        var external = MobileHeldKeys()
+        slow.activate()
+        for event in DesktopText.committed("编辑到末尾") { slow.emit(event) }
+        for event in DesktopInput.tap(1,flags:0x100000) { slow.emit(event) }
+        slow.emit(external.press(hid:80,code:123,flags:0))
+        for event in external.endEditing() { slow.emit(event) }
+        precondition(external.release(hid:80,flags:0) == nil)
+        precondition(external.endEditing().isEmpty)
+        slow.finish()
+        var recorded = [DesktopInput]()
+        for await item in slow.stream {
+            if let input = slow.next(item) { recorded.append(input) }
+        }
+        precondition(recorded.compactMap(\.characters).joined() == "编辑到末尾")
+        precondition(recorded.suffix(4).map(\.kind) == [.keyDown,.keyUp,.keyDown,.keyUp])
+        precondition(recorded.suffix(4).map(\.code) == [1,1,123,123])
+        precondition(recorded.suffix(4).first?.flags == 0x100000)
+        let protected = DesktopInputQueue()
+        protected.activate()
+        protected.emit(external.press(hid:81,code:125,flags:0))
+        protected.emit(external.cancel())
+        protected.finish()
+        precondition(external.endEditing().isEmpty)
+        recorded.removeAll()
+        for await item in protected.stream {
+            if let input = protected.next(item) { recorded.append(input) }
+        }
+        precondition(recorded.map(\.kind) == [.release])
+        print("PASS: slow writer preserves text, save and ordered key-up on dismissal; focus loss cancels pending input")
         let text = String(repeating:"输入文字👨‍👩‍👧‍👦 A🇨🇳 e\u{301}",count:20)
         let typed = DesktopText.committed("ready 中文 😀")
         precondition(typed.allSatisfy { $0.code == 255 && $0.kind == .keyDown })
@@ -104,5 +136,5 @@ import Foundation
 }
 SWIFT
 xcrun swiftc -D SOSO_DESKTOP_LAB -swift-version 6 "$work"/*.swift "$models"/{AccountDirectory,DirectoryClient}.swift \
-    "$src"/OpenScreensUI/Library/DesktopInteraction.swift -o "$work/test"
+    "$src"/OpenScreensUI/Library/DesktopInteraction.swift "$src"/OpenScreensUI/App/MobileHeldKeys.swift -o "$work/test"
 "$work/test"

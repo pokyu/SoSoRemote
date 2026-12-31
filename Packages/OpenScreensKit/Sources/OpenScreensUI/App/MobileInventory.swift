@@ -4,6 +4,22 @@ import Foundation
 import OpenScreensCore
 #endif
 
+struct MobileTarget: Identifiable {
+    let id = UUID()
+    let device: AccountDevice
+    let viewing: Bool
+
+    /// Keep the requested input mode even if the device goes offline between
+    /// opening the menu and choosing an action. Only current Macs are eligible.
+    func refreshed(in directory: AccountDirectory?, local: UUID, at now: Date,
+                   confirmed: Bool) -> (target: MobileTarget, state: InternetDeviceState)? {
+        guard let directory, device.id != local,
+              let current = directory.devices.first(where:{ $0.id == device.id && $0.platform == .mac }) else { return nil }
+        let state = directory.internetState(current,local:local,at:now,confirmed:confirmed)
+        return (MobileTarget(device:current,viewing:viewing),state)
+    }
+}
+
 enum MobileShelf: Hashable {
     case all, ready, favorites, recent, group(String)
 

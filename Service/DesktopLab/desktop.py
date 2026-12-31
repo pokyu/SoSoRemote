@@ -54,6 +54,8 @@ def inputs():
     bus = display.Display()
     held=set()
     pressed=False
+    secondary=False
+    observed=[]
     def key(symbol, down):
         code=bus.keysym_to_keycode(XK.string_to_keysym(symbol))
         if not code: return
@@ -63,6 +65,13 @@ def inputs():
     for line in sys.stdin:
         msg=json.loads(line)
         kind=msg['kind']
+        # The mobile UI fixture begins in view-only mode. Check the first
+        # operating events without recording keystrokes or clipboard contents.
+        if kind != 'release' and len(observed) < 2:
+            intended=(kind in ('down','up') and msg['code']==0 and
+                      abs(msg['x']-.5)<.006 and abs(msg['y']-.5)<.01)
+            observed.append(kind if intended else 'other')
+            (home/'first-inputs').write_text(' '.join(observed))
         if kind in ('down','up','move','drag'):
             xtest.fake_input(bus,X.MotionNotify,x=round(msg['x']*(W-1)),y=round(msg['y']*(H-1)))
             if kind in ('down','up'):
@@ -71,6 +80,10 @@ def inputs():
                 pos=bus.screen().root.query_pointer()
                 if kind=='down':
                     pressed=bool(pos.mask & X.Button1Mask)
+                    secondary=bool(pos.mask & X.Button3Mask)
+                elif secondary and not (pos.mask & X.Button3Mask):
+                    (home/'right-click').write_text(f'{pos.root_x} {pos.root_y}')
+                    secondary=False
                 elif pressed and not (pos.mask & X.Button1Mask):
                     (home/'click').write_text(f'{pos.root_x} {pos.root_y}')
                     pressed=False

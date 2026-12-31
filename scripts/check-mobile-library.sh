@@ -10,8 +10,8 @@ import Foundation
 
 @main enum Tests {
     static func main() throws {
-        func device(_ name:String, _ platform:String = "mac", _ ready:Bool = true) throws -> AccountDevice {
-            let item:[String:Any] = ["id":UUID().uuidString, "name":name, "platform":platform,
+        func device(_ name:String, _ platform:String = "mac", _ ready:Bool = true, id:UUID = UUID()) throws -> AccountDevice {
+            let item:[String:Any] = ["id":id.uuidString, "name":name, "platform":platform,
                 "onlineUntil":100000.0, "canHost":ready, "relayStatus":ready ? "ready" : "off"]
             return try JSONDecoder().decode(AccountDevice.self, from:JSONSerialization.data(withJSONObject:item))
         }
@@ -48,6 +48,21 @@ import Foundation
         precondition(MobileShelf.newGroup("  工作室  ",existing:[]) == "工作室")
         precondition(MobileShelf.newGroup(" ",existing:[]) == nil)
         precondition(MobileShelf.newGroup("a\nb",existing:[]) == nil)
+        let now = Date(timeIntervalSinceReferenceDate:8000)
+        let viewOnly = MobileTarget(device:a,viewing:true)
+        let restored = try device("Renamed Mac",id:a.id)
+        let unavailable = try device("Unavailable","mac",false,id:a.id)
+        let revision = directory.sessionID
+        precondition(directory.apply(.init(accountID:owner,revision:2,devices:[unavailable,local]),sessionID:revision))
+        let paused = viewOnly.refreshed(in:directory,local:local.id,at:now,confirmed:true)!
+        precondition(paused.target.viewing && paused.state == .disabled)
+        precondition(directory.apply(.init(accountID:owner,revision:3,devices:[restored,local]),sessionID:revision))
+        let ready = paused.target.refreshed(in:directory,local:local.id,at:now,confirmed:true)!
+        precondition(ready.target.viewing && ready.state == .ready && ready.target.device.name == restored.name)
+        precondition(ready.target.refreshed(in:directory,local:local.id,at:now,confirmed:false)?.state == .unknown)
+        precondition(directory.apply(.init(accountID:owner,revision:4,devices:[local]),sessionID:revision))
+        precondition(ready.target.refreshed(in:directory,local:local.id,at:now,confirmed:true) == nil)
+        print("PASS: view-only request survives offline/ready, status recheck, rename and removal")
         print("PASS: reachable first, confirmed status, TTL, recent order, grouping, account membership and search")
     }
 }

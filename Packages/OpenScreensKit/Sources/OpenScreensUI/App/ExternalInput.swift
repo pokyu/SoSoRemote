@@ -14,7 +14,7 @@ final class RemoteKeyboard: UITextView {
         return super.canPerformAction(action,withSender:sender)
     }
     override func paste(_ sender: Any?) {}
-    private var held = [Int:Int]()
+    private var held = MobileHeldKeys()
     static func macCode(_ hid:Int,flags:UIKeyModifierFlags,composing:Bool) -> Int? {
         guard !composing else { return nil }
         if (58...69).contains(hid) { return [122,120,99,118,96,97,98,100,101,109,103,111][hid-58] }
@@ -36,7 +36,7 @@ final class RemoteKeyboard: UITextView {
         }
     }
     @objc private func shortcut(_ command:UIKeyCommand) {
-        guard let letter = command.input, let code = Self.shortcuts[letter], !held.values.contains(code) else { return }
+        guard let letter = command.input, let code = Self.shortcuts[letter], !held.contains(code) else { return }
         for event in DesktopInput.tap(code,flags:0x100000) { emit?(event) }
     }
 
@@ -46,8 +46,8 @@ final class RemoteKeyboard: UITextView {
             guard let key = press.key else { continue }
             let hid = key.keyCode.rawValue
             guard let code = Self.macCode(hid,flags:key.modifierFlags,composing:markedTextRange != nil) else { continue }
-            held[hid] = code
-            emit?(DesktopInput(.keyDown,code:code,flags:UInt64(key.modifierFlags.rawValue & 0x1e0000)))
+            let down = held.press(hid:hid,code:code,flags:UInt64(key.modifierFlags.rawValue & 0x1e0000))
+            emit?(down)
             local.remove(press)
         }
         if !local.isEmpty { super.pressesBegan(local,with:event) }
@@ -55,8 +55,9 @@ final class RemoteKeyboard: UITextView {
     private func finish(_ presses:Set<UIPress>) -> Set<UIPress> {
         var local = presses
         for press in presses {
-            guard let key = press.key, let code = held.removeValue(forKey:key.keyCode.rawValue) else { continue }
-            emit?(DesktopInput(.keyUp,code:code,flags:UInt64(key.modifierFlags.rawValue & 0x1e0000)))
+            guard let key = press.key,
+                  let up = held.release(hid:key.keyCode.rawValue,flags:UInt64(key.modifierFlags.rawValue & 0x1e0000)) else { continue }
+            emit?(up)
             local.remove(press)
         }
         return local
@@ -69,9 +70,12 @@ final class RemoteKeyboard: UITextView {
         let local = finish(presses)
         if !local.isEmpty { super.pressesCancelled(local,with:event) }
     }
-    func releaseKeys() {
-        held.removeAll()
-        emit?(DesktopInput(.release))
+    func finishTyping() {
+        for up in held.endEditing() { emit?(up) }
+    }
+    func cancelInput() {
+        let release = held.cancel()
+        emit?(release)
     }
 }
 

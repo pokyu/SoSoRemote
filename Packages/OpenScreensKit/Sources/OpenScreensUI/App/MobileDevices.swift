@@ -25,8 +25,8 @@ struct MobileDevices: View {
     @State private var searching = false
     @State private var scroll = ScrollPosition(edge:.top)
     @FocusState private var searchFocused: Bool
-    @State private var explanation: AccountDevice?
-    @State private var pendingConnection: AccountDevice?
+    @State private var explanation: MobileTarget?
+    @State private var pendingConnection: MobileTarget?
     @State private var rename: AccountDevice?
     @State private var managesAccount = false
     @State private var forget = false
@@ -57,13 +57,17 @@ struct MobileDevices: View {
         account.directory?.internetState(d,local:local,at:now,confirmed:!account.statusUnconfirmed) ?? .unknown
     }
     private func choose(_ d: AccountDevice, viewing: Bool = false) {
+        present(MobileTarget(device:d,viewing:viewing))
+    }
+    private func present(_ request: MobileTarget) {
         guard account.login?.session.deviceID == local, selected == nil,
-              let current = account.directory?.devices.first(where:{ $0.id == d.id }) else { return }
+              let fresh = request.refreshed(in:account.directory,local:local,at:.now,confirmed:!account.statusUnconfirmed)
+        else { return }
         searchFocused = false
-        if state(current,.now) == .ready {
+        if fresh.state == .ready {
             account.message = nil
-            selected = MobileTarget(device:current,viewing:viewing)
-        } else { explanation = current }
+            selected = fresh.target
+        } else { explanation = fresh.target }
     }
     private func select(_ target: MobileShelf) {
         shelf = target
@@ -113,11 +117,11 @@ struct MobileDevices: View {
         .sheet(item:$explanation,onDismiss:{
             if let destination = pendingConnection {
                 pendingConnection = nil
-                choose(destination)
+                present(destination)
             }
-        }) { device in
-            MobileAvailability(account:account,device:device,local:local) { current in
-                pendingConnection = current
+        }) { target in
+            MobileAvailability(account:account,target:target,local:local) { next in
+                pendingConnection = next
                 explanation = nil
             }.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
         }
@@ -226,6 +230,7 @@ struct MobileDevices: View {
                     Menu {
                         ForEach(groups,id:\.self) { name in
                             Button(name,systemImage:shelf == .group(name) ? "checkmark" : "folder") { select(.group(name)) }
+                                .accessibilityIdentifier("internet.shelf." + MobileShelf.group(name).identifier)
                         }
                         Button("新建分组",systemImage:"folder.badge.plus") { createGroup() }
                     } label: {
@@ -347,9 +352,11 @@ struct MobileDevices: View {
                     Button(action:refresh) { Image(systemName:"arrow.clockwise") }.accessibilityLabel("刷新设备")
                 }
                 Menu {
-                    Button(list ? "切换网格" : "切换列表",systemImage:list ? "square.grid.2x2" : "list.bullet") {
-                        list.toggle()
-                    }.accessibilityIdentifier("internet.layout")
+                    if !type.isAccessibilitySize {
+                        Button(list ? "切换网格" : "切换列表",systemImage:list ? "square.grid.2x2" : "list.bullet") {
+                            list.toggle()
+                        }.accessibilityIdentifier("internet.layout")
+                    }
                     if !wide { Button("刷新设备",systemImage:"arrow.clockwise",action:refresh) }
                     Button("新建分组",systemImage:"folder.badge.plus") { createGroup() }
                     if case .group(let name) = shelf {
@@ -423,7 +430,7 @@ struct MobileDevices: View {
             Button("仅观看",systemImage:"eye") { choose(d,viewing:true) }
                 .accessibilityIdentifier("internet.startViewing")
         }
-        Button("设备详情",systemImage:"info.circle") { explanation = d }
+        Button("设备详情",systemImage:"info.circle") { explanation = MobileTarget(device:d,viewing:false) }
         Divider()
         Button(library.prefs.favorites.contains(d.id) ? "取消收藏" : "收藏",systemImage:"star") { toggleFavorite(d.id) }
         Button("重命名",systemImage:"pencil") { rename = d }
@@ -486,17 +493,18 @@ struct MobileDevices: View {
 
 private struct MobileAvailability: View {
     let account: DeviceAccount
-    let device: AccountDevice
+    let target: MobileTarget
     let local: UUID
-    let connect: (AccountDevice) -> Void
+    let connect: (MobileTarget) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var refreshing = false
 
     var body: some View {
         NavigationStack {
             TimelineView(.periodic(from:.now,by:3)) { clock in
-                if let current = account.directory?.devices.first(where:{ $0.id == device.id }) {
-                    let state = account.directory?.internetState(current,local:local,at:clock.date,confirmed:!account.statusUnconfirmed) ?? .unknown
+                if let fresh = target.refreshed(in:account.directory,local:local,at:clock.date,confirmed:!account.statusUnconfirmed) {
+                    let current = fresh.target.device
+                    let state = fresh.state
                     ScrollView {
                         VStack(spacing:16) {
                             Label(state.title,systemImage:state == .ready ? "checkmark.circle.fill" : "info.circle.fill")
@@ -509,7 +517,11 @@ private struct MobileAvailability: View {
                             Text("设备编号 " + current.displayCode).font(.footnote.monospaced()).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                             if state == .ready {
-                                Button("进入桌面") { connect(current) }.buttonStyle(.borderedProminent)
+                                Button(target.viewing ? "仅观看" : "进入桌面") { connect(fresh.target) }
+                                    .buttonStyle(.borderedProminent)
+                                if !target.viewing {
+                                    Button("仅观看") { connect(MobileTarget(device:current,viewing:true)) }.buttonStyle(.bordered)
+                                }
                             } else {
                                 Button(refreshing ? "正在刷新…" : "刷新状态") {
                                     refreshing = true

@@ -39,9 +39,37 @@ if [[ ${LAB_TEST:-0} == 1 ]]; then
         for ((i=0; i<attempts; i++)); do
             point=$(docker exec "$LAB_VM" cat /tmp/user/click 2>/dev/null || true)
             if [[ "${LAB_UI:-0}" == 1 ]]; then
-                # A real tap at the window center lands below or above the image center
-                # depending on safe areas, rotation and the accessory keyboard.
-                awk 'NF == 2 && $1 >= 505 && $1 <= 535 && $2 >= 140 && $2 <= 440 { ok=1 } END { exit !ok }' <<<"$point" || { sleep 1; continue; }
+                if [[ -e "$LAB_MOBILE/expect-pad" ]]; then
+                    if [[ ! -e "$LAB_MOBILE/protected" ]]; then
+                        [[ -e "$LAB_MOBILE/view-tapped" ]] || { sleep 1; continue; }
+                        # Allow a click through the relay to arrive before resuming.
+                        sleep 1
+                        docker exec "$LAB_VM" test ! -e /tmp/user/first-inputs || { echo "FAIL: input reached X11 while viewing" >&2; exit 1; }
+                        echo "PASS: view-only tap and two-finger tap suppressed"
+                        touch "$LAB_MOBILE/protected"
+                    elif [[ ! -e "$LAB_MOBILE/pad-clicked" ]]; then
+                        if awk 'NF == 2 && $1 >= 514 && $1 <= 525 && $2 >= 319 && $2 <= 330 { ok=1 } END { exit !ok }' <<<"$point"; then
+                            docker exec "$LAB_VM" grep -qx 'down up' /tmp/user/first-inputs || { echo "FAIL: unexpected input before intended click" >&2; exit 1; }
+                            echo "PASS: X11 click at $point from portrait trackpad"
+                            touch "$LAB_MOBILE/pad-clicked"
+                        fi
+                    elif [[ ! -e "$LAB_MOBILE/pad-moved" ]]; then
+                        if awk 'NF == 2 && $1 >= 600 && $1 <= 820 && $2 >= 300 && $2 <= 349 { ok=1 } END { exit !ok }' <<<"$point"; then
+                            echo "PASS: X11 click at $point after relative swipe and left button"
+                            touch "$LAB_MOBILE/pad-moved"
+                        fi
+                    elif [[ ! -e "$LAB_MOBILE/right-clicked" ]]; then
+                        secondary=$(docker exec "$LAB_VM" cat /tmp/user/right-click 2>/dev/null || true)
+                        if [[ "$secondary" == "$point" && -n "$point" ]]; then
+                            echo "PASS: X11 click at $secondary from right button"
+                            touch "$LAB_MOBILE/right-clicked"
+                        fi
+                    fi
+                    # The direct touch must use the image origin after fitting, not the window.
+                    awk 'NF == 2 && $1 >= 514 && $1 <= 525 && $2 >= 254 && $2 <= 266 { ok=1 } END { exit !ok }' <<<"$point" || { sleep 1; continue; }
+                else
+                    awk 'NF == 2 && $1 >= 505 && $1 <= 535 && $2 >= 140 && $2 <= 440 { ok=1 } END { exit !ok }' <<<"$point" || { sleep 1; continue; }
+                fi
             elif [[ "$point" != "416 260" ]]; then
                 sleep 1
                 continue
@@ -54,7 +82,7 @@ if [[ ${LAB_TEST:-0} == 1 ]]; then
                         # A second tap right of centre in landscape must hit the editor.
                         for tick in {1..35}; do
                             point=$(docker exec "$LAB_VM" cat /tmp/user/click 2>/dev/null || true)
-                            if awk 'NF == 2 && $1 >= 615 && $1 <= 760 && $2 >= 170 && $2 <= 445 { ok=1 } END { exit !ok }' <<<"$point"; then
+                            if awk 'NF == 2 && $1 >= 659 && $1 <= 671 && $2 >= 319 && $2 <= 330 { ok=1 } END { exit !ok }' <<<"$point"; then
                                 echo "PASS: X11 click at $point after rotating to landscape"
                                 touch "$LAB_MOBILE/rotated-click"
                                 break

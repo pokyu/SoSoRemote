@@ -424,7 +424,8 @@ extension LibraryUITests {
         func capture(_ name: String) throws {
             try app.screenshot().pngRepresentation.write(to: root.appendingPathComponent(name + ".png"), options: .atomic)
         }
-        if UIDevice.current.userInterfaceIdiom == .phone { try signal("expect-rotation") }
+        try signal("expect-rotation")
+        try signal("expect-pad")
         try signal("prepare")
         defer { try? signal("verified") }
         app.launch()
@@ -494,6 +495,8 @@ extension LibraryUITests {
             try tap(group)
             group.typeText("Studio")
             try tap(app.alerts.firstMatch.buttons["创建"].firstMatch)
+            let folders = app.buttons["internet.groups"].firstMatch
+            if folders.exists { try tap(folders) }
             try tap(app.buttons["internet.shelf.group.Studio"].firstMatch)
             XCTAssertTrue(other.waitForNonExistence(timeout:5))
             XCTAssertTrue(desktop.isHittable)
@@ -515,45 +518,109 @@ extension LibraryUITests {
         }
         let resume = app.buttons["恢复操作"].firstMatch
         guard resume.waitForExistence(timeout: 6) else { return XCTFail("View-only mode did not open") }
-        try capture("view-only")
-        resume.tap()
-        try await Task.sleep(for: .milliseconds(700))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let screen = app.descendants(matching:.any)["internet.screen"].firstMatch
+        let pad = app.descendants(matching:.any)["internet.touchpad"].firstMatch
         let keyboard = app.buttons["显示或隐藏键盘"].firstMatch
+        let keyBar = app.buttons["internet.keys"].firstMatch
+        let left = app.buttons["internet.key.←"].firstMatch
+        let zoom = app.buttons["internet.zoom"].firstMatch
+        let pointer = app.buttons["internet.pointerMode"].firstMatch
+        func tapScreen(_ x:CGFloat, _ y:CGFloat) throws {
+            guard screen.waitForExistence(timeout:6) else { throw StepFailure.missingButton }
+            screen.coordinate(withNormalizedOffset:CGVector(dx:x,dy:y)).tap()
+        }
+        XCTAssertFalse(pad.exists)
+        XCTAssertFalse(keyBar.exists)
+        try capture("view-only")
+        try tapScreen(0.75,0.35)
+        screen.twoFingerTap()
+        try signal("view-tapped")
+        try await waitFor("protected",seconds:12)
+        resume.tap()
+        guard pad.waitForExistence(timeout:6) else { return XCTFail("Missing portrait trackpad") }
+        try await Task.sleep(for:.milliseconds(400))
+        try capture("controls")
+        pad.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
+        try await waitFor("pad-clicked",seconds:12)
+        // A relative swipe to the right, followed by an explicit left click.
+        let start = pad.coordinate(withNormalizedOffset:CGVector(dx:0.42,dy:0.5))
+        let finish = pad.coordinate(withNormalizedOffset:CGVector(dx:0.62,dy:0.5))
+        start.press(forDuration:0.03,thenDragTo:finish,withVelocity:.slow,thenHoldForDuration:0)
+        try tap(app.buttons["internet.leftClick"].firstMatch)
+        try await waitFor("pad-moved",seconds:12)
+        try capture("trackpad")
+        try tap(app.buttons["internet.rightClick"].firstMatch)
+        try await waitFor("right-clicked",seconds:12)
+        try tap(tools)
+        try tap(app.buttons["常用按键"].firstMatch)
+        try tap(app.buttons["Esc"].firstMatch)
+        try tap(pointer)
+        try tap(pointer)
+        try tap(zoom)
+        XCTAssertTrue(pad.waitForNonExistence(timeout:5))
+        try await Task.sleep(for:.milliseconds(600))
+        try capture("zoomed")
+        try tap(zoom)
+        XCTAssertTrue(pad.waitForExistence(timeout:5))
+        try tap(app.buttons["internet.fullscreen"].firstMatch)
+        let restore = app.buttons["internet.restore"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout:6))
+        XCTAssertFalse(tools.exists)
+        try capture("fullscreen")
+        try tap(restore)
+        try tap(tools)
+        try tap(app.buttons["连接信息"].firstMatch)
+        let done = app.buttons["完成"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout:6))
+        try capture("connection")
+        try tap(done)
+        XCTAssertTrue(pad.waitForExistence(timeout:6))
+        try tapScreen(0.50,0.40)
         if keyboard.exists && keyboard.isHittable { keyboard.tap() }
         try await Task.sleep(for: .milliseconds(500))
-        app.typeText("remote ready 123")
-        try await Task.sleep(for: .milliseconds(900))
-        if app.buttons["⌘S"].firstMatch.isHittable {
-            app.buttons["⌘S"].firstMatch.tap()
-        } else {
+        app.typeText("remote ready 13")
+        if !left.exists { try tap(keyBar) }
+        try tap(left)
+        app.typeText("2")
+        try await Task.sleep(for: .milliseconds(800))
+        try capture("keys")
+        let save = app.buttons["internet.key.⌘S"].firstMatch
+        if save.isHittable { save.tap() }
+        else {
             try tap(tools)
             try tap(app.buttons["常用按键"].firstMatch)
             try tap(app.buttons["保存 ⌘S"].firstMatch)
         }
-        try await waitFor("saved", seconds: 15)
-        try await Task.sleep(for: .milliseconds(1200))
-        try capture("desktop")
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            let rotate = app.buttons["internet.rotate"].firstMatch
-            try tap(rotate)
-            for _ in 0..<20 where self.app.frame.width <= self.app.frame.height {
-                try await Task.sleep(for: .milliseconds(250))
-            }
-            guard app.frame.width > app.frame.height else { return XCTFail("Landscape request failed") }
-            try await Task.sleep(for: .seconds(1))
-            // XCUIApplication's crop can retain the portrait bounds after an
-            // in-app rotation. Use the simulator's active screen for this frame.
-            guard app.state == .runningForeground, rotate.isHittable else { return XCTFail("No active landscape controls") }
-            try XCUIScreen.main.screenshot().pngRepresentation.write(to: root.appendingPathComponent("landscape.png"), options: .atomic)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
-            try await waitFor("rotated-click", seconds: 12)
-            try tap(rotate)
-            for _ in 0..<20 where self.app.frame.width > self.app.frame.height {
-                try await Task.sleep(for: .milliseconds(250))
-            }
-            guard app.frame.width < app.frame.height else { return XCTFail("Portrait request failed") }
+        // Do not wait for the save response before dismissing the keyboard.
+        if app.keyboards.firstMatch.exists {
+            try tap(keyboard)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:5))
         }
+        if left.exists { try tap(keyBar) }
+        XCTAssertTrue(pad.waitForExistence(timeout:6))
+        try await waitFor("saved", seconds: 15)
+        try capture("desktop")
+        let rotate = app.buttons["internet.rotate"].firstMatch
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        if phone { try tap(rotate) }
+        else { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if !phone { XCUIDevice.shared.orientation = .portrait } }
+        for _ in 0..<20 where self.app.frame.width <= self.app.frame.height {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        guard app.frame.width > app.frame.height else { return XCTFail("Landscape request failed") }
+        try await Task.sleep(for: .seconds(1))
+        // Use the whole screen since XCTest can retain a stale portrait crop after rotation.
+        guard app.state == .runningForeground, rotate.isHittable else { return XCTFail("No active landscape controls") }
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: root.appendingPathComponent("landscape.png"), options: .atomic)
+        try tapScreen(0.64,0.5)
+        try await waitFor("rotated-click", seconds: 12)
+        if phone { try tap(rotate) }
+        else { XCUIDevice.shared.orientation = .portrait }
+        for _ in 0..<20 where self.app.frame.width > self.app.frame.height {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        guard app.frame.width < app.frame.height else { return XCTFail("Portrait request failed") }
         try tap(app.buttons["断开"].firstMatch)
         let account = app.buttons["internet.account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 8))

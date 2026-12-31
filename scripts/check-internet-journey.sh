@@ -52,7 +52,7 @@ for i in {1..310}; do
     if [[ -e "$folder/verified" ]]; then break; fi
     sleep 1
 done
-for shot in devices favorites compact detail grouped search view-only desktop landscape controls keys trackpad zoomed recent account; do
+for shot in devices favorites compact detail grouped search view-only desktop landscape controls keys trackpad zoomed connection fullscreen recent account; do
     if [[ -s "$folder/$shot.png" ]]; then cp "$folder/$shot.png" "$out/"; fi
 done
 touch "$folder/verified"
@@ -61,4 +61,4 @@ tests=''
 wait "$lab"
 lab=''
 grep -E "testInternetJourney.*passed" "$out/test.log"
-grep -E '^PASS: X11 click' "$out/lab.log"
+grep -E '^PASS: (X11 click|view-only)' "$out/lab.log"
