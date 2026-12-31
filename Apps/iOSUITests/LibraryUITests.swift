@@ -502,22 +502,29 @@ extension LibraryUITests {
             func point(_ dx:Double,_ dy:Double) -> XCUICoordinate {
                 screen.coordinate(withNormalizedOffset:CGVector(dx:dx,dy:dy))
             }
-            for index in 1...8 {
+            // The test fixture may also request four complete 4–8–delete–delete
+            // cycles on a disposable Android Clock. The host checks each result.
+            for index in 1...17 {
                 let next = "step-\(index)"
                 try await waitFor(next,seconds:95)
                 let step = try String(contentsOf:root.appendingPathComponent(next),encoding:.utf8)
                 if step == "finish" { break }
                 guard screen.exists, end.isHittable else { throw Failure.missingControl }
+                print("Gesture status", index, mode.label)
                 switch step {
                 case "stopwatch": point(0.777,0.104).tap()
                 case "play": point(0.50,0.872).tap()
                 case "timer": point(0.553,0.104).tap()
+                case "four": point(0.19,0.47).tap()
+                case "eight": point(0.50,0.575).tap()
+                case "clearDigit": point(0.895,0.204).tap()
                 case "swipe": point(0.18,0.54).press(forDuration:0.08,thenDragTo:point(0.82,0.54),
                                                         withVelocity:.fast,thenHoldForDuration:0)
                 default: throw Failure.badFixture
                 }
                 try signal("sent-\(index)")
-                try await Task.sleep(for:.seconds(2))
+                let digit = ["four","eight","clearDigit"].contains(step)
+                try await Task.sleep(for:.milliseconds(digit ? 900 : 2000))
                 try capture("after-\(index)")
             }
             try capture("result")

@@ -35,10 +35,13 @@ public final class SessionTest {
         TouchPolicy gate = new TouchPolicy();
         CaptureAge time = new CaptureAge();
         gate.reset(1);
-        assertTrue(time.needsCapture(1,0));
+        assertFalse(time.canConfirm(1,0,0));
         time.observe(1,100);
-        assertFalse(time.needsCapture(1,600));
-        assertTrue(time.needsCapture(1,1070));
+        assertFalse(time.canConfirm(1,0,90));
+        assertTrue(time.canConfirm(1,0,350));
+        assertFalse(time.canConfirm(1,0,351));
+        assertFalse(time.canConfirm(1,100,140));
+        assertFalse(time.canConfirm(2,0,140));
         gate.delivered(15,1,time.captured(1));
         assertFalse(gate.allowed(drag(1,15),2700));
         time.observe(1,2750);
@@ -164,6 +167,20 @@ public final class SessionTest {
         assertFalse(FrameRegion.matches(FrameRegion.CUMULATIVE,5,4));
         assertFalse(FrameRegion.matches(FrameRegion.CUMULATIVE,0,4));
     }
+    @Test public void stationaryInputWaitsForACaptureWithReturnTimeToSpare() {
+        CaptureAge time = new CaptureAge();
+        TouchPolicy policy = new TouchPolicy();
+        policy.reset(6);
+        time.observe(6,10);
+        assertFalse(time.canConfirm(6,12,540));
+        time.observe(6,552);
+        assertTrue(time.canConfirm(6,12,565));
+        policy.delivered(9,6,time.captured(6));
+        assertFalse(time.canConfirm(6,565,590));
+        assertTrue(policy.allowed(drag(6,9),565 + 850 + 1100));
+        assertFalse(policy.allowed(drag(6,9),552 + TouchPolicy.MAX_AGE_MS + 1));
+    }
+
     @Test public void newWindowAndNewPathCannotReuseOldImageOrDelayedAck() {
         FramePacer sender = new FramePacer();
         sender.enableRegions();

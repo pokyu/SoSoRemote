@@ -41,6 +41,7 @@ import okhttp3.WebSocket;
 /** One Android MediaProjection, one OS confirmation and one visible Stop action per request. */
 public final class ShareService extends Service {
     private static final int NOTIFICATION = 214;
+    private static final long STILL_INTERVAL_MS = 520;
     private static final String CHANNEL = "live_share";
     private static final String STOP = "dev.pokyu.sosoremote.STOP";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -362,7 +363,8 @@ public final class ShareService extends Service {
         // A stationary virtual display may stop issuing callbacks. Obtain
         // another real capture before a human can act on stale pixels.
         if (pending == null && reference != null && reference.revision() == rev &&
-                TouchPolicy.acceptsInput(rev) && freshness.needsCapture(rev,now) && now-lastRefresh >= 750) {
+                TouchPolicy.acceptsInput(rev) && now-lastSent >= STILL_INTERVAL_MS && now-lastRefresh >= 500 &&
+                !freshness.canConfirm(rev,lastSent,now)) {
             lastRefresh = now;
             requestFreshFrame(rev);
         }
@@ -384,8 +386,9 @@ public final class ShareService extends Service {
                 finally { releasePending(); }
             }
             if (update == null) {
-                if (reference == null || reference.revision() != rev || now-lastSent < 520) return;
-                if (TouchPolicy.acceptsInput(rev) && freshness.needsCapture(rev,now)) return;
+                if (reference == null || reference.revision() != rev || now-lastSent < STILL_INTERVAL_MS) return;
+                if (TouchPolicy.acceptsInput(rev) &&
+                        !freshness.canConfirm(rev,lastSent,SystemClock.elapsedRealtime())) return;
                 if (pace.awaiting()) return;
                 if (pace.base() == 0) {
                     reference = null;

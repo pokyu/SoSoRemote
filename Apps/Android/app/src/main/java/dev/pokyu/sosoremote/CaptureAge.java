@@ -9,8 +9,10 @@ final class CaptureAge {
         time = captured;
     }
     long captured(int rev) { return revision == rev ? time : -1; }
-    boolean needsCapture(int rev, long now) {
+    // Input can spend another full network round trip in transit. On a
+    // static screen, only one heartbeat may use a newly sampled frame.
+    boolean canConfirm(int rev, long sent, long now) {
         long last = captured(rev);
-        return last < 0 || last > now || now-last >= 950;
+        return last >= 0 && last > sent && last <= now && now-last <= 250;
     }
 }
