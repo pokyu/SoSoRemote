@@ -30,6 +30,27 @@ proxy=$(/usr/sbin/scutil --proxy | awk '
 "$adb" start-server
 profile() { "$adb" -s "$1" emu avd name 2>/dev/null | tr -d '\r' | head -1; }
 expected_profile() { [[ "$(profile "$1" || true)" == "$2" ]] || fail "模拟器名称不匹配，已停止安装。"; }
+# Both prepared emulators reset their position to (100, 100) on exit.
+# Only move a closed profile at that default. Leave custom positions alone.
+screen=$(/usr/bin/osascript -l JavaScript -e '
+    ObjC.import("AppKit");
+    var s = $.NSScreen.screens.firstObject, v = s.visibleFrame;
+    [Math.floor(v.origin.x), Math.ceil(s.frame.size.height-v.origin.y-v.size.height),
+     Math.floor(v.size.width), Math.floor(v.size.height)].join(" ")
+' 2>/dev/null || true)
+place_window() {
+    local dir="$ANDROID_AVD_HOME/$1.avd" n="$2" left top width height x y
+    local prefs="$dir/emulator-user.ini"
+    [[ "$screen" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || return 0
+    read -r left top width height <<<"$screen"
+    [[ "$width" -ge 980 && ! -L "$dir" && ! -e "$dir/hardware-qemu.ini.lock" ]] || return 0
+    [[ -f "$prefs" && ! -L "$prefs" ]] || return 0
+    grep -qx 'window\.x = 100' "$prefs" && grep -qx 'window\.y = 100' "$prefs" || return 0
+    # These 720 x 1440 profiles occupy 402 points plus a 54-point toolbar.
+    x=$(( left + (width - 974)/2 + (n-1)*518 ))
+    y=$(( top + (height > 922 ? (height - 922)/2 : 0) ))
+    sed -i '' -e "s/^window\\.x = 100$/window.x = $x/" -e "s/^window\\.y = 100$/window.y = $y/" "$prefs"
+}
 started=0
 for n in 1 2; do
     port=$((5562 + 2*n))
@@ -39,6 +60,7 @@ for n in 1 2; do
         expected_profile "$serial" "$name"
     else
         echo "正在打开第 $n 台 Android 模拟器…"
+        place_window "$name" "$n" || echo "请手动把两个窗口移到屏幕两边。"
         args=(-avd "$name" -port "$port" -no-boot-anim -no-snapshot -no-audio
               -gpu swiftshader -cores 2 -memory 2290 -no-metrics)
         if [[ -n "$proxy" ]]; then args+=(-http-proxy "$proxy"); fi
@@ -76,7 +98,7 @@ for n in 1 2; do
     [[ "$result" == *'Status: ok'* ]] || fail "启动超时，请在 $name 中点 SoSoRemote 图标。"
     echo "$name 已就绪"
 done
-echo '两台手机登录同一账号，选择对方，点「请求操作」或「查看屏幕」。可在账号页修改设备名。'
+echo '两台手机登录同一账号，选择对方，点「请求操作」或「查看屏幕」。两台型号相同时，可在账号页修改设备名。'
 echo '模拟器会保留本机登录。用完请退出账号，然后关闭模拟器窗口。'
 if [[ "$started" == 1 ]]; then
     echo '使用期间请保留此终端窗口。模拟器全部关闭后会自动结束。'

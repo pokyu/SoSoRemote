@@ -7,6 +7,9 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'if [[ -n "${mounted:-}" ]]; then hdiutil detach -quiet "$work/dmg" || exit 1; fi; rm -rf "$work"' EXIT
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
+if [[ -f "$out/SoSoRemote-Android.apk" || -f "$out/打开两台 Android.command" ]]; then
+    bash scripts/test-android-launcher.sh "$out"
+fi
 hdiutil verify -quiet "$out/SoSoRemote-Mac.dmg"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/dmg" "$out/SoSoRemote-Mac.dmg"
 mounted=1
