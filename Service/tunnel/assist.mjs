@@ -99,6 +99,18 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     const s = busy.get(c.device.id)
     if (!s || s.id !== msg.id || !valid(s)) return
     if (msg.type === 'end') return finish(s,s.active ? 'ended' : c.device.id === s.host.id ? 'declined' : 'cancelled')
+    // Endpoints exchange one encrypted public mapping after local consent.
+    // The server never interprets it or forwards anything to a supplied IP.
+    if (s.active && msg.type === 'candidate') {
+      const viewer = c.device.id === s.viewer.id
+      if (!viewer && (s.extension ?? online.get(s.host.id)) !== c) return
+      const slot = viewer ? 'viewerCandidate' : 'hostCandidate'
+      if (s[slot] || typeof msg.hint !== 'string' || !/^[A-Za-z0-9+/]{46}==$/.test(msg.hint)) return
+      s[slot] = true
+      send(viewer ? s.extension ?? online.get(s.host.id) : online.get(s.viewer.id),
+        {type:'candidate',id:s.id,hint:msg.hint})
+      return
+    }
     if (s.active && msg.type === 'displayed' && c.device.id === s.viewer.id &&
         Number.isSafeInteger(msg.frame) && msg.frame > s.displayed && BigInt(msg.frame) <= s.frame) {
       s.displayed = msg.frame
@@ -173,6 +185,17 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
       roster(device.owner)
     }
   }
+  // Even on a direct path a current, revocable session is required. Clients
+  // abandon the fast path when these messages stop (suspension or network loss).
+  const leases = setInterval(()=>{
+    for (const s of new Set(busy.values())) {
+      if (!s.viewerCandidate || !s.hostCandidate || !valid(s)) continue
+      for (const endpoint of [online.get(s.viewer.id),s.extension ?? online.get(s.host.id)]) {
+        send(endpoint,{type:'lease',id:s.id})
+      }
+    }
+  },3000)
+  leases.unref()
   const timer = setInterval(()=>{
     const now = clock()
     for (const [id,times] of invites) if (now - times.at(-1) > 60000) invites.delete(id)
@@ -202,6 +225,7 @@ export function assistance({clock = Date.now, invitationMs = 90000, sessionMs = 
     close() {
       stopped = true
       clearInterval(timer)
+      clearInterval(leases)
       for (const ws of server.clients) ws.terminate()
       server.close()
       tickets.clear()
