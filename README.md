@@ -1,8 +1,10 @@
 # SoSoRemote 互联网版
 
-本分支以 OpenScreens 为基础。互联网版默认连接 https://remote.sosobase.com 。在 Mac、iPhone 或 iPad 登录同一账号后，本机会自动加入设备列表，无需扫码。
+本分支以 OpenScreens 为基础。互联网版默认连接 https://remote.sosobase.com 。在 Mac、iPhone、iPad 或 Android 登录同一账号后，本机会自动加入设备列表，无需扫码。
 
-在被控 Mac 的本机卡片点「启用远控」，允许屏幕录制和辅助功能后确认启用。在另一台设备上点「进入桌面」。优先公网直连，失败自动回退加密中继。仅作为控制端无需授予这两项权限。
+**手机协助**　两端打开 App，点对方的「请求操作」或「查看屏幕」。Android 机主可授权本次点按和滑动，也可只共享画面。iPhone 和 iPad 作为分享方时使用系统屏幕直播，由机主本人操作。Android 预览版仅提供手机和平板之间的协助。[安装、使用和实测范围](docs/手机协助.md)
+
+**控制 Mac**　在被控 Mac 的本机卡片点「启用远控」，允许屏幕录制和辅助功能后确认启用。在另一台 Mac、iPhone 或 iPad 上点「进入桌面」。优先公网直连，失败自动回退加密中继。仅作为控制端无需授予这两项权限。
 
 [Mac 快速开始](docs/双Mac互联网部署.txt) · [iPhone 和 iPad 安装](真机安装说明.md) · [移动端操作指南](真机安装说明.md#操作远程桌面) · [功能对照与验收](docs/安装即用体验.md) · [服务管理](docs/互联网版服务管理.txt)
 
@@ -776,11 +778,9 @@ and iPad, and on Linux as a preview.
 start: [a preview](Apps/Linux/README.md) that connects to Windows PCs over
 Remote Desktop, with their sound, the microphone and shared folders, built
 from the same client code as the other apps. VNC and Macs are not in it
-yet. Windows and Android have nothing so far: the
-interface is SwiftUI and the picture is decoded with Apple's video
-frameworks, so each would be another app. If you want one,
-[say which](https://github.com/burakgon/OpenScreens/issues/3): that is how
-it gets decided.
+yet. This fork also has a [native Android preview](Apps/Android) for
+[attended phone assistance](docs/手机协助.md). It currently connects to
+other phones and tablets. Windows client support remains open.
 
 **How does High Performance mode hold up on a slow connection?** The remote
 Mac lowers the bitrate and then the resolution as the connection gets
