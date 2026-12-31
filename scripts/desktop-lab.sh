@@ -34,7 +34,9 @@ docker build -t soso-desktop-lab Service/DesktopLab
 if [[ ${1:-} == --test ]]; then export LAB_TEST=1; fi
 if [[ ${LAB_TEST:-0} == 1 ]]; then
     (
-        for i in {1..120}; do
+        attempts=120
+        if [[ "${LAB_UI:-0}" == 1 ]]; then attempts=265; fi
+        for ((i=0; i<attempts; i++)); do
             point=$(docker exec "$LAB_VM" cat /tmp/user/click 2>/dev/null || true)
             if [[ "${LAB_UI:-0}" == 1 ]]; then
                 # A real tap at the window center lands below or above the image center

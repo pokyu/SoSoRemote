@@ -411,9 +411,14 @@ extension LibraryUITests {
                 try await Task.sleep(for: .milliseconds(200))
             }
             XCTFail("Timed out waiting for the test fixture " + name)
+            throw StepFailure.timeout
         }
-        func tap(_ element: XCUIElement, _ seconds: TimeInterval = 8) {
-            XCTAssertTrue(element.waitForExistence(timeout: seconds))
+        enum StepFailure: Error { case missingButton, timeout }
+        func tap(_ element: XCUIElement, _ seconds: TimeInterval = 8) throws {
+            guard element.waitForExistence(timeout:seconds) else {
+                XCTFail("No matching control for this step")
+                throw StepFailure.missingButton
+            }
             element.tap()
         }
         func capture(_ name: String) throws {
@@ -432,13 +437,13 @@ extension LibraryUITests {
         try FileManager.default.removeItem(at: file)
         guard credentials.count == 2, credentials[0].range(of: "^lab[0-9a-f]{32}$", options: .regularExpression) != nil,
               UUID(uuidString: credentials[1]) != nil else { return XCTFail("Invalid temporary fixture") }
-        tap(name)
+        try tap(name)
         name.typeText(credentials[0])
-        tap(password)
+        try tap(password)
         password.typeText(credentials[1])
         let login = app.buttons["internet.submit"].firstMatch
         if !login.isHittable { app.swipeUp() }
-        tap(login)
+        try tap(login)
         let desktop = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Lab-Desktop", "进入桌面")).firstMatch
         guard desktop.waitForExistence(timeout: 25) else { return XCTFail("No available lab desktop") }
         // iOS may offer to save this one-off lab password. Decline only that offer.
@@ -453,13 +458,61 @@ extension LibraryUITests {
         for _ in 0..<20 where !desktop.isHittable { try await Task.sleep(for: .milliseconds(250)) }
         try capture("devices")
         guard desktop.isHittable else { return XCTFail("Lab desktop covered by another interface") }
+        let star = app.buttons.matching(NSPredicate(format:"label == %@", "收藏 Lab-Desktop")).firstMatch
+        let other = app.buttons.matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", "Lab-Viewer", "查看原因")).firstMatch
+        try tap(star)
+        try tap(app.buttons["internet.shelf.favorites"].firstMatch)
+        XCTAssertTrue(other.waitForNonExistence(timeout:6))
+        XCTAssertTrue(desktop.isHittable)
+        try capture("favorites")
+        let display = app.buttons["internet.display"].firstMatch
+        try tap(display)
+        try tap(app.buttons["internet.layout"].firstMatch)
+        XCTAssertTrue(desktop.waitForExistence(timeout:5))
+        try capture("compact")
+        try tap(display)
+        try tap(app.buttons["internet.layout"].firstMatch)
+        try tap(app.buttons["internet.shelf.all"].firstMatch)
+        XCTAssertTrue(other.waitForExistence(timeout:5))
+        try tap(app.buttons["internet.search"].firstMatch)
+        let search = app.textFields["internet.query"].firstMatch
+        try tap(search)
+        search.typeText("viewer")
+        XCTAssertTrue(desktop.waitForNonExistence(timeout:5))
+        XCTAssertTrue(other.exists)
+        try capture("search")
+        try tap(app.buttons["取消"].firstMatch)
+        try tap(other)
+        XCTAssertTrue(app.buttons["刷新状态"].firstMatch.waitForExistence(timeout:6))
+        try capture("detail")
+        try tap(app.buttons["完成"].firstMatch)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            try tap(app.buttons.matching(NSPredicate(format:"label == %@", "Lab-Desktop 的更多操作")).firstMatch)
+            try tap(app.buttons["加入分组"].firstMatch)
+            try tap(app.buttons["internet.createGroupForDevice"].firstMatch)
+            let group = app.alerts.firstMatch.textFields.firstMatch
+            try tap(group)
+            group.typeText("Studio")
+            try tap(app.alerts.firstMatch.buttons["创建"].firstMatch)
+            try tap(app.buttons["internet.shelf.group.Studio"].firstMatch)
+            XCTAssertTrue(other.waitForNonExistence(timeout:5))
+            XCTAssertTrue(desktop.isHittable)
+            try capture("grouped")
+            try tap(app.buttons["internet.shelf.all"].firstMatch)
+        }
         try signal("record")
         try await Task.sleep(for: .seconds(1))
-        desktop.tap()
         let tools = app.buttons["桌面工具"].firstMatch
-        guard tools.waitForExistence(timeout: 35) else { return XCTFail("No remote desktop appeared") }
-        tap(tools)
-        tap(app.buttons["仅观看"].firstMatch)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            try tap(app.buttons.matching(NSPredicate(format:"label == %@", "Lab-Desktop 的更多操作")).firstMatch)
+            try tap(app.buttons["internet.startViewing"].firstMatch)
+            guard tools.waitForExistence(timeout:35) else { return XCTFail("View-only connection did not start") }
+        } else {
+            try tap(desktop)
+            guard tools.waitForExistence(timeout:35) else { return XCTFail("No remote desktop appeared") }
+            try tap(tools)
+            try tap(app.buttons["仅观看"].firstMatch)
+        }
         let resume = app.buttons["恢复操作"].firstMatch
         guard resume.waitForExistence(timeout: 6) else { return XCTFail("View-only mode did not open") }
         try capture("view-only")
@@ -474,16 +527,16 @@ extension LibraryUITests {
         if app.buttons["⌘S"].firstMatch.isHittable {
             app.buttons["⌘S"].firstMatch.tap()
         } else {
-            tap(tools)
-            tap(app.buttons["常用按键"].firstMatch)
-            tap(app.buttons["保存 ⌘S"].firstMatch)
+            try tap(tools)
+            try tap(app.buttons["常用按键"].firstMatch)
+            try tap(app.buttons["保存 ⌘S"].firstMatch)
         }
         try await waitFor("saved", seconds: 15)
         try await Task.sleep(for: .milliseconds(1200))
         try capture("desktop")
         if UIDevice.current.userInterfaceIdiom == .phone {
             let rotate = app.buttons["internet.rotate"].firstMatch
-            tap(rotate)
+            try tap(rotate)
             for _ in 0..<20 where self.app.frame.width <= self.app.frame.height {
                 try await Task.sleep(for: .milliseconds(250))
             }
@@ -495,18 +548,22 @@ extension LibraryUITests {
             try XCUIScreen.main.screenshot().pngRepresentation.write(to: root.appendingPathComponent("landscape.png"), options: .atomic)
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
             try await waitFor("rotated-click", seconds: 12)
-            tap(rotate)
+            try tap(rotate)
             for _ in 0..<20 where self.app.frame.width > self.app.frame.height {
                 try await Task.sleep(for: .milliseconds(250))
             }
             guard app.frame.width < app.frame.height else { return XCTFail("Portrait request failed") }
         }
-        tap(app.buttons["断开"].firstMatch)
+        try tap(app.buttons["断开"].firstMatch)
         let account = app.buttons["internet.account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 8))
         try signal("stop-record")
-        tap(account)
-        tap(app.buttons["internet.manage"].firstMatch)
+        try tap(app.buttons["internet.shelf.recent"].firstMatch)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Lab-Desktop")).firstMatch.waitForExistence(timeout:6))
+        XCTAssertFalse(other.exists)
+        try capture("recent")
+        try tap(account)
+        try tap(app.buttons["internet.manage"].firstMatch)
         let change = app.buttons["修改密码"].firstMatch
         XCTAssertTrue(change.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["退出其他设备"].firstMatch.exists)
@@ -515,16 +572,16 @@ extension LibraryUITests {
         try capture("account")
         change.tap()
         XCTAssertTrue(app.secureTextFields["当前密码"].firstMatch.waitForExistence(timeout: 6))
-        tap(app.buttons["取消"].firstMatch)
-        tap(app.buttons["管理 Lab-Viewer"].firstMatch)
-        tap(app.buttons["移除"].firstMatch)
-        tap(app.buttons["移除 Lab-Viewer"].firstMatch)
+        try tap(app.buttons["取消"].firstMatch)
+        try tap(app.buttons["管理 Lab-Viewer"].firstMatch)
+        try tap(app.buttons["移除"].firstMatch)
+        try tap(app.buttons["移除 Lab-Viewer"].firstMatch)
         XCTAssertTrue(app.buttons["管理 Lab-Viewer"].firstMatch.waitForNonExistence(timeout: 12))
         XCTAssertTrue(app.buttons["管理 Lab-Desktop"].firstMatch.exists)
         let signOut = app.buttons["退出登录并移除本机"].firstMatch
         if !signOut.isHittable { app.swipeUp() }
-        tap(signOut)
-        tap(app.buttons["退出登录"].firstMatch)
+        try tap(signOut)
+        try tap(app.buttons["退出登录"].firstMatch)
         XCTAssertTrue(name.waitForExistence(timeout: 12))
     }
 

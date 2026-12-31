@@ -38,7 +38,7 @@ done
 [[ -n ${folder:-} ]] || { echo "The test runner did not start. Check $out/test.log"; exit 1; }
 LAB_UI=1 LAB_RELAY_ONLY=1 LAB_MOBILE="$folder" bash scripts/desktop-lab.sh --test > "$out/lab.log" 2>&1 &
 lab=$!
-for i in {1..175}; do
+for i in {1..310}; do
     kill -0 "$tests" 2>/dev/null || break
     if [[ "${LAB_VIDEO:-0}" == 1 && -e "$folder/record" && -z ${recording:-} && ! -e "$folder/stop-record" ]]; then
         xcrun simctl io "$id" recordVideo --codec=h264 "$out/interaction.mp4" > "$out/record.log" 2>&1 &
@@ -52,7 +52,7 @@ for i in {1..175}; do
     if [[ -e "$folder/verified" ]]; then break; fi
     sleep 1
 done
-for shot in devices view-only desktop landscape account; do
+for shot in devices favorites compact detail grouped search view-only desktop landscape controls keys trackpad zoomed recent account; do
     if [[ -s "$folder/$shot.png" ]]; then cp "$folder/$shot.png" "$out/"; fi
 done
 touch "$folder/verified"
