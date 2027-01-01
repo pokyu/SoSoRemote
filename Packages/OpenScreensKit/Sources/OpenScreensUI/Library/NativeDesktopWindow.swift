@@ -25,7 +25,7 @@ enum DesktopImageDecoder {
     }
 }
 
-final class NativeDesktopCanvas: NSView {
+final class NativeDesktopCanvas: DesktopKeyboardView {
     #if SOSO_DESKTOP_LAB
     var lastPayload: Data?
     #endif
@@ -91,8 +91,7 @@ final class NativeDesktopCanvas: NSView {
     }
     override func layout() { super.layout(); layoutVideo() }
     var frameImage: CGImage? { didSet { needsDisplay = true } }
-    let inputs = DesktopInputQueue()
-    override var acceptsFirstResponder: Bool { true }
+    override var textArea: CGRect { area.isEmpty ? bounds : area }
     override var isFlipped: Bool { true }
     private var area: CGRect {
         let size = lastSurface != nil ? videoSize : frameImage.map { CGSize(width:$0.width,height:$0.height) } ?? .zero
@@ -109,12 +108,13 @@ final class NativeDesktopCanvas: NSView {
                                                               fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         }
     }
-    func emit(_ input: DesktopInput) { inputs.emit(input) }
     private func pointer(_ e: NSEvent, _ kind: DesktopInput.Kind) {
         guard window?.isKeyWindow == true, !area.isEmpty else { return }
         let p = convert(e.locationInWindow, from: nil)
         guard area.contains(p) || kind == .up || kind == .drag else { return }
-        emit(.init(kind, x: min(1,max(0,(p.x-area.minX)/area.width)), y: min(1,max(0,(p.y-area.minY)/area.height)),
+        let position = CGPoint(x: min(1,max(0,(p.x-area.minX)/area.width)), y: min(1,max(0,(p.y-area.minY)/area.height)))
+        if kind == .down { focusText(at: position) }
+        emit(.init(kind, x: position.x, y: position.y,
                    code: e.buttonNumber, count: kind == .move ? 1 : e.clickCount, flags: UInt64(e.modifierFlags.rawValue)))
     }
     override func mouseMoved(with e: NSEvent) { pointer(e,.move) }
@@ -130,14 +130,6 @@ final class NativeDesktopCanvas: NSView {
         emit(.init(.move,x:(point.x-area.minX)/area.width,y:(point.y-area.minY)/area.height))
         let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 12
         emit(.init(.scroll, x:e.scrollingDeltaX*scale,y:e.scrollingDeltaY*scale,flags:UInt64(e.modifierFlags.rawValue)))
-    }
-    override func keyDown(with e: NSEvent) { emit(.init(.keyDown,code:Int(e.keyCode),flags:UInt64(e.modifierFlags.rawValue))) }
-    override func keyUp(with e: NSEvent) { emit(.init(.keyUp,code:Int(e.keyCode),flags:UInt64(e.modifierFlags.rawValue))) }
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.isKeyWindow == true, event.modifierFlags.contains(.command),
-              ![12,13,46,4].contains(event.keyCode) else { return false }
-        for input in DesktopInput.tap(Int(event.keyCode),flags:UInt64(event.modifierFlags.rawValue)) { emit(input) }
-        return true
     }
 }
 
@@ -231,6 +223,7 @@ private struct DesktopNotice: View {
     @objc private func pasteLocal() {
         guard canvas.hasFrame, canvas.inputs.canOperate, window.isKeyWindow else { return }
         do {
+            canvas.discardComposition()
             let text = NSPasteboard.general.string(forType:.string) ?? ""
             for packet in try DesktopText.packets(text) { canvas.emit(packet) }
             window.makeFirstResponder(canvas)

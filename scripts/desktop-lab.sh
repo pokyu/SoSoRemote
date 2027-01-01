@@ -26,7 +26,7 @@ plutil -insert SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$work
 src=Packages/OpenScreensKit/Sources
 xcrun swiftc -swift-version 6 -D SOSO_DESKTOP_LAB \
     "$src"/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,RelayStream,SecureRelay,DesktopPath,DesktopVideo,MediaCongestion,NativeDesktop}.swift \
-    "$src"/OpenScreensCore/Store/SecretStorage.swift "$src"/OpenScreensUI/Library/{DesktopInteraction,NativeDesktopWindow}.swift \
+    "$src"/OpenScreensCore/Store/SecretStorage.swift "$src"/OpenScreensUI/Library/{DesktopInteraction,DesktopTextInput+macOS,NativeDesktopWindow}.swift \
     Service/DesktopLab/Lab.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
     -Xlinker "$work/info.plist" -o "$work/SoSoRemoteLab"
 if [[ ${1:-} == --compile-only ]]; then exit 0; fi

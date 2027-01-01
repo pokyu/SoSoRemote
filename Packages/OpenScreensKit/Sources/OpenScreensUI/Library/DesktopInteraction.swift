@@ -17,6 +17,7 @@ import OpenScreensCore
     private var active = false
     private(set) var viewing = false
     private var failed = false
+    var onInterrupt: (() -> Void)?
     var stream: AsyncStream<Item> { buffer.stream }
     var canOperate: Bool { active && !viewing && !failed }
 
@@ -26,11 +27,17 @@ import OpenScreensCore
         viewing = value
         if value { emit(.init(.release)) }
     }
-    func finish() { active = false; buffer.continuation.finish() }
+    func finish() {
+        active = false
+        onInterrupt?()
+        onInterrupt = nil
+        buffer.continuation.finish()
+    }
 
     func emit(_ event: DesktopInput) {
         guard !failed else { return }
         if event.kind == .release {
+            onInterrupt?()
             epoch &+= 1
             latestMove = nil
         } else {
@@ -57,8 +64,8 @@ import OpenScreensCore
     }
 }
 
-/// A deliberate one-way paste uses existing Unicode input. Do not read a
-/// clipboard in the background or translate line breaks into Return presses.
+/// One-way Unicode input. Mac IME commits and explicit pastes are bounded
+/// single lines. Neither reads a clipboard in the background.
 enum DesktopText {
     enum Issue: LocalizedError {
         case empty, tooLong, nonPrinting
@@ -70,7 +77,7 @@ enum DesktopText {
             }
         }
     }
-    // UIKit already resolved the input method. Preserve its committed characters,
+    // The local input method already resolved the text. Preserve its committed characters,
     // regardless of which keyboard layout the remote Mac happens to be using.
     static func committed(_ text:String) -> [DesktopInput] {
         var output = [DesktopInput]()
