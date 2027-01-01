@@ -10,7 +10,7 @@ check=${1:-"$work/check"}
 if [ $# -eq 0 ]; then
   swiftc -D SOSO_RELAY_TEST -warnings-as-errors -swift-version 6 Packages/OpenScreensKit/Sources/OpenScreensCore/Store/SecretStorage.swift Packages/OpenScreensKit/Sources/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,RelayStream,SecureRelay}.swift Service/CheckRelay.swift -o "$check"
 fi
-DIRECTORY_RELAY=1 DIRECTORY_TLS_CERT="$work/cert.pem" DIRECTORY_TLS_KEY="$work/key.pem" DIRECTORY_REGISTRATION=invite PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
+DIRECTORY_BIND=127.0.0.1 DIRECTORY_RELAY=1 DIRECTORY_TLS_CERT="$work/cert.pem" DIRECTORY_TLS_KEY="$work/key.pem" DIRECTORY_REGISTRATION=invite PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!
 for i in {1..100}; do
   [ -s "$work/address" ] && break

@@ -52,6 +52,7 @@ enum RelayFixture {
     }
 }
 
+#if !SOSO_STANDBY_TEST
 @main struct CheckRelay {
     static func main() async throws {
         alarm(ProcessInfo.processInfo.environment["RELAY_IDLE_CHECK"] == "1" ? 120 : 35)
@@ -280,3 +281,4 @@ enum RelayFixture {
         print("Native relay opt-in, direct fallback, denial, approval and revocation passed")
     }
 }
+#endif
