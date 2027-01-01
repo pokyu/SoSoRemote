@@ -14,8 +14,13 @@ enum WindowID { static let library = "library" }
     static let shared = DeviceAccount()
     var login: UUID?
     var relayController: UUID?
+    enum Access { case disabled, waitingForPermission, enabled }
+    var hostAccess: Access = .disabled
     var publishing = false
-    func setPublishing(_ enabled:Bool) async { publishing = enabled }
+    func setPublishing(_ enabled:Bool) async {
+        publishing = enabled
+        hostAccess = enabled ? .enabled : .disabled
+    }
     func retryDeviceAccess() async {}
 }
 @main struct Test {
@@ -34,6 +39,11 @@ enum WindowID { static let library = "library" }
         window.makeKeyAndOrderFront(nil)
         precondition(status.menu().item(withTitle:"账号与设置") == nil)
         DeviceAccount.shared.login = UUID()
+        DeviceAccount.shared.hostAccess = .waitingForPermission
+        let paused = status.menu()
+        precondition(paused.item(withTitle:"SoSoRemote · 本机远控等待授权") != nil)
+        precondition(paused.item(withTitle:"停止本机远控") != nil)
+        DeviceAccount.shared.hostAccess = .enabled
         DeviceAccount.shared.publishing = true
         let target = NativeHostIndicator.Target(epoch:UUID(),id:UUID(),name:"Lab Studio")
         status.available = { [target] }

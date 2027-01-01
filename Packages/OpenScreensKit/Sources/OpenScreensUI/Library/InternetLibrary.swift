@@ -196,8 +196,12 @@ private struct InternetGrid: View {
         .safeAreaInset(edge:.bottom) {
             VStack(alignment:.leading,spacing:14) {
                 Button { setup = true } label: {
-                    Label(account.publishing ? "本机允许远控" : "启用本机远控", systemImage:account.publishing ? "checkmark.shield.fill" : "macwindow.badge.plus")
-                        .foregroundStyle(account.publishing ? Color.green : Color.secondary)
+                    if account.hostAccess == .waitingForPermission {
+                        Label("检查远控权限",systemImage:"pause.circle").foregroundStyle(.orange)
+                    } else {
+                        Label(account.publishing ? "本机允许远控" : "启用本机远控", systemImage:account.publishing ? "checkmark.shield.fill" : "macwindow.badge.plus")
+                            .foregroundStyle(account.publishing ? Color.green : Color.secondary)
+                    }
                 }
                 Divider()
                 Button { settings = true } label: {
@@ -236,7 +240,7 @@ private struct InternetGrid: View {
     @ViewBuilder private func actions(_ d: AccountDevice) -> some View {
         if d.id == local {
             Button("本机远控",systemImage:"desktopcomputer") { setup = true }
-            if account.publishing {
+            if account.hostAccess != .disabled {
                 Button("停止访问",systemImage:"stop.circle",role:.destructive) { Task { await account.setPublishing(false) } }
             }
         } else if d.platform == .mac {
@@ -270,6 +274,7 @@ private struct InternetGrid: View {
         if d.platform != .mac { return d.platformName + " · " + phoneStatus(d) }
         guard d.id == local else { return state(d).title }
         if account.relayController != nil { return "本机 · 正在接受控制" }
+        if account.hostAccess == .waitingForPermission { return "本机 · 等待授权" }
         if !online(d) { return "本机 · 正在同步" }
         if !account.publishing { return "本机 · 仅控制端" }
         return d.canHost && d.relayStatus == .ready ? "本机 · 等待连接" : "本机 · 正在准备"
@@ -301,7 +306,7 @@ private struct InternetGrid: View {
     @ViewBuilder private func macAction(_ d: AccountDevice) -> some View {
         switch state(d) {
         case .local:
-            Button(account.publishing ? "管理远控" : "启用远控") { setup = true }
+            Button(account.hostAccess == .waitingForPermission ? "检查权限" : account.publishing ? "管理远控" : "启用远控") { setup = true }
                 .buttonStyle(.bordered).accessibilityIdentifier("internet.hostSetup")
         case .ready:
             Button("进入桌面") { connect(d) }.buttonStyle(.borderedProminent)

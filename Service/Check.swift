@@ -9,6 +9,10 @@ import Foundation
             let session = DirectorySession(accountID: UUID(uuidString: CommandLine.arguments[3])!,
                                            deviceID: UUID(uuidString: CommandLine.arguments[4])!, token: "TEST_SECRET")
             typealias Preference = MacDiscoveryPreference
+            typealias Host = MacHostAccess
+            func host(_ allowed: Bool) -> Host {
+                Host.restore(server: service, session: session, defaults: defaults, authorized: allowed)
+            }
             func picture() -> AccountPicturePreset {
                 .load(account: session.accountID, host: session.deviceID, defaults: defaults)
             }
@@ -18,6 +22,10 @@ import Foundation
             func load() -> Preference? { Preference.load(server: service, session: session, defaults: defaults) }
             switch CommandLine.arguments[5] {
             case "save":
+                precondition(host(true) == .disabled)
+                precondition(Host.disabled.rechecked(authorized: true) == .disabled)
+                defaults.set(true, forKey:"nativeHost." + session.deviceID.uuidString)
+                precondition(host(false) == .waitingForPermission)
                 precondition(picture() == .inherit && picture().targetFPS == nil)
                 savePicture(.smooth)
                 precondition(picture() == .smooth && picture().targetFPS == 60)
@@ -28,6 +36,11 @@ import Foundation
                 Preference.tailscale.save(server: service, session: session, defaults: defaults)
                 precondition(defaults.synchronize())
             case "restore":
+                let paused = host(false)
+                precondition(paused == .waitingForPermission)
+                precondition(paused.rechecked(authorized: true) == .enabled)
+                precondition(host(true).rechecked(authorized: false) == .waitingForPermission)
+                precondition(host(true) == .enabled)
                 precondition(picture() == .economical && picture().targetFPS == 30)
                 precondition(AccountPicturePreset.load(account: UUID(), host: session.deviceID, defaults: defaults) == .inherit)
                 precondition(AccountPicturePreset.load(account: session.accountID, host: UUID(), defaults: defaults) == .inherit)
@@ -38,13 +51,22 @@ import Foundation
                 precondition(!String(describing: defaults.persistentDomain(forName: suite)).contains(session.token))
                 let other = URL(string: "https://other.example.org")!
                 precondition(Preference.load(server: other, session: session, defaults: defaults) == nil)
+                precondition(Host.restore(server:other, session:session, defaults:defaults, authorized:true) == .disabled)
                 for changed in [DirectorySession(accountID: UUID(), deviceID: session.deviceID, token: session.token),
                                 DirectorySession(accountID: session.accountID, deviceID: UUID(), token: session.token)] {
                     precondition(Preference.load(server: service, session: changed, defaults: defaults) == nil)
+                    precondition(Host.restore(server:service, session:changed, defaults:defaults, authorized:true) == .disabled)
                 }
+                Host.clear(session: session, defaults: defaults)
+                precondition(host(true) == .disabled)
+                Host.enable(server: service, session: session, defaults: defaults)
+                precondition(host(false) == .waitingForPermission)
+                Host.clear(session: session, defaults: defaults)
                 Preference.clear(defaults: defaults)
                 precondition(defaults.synchronize())
             default:
+                precondition(host(true) == .disabled)
+                print("Mac host opt-in survived missing permission and restart. Explicit stop and account boundaries held.")
                 precondition(load() == nil)
                 precondition(picture() == .inherit)
                 print("Picture presets persisted, isolated and reset across launches")

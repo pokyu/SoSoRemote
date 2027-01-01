@@ -122,6 +122,43 @@ extension AccountDirectory {
 }
 
 #if os(macOS)
+/// The owner's choice persists. Screen and input permissions are always read
+/// from macOS. Rechecking a disabled host must never opt the owner in.
+public enum MacHostAccess: Equatable, Sendable {
+    case disabled, waitingForPermission, enabled
+
+    private static func key(_ session: DirectorySession) -> String {
+        "nativeHost." + session.deviceID.uuidString
+    }
+
+    public func rechecked(authorized: @autoclosure () -> Bool) -> Self {
+        guard self != .disabled else { return .disabled }
+        return authorized() ? .enabled : .waitingForPermission
+    }
+
+    public static func restore(server: URL, session: DirectorySession, defaults: UserDefaults = .standard,
+                               authorized: @autoclosure () -> Bool) -> Self {
+        let name = key(session)
+        if defaults.object(forKey:name) as? Bool == true {
+            // Earlier builds stored just a flag for this device. Migrate it only
+            // on restoration of the saved login, never on a new sign-in.
+            enable(server:server, session:session, defaults:defaults)
+        }
+        guard defaults.stringArray(forKey:name) == [server.absoluteString, session.accountID.uuidString] else {
+            return .disabled
+        }
+        return Self.enabled.rechecked(authorized:authorized())
+    }
+
+    public static func enable(server: URL, session: DirectorySession, defaults: UserDefaults = .standard) {
+        defaults.set([server.absoluteString, session.accountID.uuidString], forKey:key(session))
+    }
+
+    public static func clear(session: DirectorySession, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey:key(session))
+    }
+}
+
 /// Local opt-in, valid only for the same service and device registration.
 /// The account token and host address never enter preferences.
 public enum MacDiscoveryPreference: String {

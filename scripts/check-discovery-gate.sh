@@ -14,8 +14,14 @@ sed -e '/^struct AccountPanel: View/,$d' -e '/^import OpenScreensCore/d' \
     init() {}
 ' -e 's/LocalSharingCheck.run()/LocalSharingCheck.run(port: UInt16(CommandLine.arguments[2])!)/g' \
     -e 's/SCDynamicStoreCopyLocalHostName(nil) as String?/Optional("testmac")/' \
+    -e 's/DirectoryClient.internetOnly/(CommandLine.arguments[1] == "--host-access" || DirectoryClient.internetOnly)/g' \
+    -e 's/CGPreflightScreenCaptureAccess() \&\& AXIsProcessTrusted()/Fixture.screen \&\& Fixture.input/' \
     "$src/OpenScreensUI/Library/AccountPanel.swift" > "$work/Coordinator.swift"
 cat >> "$work/Coordinator.swift" <<'SWIFT'
+@MainActor private enum Fixture {
+    static var screen = false
+    static var input = false
+}
 // The local HTTP fixture must never start a real desktop or LAN server.
 struct NativeHostIndicator {
     static let shared = Self()
@@ -44,7 +50,60 @@ extension DeviceAccount {
     func backgroundSync(_ value:Bool) { busy = value }
 }
 @main struct GateTest {
+    @MainActor static func hostAccess() async throws {
+        let session = DirectorySession(accountID:UUID(), deviceID:UUID(), token:"FIXTURE")
+        let server = URL(string:"https://example.invalid")!
+        let login = DeviceAccount.Login(server:server, email:"fixture", session:session)
+        defer { MacHostAccess.clear(session:session) }
+        let host = DeviceAccount()
+        host.seed(login)
+        // Block network work for this fixture and test local access independently.
+        host.backgroundSync(true)
+        await host.setPublishing(true)
+        precondition(host.hostAccess == .disabled && !host.publishing)
+        Fixture.screen = true
+        Fixture.input = true
+        host.recheckHostAccess()
+        precondition(!host.publishing)
+        await host.setPublishing(true)
+        precondition(host.publishing && host.relayEnabled)
+        Fixture.screen = false
+        host.recheckHostAccess()
+        precondition(host.hostAccess == .waitingForPermission && !host.publishing && !host.relayEnabled)
+        let restarted = DeviceAccount()
+        restarted.seed(login)
+        restarted.backgroundSync(true)
+        restarted.restore(login)
+        precondition(restarted.hostAccess == .waitingForPermission && !restarted.publishing)
+        Fixture.screen = true
+        Fixture.input = false
+        restarted.recheckHostAccess()
+        precondition(!restarted.publishing)
+        Fixture.input = true
+        restarted.recheckHostAccess()
+        precondition(restarted.publishing && restarted.relayEnabled)
+        Fixture.input = false
+        restarted.recheckHostAccess()
+        await restarted.setPublishing(false)
+        Fixture.input = true
+        restarted.recheckHostAccess()
+        precondition(restarted.hostAccess == .disabled && !restarted.publishing)
+        await restarted.setPublishing(true)
+        var closed = false
+        restarted.accountSessions.registerPhone(UUID(),device:UUID()) { closed = true }
+        let signOut = Task { await restarted.remove(session.deviceID) }
+        try await Task.sleep(for:.milliseconds(150))
+        precondition(closed && !restarted.publishing && !restarted.relayEnabled)
+        signOut.cancel()
+        await signOut.value
+        precondition(restarted.failedSignOut == session.deviceID)
+        restarted.recheckHostAccess()
+        precondition(MacHostAccess.restore(server:server,session:session,authorized:true) == .disabled)
+        precondition(!restarted.publishing)
+        print("Host opt-in, independent system permissions, restart, explicit stop and offline sign-out passed")
+    }
     @MainActor static func main() async throws {
+        if CommandLine.arguments[1] == "--host-access" { try await hostAccess(); return }
         let server = URL(string: CommandLine.arguments[1])!
         let client = try DirectoryClient(endpoint: server)
         let email = "test@example.org", password = UUID().uuidString
@@ -137,6 +196,7 @@ swiftc -swift-version 6 -I "$work" -L "$work" -lRFBProtocol \
     "$src"/OpenScreensCore/Models/{AccountDirectory,DirectoryClient,NativeDesktop,DesktopVideo,DesktopPath,MediaCongestion,RelayStream,SecureRelay}.swift "$src/OpenScreensCore/Store/SecretStorage.swift" \
     "$src"/OpenScreensUI/Library/{LocalDirectory,LocalSharingCheck}.swift \
     "$src/OpenScreensUI/Library/HostWakefulness.swift" "$work/Coordinator.swift" -o "$work/GateTest"
+"$work/GateTest" --host-access
 PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!
 for i in {1..100}; do [[ -s "$work/address" ]] && break; sleep .05; done

@@ -87,6 +87,8 @@ final class DeviceAccount {
         guard DirectoryClient.internetOnly else { return nil }
         accountSessions.revokeAll()
         heartbeat.stop()
+        // Ignore late sync results during termination. Keep the stored opt-in.
+        hostAccess = .disabled
         pendingPublication = nil
         guard publishing, let login else { return nil }
         publishing = false
@@ -160,6 +162,7 @@ final class DeviceAccount {
     }
 
     private func beginRelay(_ grant: DirectoryClient.AcceptedConnection, client: DirectoryClient, session: DirectorySession) {
+        recheckHostAccess()
         guard relayEnabled, publishing, relayController == nil, login?.session.deviceID == grant.hostID else { return }
         // End local phone viewing before a remote desktop starts capturing
         // this Mac. Do not depend on SwiftUI updating a hidden library first.
@@ -253,19 +256,32 @@ final class DeviceAccount {
         }
     }
 
+    private(set) var hostAccess: MacHostAccess = .disabled
+    private var authorizedToHost: Bool {
+        CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()
+    }
+
+    private func applyHostAccess(_ next: MacHostAccess) {
+        hostAccess = next
+        let enabled = next == .enabled
+        if publishing != enabled { publishing = enabled }
+        relayEnabled = enabled
+    }
+
+    // Called after returning from Privacy & Security, even with a sync in
+    // flight. Withdraw locally now and queue the directory update if needed.
+    func recheckHostAccess() {
+        guard DirectoryClient.internetOnly, login != nil else { return }
+        let next = hostAccess.rechecked(authorized:authorizedToHost)
+        guard next != hostAccess else { return }
+        applyHostAccess(next)
+        Task { [weak self] in await self?.refreshPublication() }
+    }
+
     private func resumeDiscovery(_ saved: Login) {
         if DirectoryClient.internetOnly {
             closedDisplay = UserDefaults.standard.bool(forKey:"closedDisplay." + saved.session.deviceID.uuidString)
-            let key = "nativeHost." + saved.session.deviceID.uuidString
-            if UserDefaults.standard.bool(forKey:key) {
-                if CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() {
-                    publishing = true
-                    relayEnabled = true
-                } else {
-                    UserDefaults.standard.removeObject(forKey:key)
-                    message = "本机远控已暂停。请在本机卡片点「启用远控」，检查系统权限。"
-                }
-            }
+            applyHostAccess(.restore(server:saved.server, session:saved.session, authorized:authorizedToHost))
             startPresence()
             Task { [weak self] in await self?.refresh(force: true) }
             return
@@ -302,13 +318,17 @@ final class DeviceAccount {
     func setPublishing(_ enabled: Bool) async {
         if DirectoryClient.internetOnly {
             guard let login else { return }
-            guard !enabled || (CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()) else {
-                message = "请先允许屏幕录制和辅助功能，再启用远控。"
-                return
+            if enabled {
+                guard authorizedToHost else {
+                    message = "请先允许屏幕录制和辅助功能，再启用远控。"
+                    recheckHostAccess()
+                    return
+                }
+                MacHostAccess.enable(server:login.server, session:login.session)
+            } else {
+                MacHostAccess.clear(session:login.session)
             }
-            UserDefaults.standard.set(enabled, forKey: "nativeHost." + login.session.deviceID.uuidString)
-            publishing = enabled
-            relayEnabled = enabled
+            applyHostAccess(enabled ? .enabled : .disabled)
             await refreshPublication()
             return
         }
@@ -394,6 +414,10 @@ final class DeviceAccount {
     init() {
         #if os(macOS)
         if DirectoryClient.internetOnly {
+            _ = NotificationCenter.default.addObserver(forName:NSApplication.didBecomeActiveNotification,
+                object:nil, queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recheckHostAccess() }
+            }
             let center = NSWorkspace.shared.notificationCenter
             _ = center.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -485,7 +509,8 @@ final class DeviceAccount {
             }
         }
         #if os(macOS)
-        if let login { UserDefaults.standard.removeObject(forKey: "nativeHost." + login.session.deviceID.uuidString) }
+        if let login { MacHostAccess.clear(session:login.session) }
+        hostAccess = .disabled
         if let login { UserDefaults.standard.removeObject(forKey:"closedDisplay." + login.session.deviceID.uuidString) }
         closedDisplay = false
         heartbeat.stop()
@@ -637,11 +662,10 @@ final class DeviceAccount {
         guard let attempt = directory?.sessionID else { return }
         defer { if issue != nil && directory?.sessionID == attempt { publishing = false } }
         if DirectoryClient.internetOnly {
-            if publishing && (!CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted()) {
-                UserDefaults.standard.removeObject(forKey:"nativeHost." + saved.session.deviceID.uuidString)
-                publishing = false
-                host = nil
-                issue = "系统权限已失效，已停止远控。请在本机卡片点「启用远控」重新检查。"
+            let next = hostAccess.rechecked(authorized:authorizedToHost)
+            if next != hostAccess {
+                applyHostAccess(next)
+                host = hostname
             }
         } else if publishing && sharingStatus == nil {
             let result = await LocalSharingCheck.run()
@@ -857,13 +881,30 @@ final class DeviceAccount {
     }
 
     func remove(_ id: UUID) async {
-        guard let login, await reserveAccountChange() else { return }
+        guard let login, let epoch = directory?.sessionID else { return }
+        let signingOut = id == login.session.deviceID
+        if signingOut {
+            // This is the owner's confirmed local sign-out. End access before
+            // waiting for an in-flight heartbeat or a potentially offline API.
+            #if os(macOS)
+            if DirectoryClient.internetOnly {
+                MacHostAccess.clear(session:login.session)
+                applyHostAccess(.disabled)
+            }
+            #endif
+            accountSessions.revokeAll()
+        }
+        guard await reserveAccountChange() else {
+            if signingOut && directory?.sessionID == epoch { failedSignOut = id }
+            return
+        }
         defer { busy = false }
+        guard directory?.sessionID == epoch else { return }
         do {
             let client = try Self.client(login.server)
             do { try await client.remove(id, session: login.session) }
             catch DirectoryClient.Failure.status(404) {}
-            if id == login.session.deviceID { clear() }
+            if signingOut { clear() }
             else {
                 accountSessions.revoke(host: id)
                 try await sync(login)

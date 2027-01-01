@@ -84,6 +84,7 @@ struct LibraryStatusBridge: NSViewRepresentable {
             row.image = NSImage(systemSymbolName:icon,accessibilityDescription:nil)
         }
         let state = account.login == nil ? "未登录" : account.relayController != nil ? "正在接受远程控制" :
+            account.hostAccess == .waitingForPermission ? "本机远控等待授权" :
             account.publishing ? "本机允许远控" : "仅控制端"
         menu.addItem(withTitle:"SoSoRemote · " + state,action:nil,keyEquivalent:"")
         menu.addItem(.separator())
@@ -105,7 +106,7 @@ struct LibraryStatusBridge: NSViewRepresentable {
             add("刷新设备","arrow.clockwise",#selector(refresh))
             add("账号与设置","gearshape",#selector(settings))
         }
-        if account.publishing {
+        if account.publishing || account.hostAccess == .waitingForPermission {
             menu.addItem(.separator())
             add("停止本机远控","stop.circle",#selector(stop))
         }

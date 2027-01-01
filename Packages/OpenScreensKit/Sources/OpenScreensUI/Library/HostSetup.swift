@@ -87,8 +87,11 @@ struct NativeAccess: View {
                 }
             }
             HStack {
-                if account.publishing {
-                    if let id = account.relayController {
+                if account.publishing || account.hostAccess == .waitingForPermission {
+                    if account.hostAccess == .waitingForPermission {
+                        Label("远控已暂停。补齐权限后自动恢复。",systemImage:"pause.circle").foregroundStyle(.orange)
+                            .accessibilityIdentifier("internet.hostPaused")
+                    } else if let id = account.relayController {
                         Label("正在接受控制 · " + (account.directory?.devices.first { $0.id == id }?.name ?? "同账号设备"),
                               systemImage:"record.circle.fill").foregroundStyle(.red)
                     } else if !screen || !input {
@@ -116,7 +119,7 @@ struct NativeAccess: View {
         } header: {
             Text("允许其他设备控制这台 Mac")
         } footer: {
-            Text("启用后，同账号设备（包括新登录设备）可以直接控制这台 Mac。应用重开后会恢复，随时可从菜单栏停止。仅控制其他 Mac 可跳过。")
+            Text("启用后，同账号设备（包括新登录设备）可以控制这台 Mac。应用重开或系统授权恢复后自动继续。选择「停止访问」或退出账号即可关闭。")
         }
         Section {
             DisclosureGroup("登录与合盖", isExpanded:$advanced) {
@@ -148,6 +151,7 @@ struct NativeAccess: View {
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in check() }
         .task {
+            check()
             while !Task.isCancelled && (!screen || !input) {
                 do { try await Task.sleep(for:.seconds(2)) } catch { break }
                 check()
@@ -172,6 +176,7 @@ struct NativeAccess: View {
         screen = CGPreflightScreenCaptureAccess()
         input = AXIsProcessTrusted()
         launchState = SMAppService.mainApp.status
+        account.recheckHostAccess()
     }
     private func changeLaunch(_ enabled:Bool) {
         guard !updatingLaunch else { return }
