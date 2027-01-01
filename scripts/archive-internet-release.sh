@@ -20,7 +20,7 @@ build=$(awk '/^CURRENT_PROJECT_VERSION = / {print $3}' Config/Base.xcconfig)
 name="SoSoRemote-$version-build$build"
 # Only approved end-user assets. Never recurse into server tools, the
 # build profile, emulator data, test sessions or unreviewed screenshots.
-python3 - "$source_dir" "$work/verified.zip" "$name" <<'PY'
+python3 -I - "$source_dir" "$work/verified.zip" "$name" <<'PY'
 from pathlib import Path
 import hashlib, sys, zipfile
 source, target = map(Path,sys.argv[1:3])
@@ -29,7 +29,10 @@ files = ("SoSoRemote-Mac.dmg", "SoSoRemote-Android.apk", "打开两台 Android.c
          "SoSoRemote-iPhone-iPad.zip", "SoSoRemote-Simulator.zip", "快速开始.txt", "先读我.md")
 media = ("实测结果.md", "Mac-登录页.png", "iPhone-登录页.png", "iPad-登录页.png",
          "Mac-横屏.png", "Mac-竖屏.png", "Mac-宽窗口.png",
-         "Android-控制端.png", "Android-被控端.png", "iPhone-Android.mp4", "iPad-Android.mp4")
+         "Android-Mac.mp4", "Mac-Mac.png",
+         "Mac-Android-00.png", "Mac-Android-04.png", "Mac-Android-48.png", "Mac-Android-仅观看.png",
+         "iPhone-Mac.png", "iPad-Mac.png", "Android-Mac.png", "Android-我的设备.png",
+         "iPhone-Android.png", "iPad-Android.png", "Android-控制端.png", "Android-被控端.png", "iPhone-Android.mp4", "iPad-Android.mp4")
 if (source / "实测").is_symlink():
     raise SystemExit("请使用已核对的测试资料目录。")
 files += tuple("实测/"+f for f in media if (source/"实测"/f).exists())
