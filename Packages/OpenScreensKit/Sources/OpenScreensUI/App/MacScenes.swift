@@ -59,6 +59,11 @@ public struct OpenScreensScenes: Scene {
         // Always start with the library on screen, whichever windows were
         // open when the app last quit.
         .showLibraryOnLaunch()
+        // Before macOS 15 a launch without an Open Application event may
+        // create only the menu bar item. Present the unique library once.
+        .onChange(of: ObjectIdentifier(model), initial: true) {
+            if #unavailable(macOS 15) { openWindow(id: WindowID.library) }
+        }
         .commands {
             if !DirectoryClient.internetOnly { LibraryCommands(model: model) }
         }
@@ -133,7 +138,7 @@ public struct OpenScreensScenes: Scene {
 
 // SceneBuilder supports a single availability branch but no if/else. Use
 // its public availability wrappers to keep the same window ID on either OS.
-// On Sonoma the first scene is the default window and AppKit opts transient
+// On Sonoma we present the library above and AppKit opts transient
 // windows out of restoration when they attach.
 private extension Scene {
     func showLibraryOnLaunch() -> some Scene {

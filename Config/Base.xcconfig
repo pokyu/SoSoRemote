@@ -5,7 +5,7 @@
 // your own team to build for a device or to archive.
 
 MARKETING_VERSION = 1.14.2
-CURRENT_PROJECT_VERSION = 36
+CURRENT_PROJECT_VERSION = 37
 
 OPENSCREENS_BUNDLE_ID = dev.pokyu.sosoremote
 // Mac launches the Internet library by default. Dedicated builds override the ID.

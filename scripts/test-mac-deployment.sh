@@ -9,15 +9,24 @@ file="$app/Contents/MacOS/Probe"
 info="$app/Contents/Info.plist"
 lib="$app/Contents/Frameworks/Compatibility.dylib"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+ui="$app/Contents/Resources/OpenScreensKit_OpenScreensUI.bundle/Contents"
+viewer="$app/Contents/Resources/rootshellVNC_rootshellVNC.bundle/Contents"
+mkdir -p "$ui/Resources" "$viewer/Resources/zh-Hans.lproj"
+for folder in "$ui" "$viewer"; do
+    plutil -create binary1 "$folder/Info.plist"
+done
+echo "Changes" > "$ui/Resources/CHANGELOG.md"
+echo '"Test" = "Test";' > "$viewer/Resources/zh-Hans.lproj/Localizable.strings"
 plutil -create binary1 "$info"
 plutil -insert CFBundleExecutable -string Probe "$info"
 plutil -insert LSMinimumSystemVersion -string '14.0' "$info"
-echo 'int main(void) { return 0; }' > "$work/probe.c"
-for cpu in arm64 x86_64; do
-    for minimum in 14.0 15.0; do
-        xcrun clang -target "$cpu-apple-macos$minimum" "$work/probe.c" -o "$work/$cpu-$minimum"
-    done
-done
+echo 'int sample(void) { return 0; }' > "$work/sample.c"
+echo 'int sample(void); int main(void) { return sample(); }' > "$work/probe.c"
+
+library() {
+    xcrun clang -dynamiclib -target "$1-apple-macos$2" "$work/sample.c" \
+        -install_name @rpath/Compatibility.dylib -o "$work/$1.dylib"
+}
 
 assemble() {
     xcrun lipo -create "$work/x86_64-$1" "$work/arm64-$2" -output "$file"
@@ -31,9 +40,15 @@ reject() {
 }
 
 # Include an Intel LC_VERSION_MIN_MACOSX as well as LC_BUILD_VERSION.
-xcrun clang -dynamiclib -target x86_64-apple-macos10.14 "$work/probe.c" -o "$work/intel.dylib"
-xcrun clang -dynamiclib -target arm64-apple-macos14.0 "$work/probe.c" -o "$work/arm.dylib"
-xcrun lipo -create "$work/intel.dylib" "$work/arm.dylib" -output "$lib"
+library x86_64 10.14
+library arm64 14.0
+xcrun lipo -create "$work/x86_64.dylib" "$work/arm64.dylib" -output "$lib"
+for cpu in arm64 x86_64; do
+    for minimum in 14.0 15.0; do
+        xcrun clang -target "$cpu-apple-macos$minimum" "$work/probe.c" "$lib" \
+            -Wl,-rpath,@executable_path/../Frameworks -o "$work/$cpu-$minimum"
+    done
+done
 assemble 14.0 14.0
 python3 scripts/check-mac-deployment.py "$app"
 assemble 15.0 14.0
@@ -47,7 +62,22 @@ plutil -replace LSMinimumSystemVersion -string '14.0' "$info"
 plutil -insert LSMinimumSystemVersionByArchitecture -json '{"x86_64":"14.1"}' "$info"
 reject 'minimum for x86_64'
 plutil -remove LSMinimumSystemVersionByArchitecture "$info"
-xcrun clang -dynamiclib -target x86_64-apple-macos15.0 "$work/probe.c" -o "$work/intel.dylib"
-xcrun lipo -create "$work/intel.dylib" "$work/arm.dylib" -output "$lib"
+mv "$ui" "$work/ui"
+reject 'Missing resource: Resources/OpenScreensKit_OpenScreensUI.bundle'
+mv "$work/ui" "$ui"
+mv "$viewer/Resources" "$work/translations"
+reject 'Missing resource: Resources/rootshellVNC_rootshellVNC.bundle'
+mv "$work/translations" "$viewer/Resources"
+mv "$lib" "$work/hold"
+reject 'missing bundled dependency @rpath/Compatibility.dylib'
+mv "$work/hold" "$lib"
+library x86_64 15.0
+xcrun lipo -create "$work/x86_64.dylib" "$work/arm64.dylib" -output "$lib"
 reject 'Compatibility.dylib (x86_64)'
-echo 'PASS: both CPUs, global and per-CPU requirements and embedded libraries checked'
+nested="$app/Contents/Frameworks/Extra.framework"
+mkdir "$nested"
+mv "$lib" "$nested/Extra"
+library x86_64 14.0
+xcrun lipo -create "$work/x86_64.dylib" "$work/arm64.dylib" -output "$lib"
+reject 'Extra (x86_64)'
+echo 'PASS: Finder and CPU minimums, embedded libraries, framework, linking and resources checked'

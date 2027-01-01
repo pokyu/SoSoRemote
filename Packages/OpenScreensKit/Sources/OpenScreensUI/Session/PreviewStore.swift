@@ -195,31 +195,28 @@ public enum ScreenshotEncoder {
         let name: String
     }
 
-    static func file(_ image: CGImage, for computerName: String, scale: CGFloat = 2) -> File? {
+    static func file(_ image: CGImage, for computerName: String, scale: CGFloat = 2,
+                     encodeHDR: @MainActor (CIImage, Double) -> Data? = hdrScreenshot) -> File? {
         if image.colorSpace?.name == CGColorSpace.extendedLinearDisplayP3,
-           let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
-            // Give SDR readers an explicit base with 1.0 at desktop white.
-            // The gain map restores the original highlight levels in HDR.
-            let hdr = CIImage(cgImage: image)
-            let dpi = 72.0 * Double(max(1, scale))
-            let base = hdr.applyingFilter("CIColorClamp").settingProperties([
-                kCGImagePropertyDPIWidth as String: dpi, kCGImagePropertyDPIHeight as String: dpi
-            ])
-            let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-            let data: Data?
-            if #available(macOS 15, *) {
-                data = HDRDesktopImage.context.heifRepresentation(
-                    of: base, format: .RGBA8, colorSpace: p3,
-                    options: [.hdrImage: hdr, .hdrGainMapAsRGB: true, quality: 0.98])
-            } else {
-                data = pqScreenshot(hdr, dpi: dpi)
-            }
-            if let data {
-                return File(data: data, type: .heic, name: fileName(for: computerName, type: .heic))
-            }
+           let data = encodeHDR(CIImage(cgImage: image), 72.0 * Double(max(1, scale))) {
+            return File(data: data, type: .heic, name: fileName(for: computerName, type: .heic))
         }
         guard let data = pngData(image, scale: scale) else { return nil }
         return File(data: data, type: .png, name: fileName(for: computerName))
+    }
+
+    private static func hdrScreenshot(_ hdr: CIImage, dpi: Double) -> Data? {
+        guard #available(macOS 15, *) else { return pqScreenshot(hdr, dpi: dpi) }
+        guard let p3 = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+        // Give SDR readers an explicit base with 1.0 at desktop white.
+        // The gain map restores the original highlight levels in HDR.
+        let base = hdr.applyingFilter("CIColorClamp").settingProperties([
+            kCGImagePropertyDPIWidth as String: dpi, kCGImagePropertyDPIHeight as String: dpi
+        ])
+        let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+        return HDRDesktopImage.context.heifRepresentation(
+            of: base, format: .RGBA8, colorSpace: p3,
+            options: [.hdrImage: hdr, .hdrGainMapAsRGB: true, quality: 0.98])
     }
 
     // Sonoma doesn't offer the gain-map encoder. Use the same 10-bit PQ

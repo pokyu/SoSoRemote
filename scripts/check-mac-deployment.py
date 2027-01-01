@@ -34,8 +34,52 @@ def deployment(binary, arch):
     return targets[0]
 
 
+def check_resources(contents):
+    # Both packages access Bundle.module at runtime. A successfully linked
+    # executable alone cannot guarantee the bundles are in the disk image.
+    for name, resource in (
+        ("OpenScreensKit_OpenScreensUI", "CHANGELOG.md"),
+        ("rootshellVNC_rootshellVNC", "zh-Hans.lproj/Localizable.strings"),
+    ):
+        folder = contents / "Resources" / (name + ".bundle") / "Contents"
+        for file in (folder / "Info.plist", folder / "Resources" / resource):
+            if not file.is_file() or not file.stat().st_size:
+                raise SystemExit(f"Missing resource: {file.relative_to(contents)}")
+
+
+def check_dependencies(binary, executable, arch, inherited=()):
+    """Verify required non-system imports use this app's bundled libraries."""
+    text = subprocess.check_output(
+        ["xcrun", "otool", "-arch", arch, "-l", str(binary)], text=True
+    )
+    commands = re.findall(
+        r"^\s*cmd (LC_\w+)\n\s*cmdsize \d+\n\s*(?:name|path) (.+?) \(offset \d+\)", text, re.M
+    )
+    if not commands:
+        raise SystemExit(f"Cannot read load commands for {binary.name} ({arch})")
+
+    def expand(path):
+        return Path(path.replace("@executable_path", str(executable.parent))
+                    .replace("@loader_path", str(binary.parent)))
+
+    roots = [expand(path) for cmd, path in commands if cmd == "LC_RPATH"]
+    roots.extend(inherited)
+    for cmd, name in commands:
+        if cmd not in {"LC_LOAD_DYLIB", "LC_LOAD_UPWARD_DYLIB", "LC_REEXPORT_DYLIB"}:
+            continue
+        if name.startswith(("/usr/lib/", "/System/Library/")):
+            continue
+        if name.startswith("@rpath/"):
+            candidates = [root / name[7:] for root in roots]
+        else:
+            candidates = [expand(name)]
+        if not any(executable.parent.parent in p.resolve().parents and p.is_file() for p in candidates):
+            raise SystemExit(f"{binary.name} ({arch}): missing bundled dependency {name}")
+    return roots
+
+
 def verify(app):
-    contents = app / "Contents"
+    contents = app.resolve() / "Contents"
     with (contents / "Info.plist").open("rb") as file:
         info = plistlib.load(file)
     target = (14, 0, 0)
@@ -44,16 +88,22 @@ def verify(app):
         raise SystemExit(f"Expected macOS 14.0 in Info.plist, found {declared}")
     per_arch = info.get("LSMinimumSystemVersionByArchitecture", {})
     executable = contents / "MacOS" / info["CFBundleExecutable"]
+    frameworks = contents / "Frameworks"
+    libraries = list(frameworks.rglob("*.dylib"))
+    libraries.extend(f / f.stem for f in frameworks.rglob("*.framework"))
     for arch in ("x86_64", "arm64"):
         if version(per_arch.get(arch, declared)) != target:
             raise SystemExit(f"Unexpected Info.plist minimum for {arch}")
         minimum = deployment(executable, arch)
         if minimum != target:
             raise SystemExit(f"{executable.name} ({arch}): expected macOS 14.0, found {minimum}")
-        for library in (contents / "Frameworks").glob("*.dylib"):
+        roots = check_dependencies(executable, executable, arch)
+        for library in libraries:
             if deployment(library, arch) > target:
                 raise SystemExit(f"{library.name} ({arch}) requires a newer macOS")
-    print("PASS: macOS 14.0 in Info.plist, Intel and Apple silicon binaries and runtime compatibility")
+            check_dependencies(library.resolve(), executable, arch, roots)
+    check_resources(contents)
+    print("PASS: macOS 14.0 in Info.plist and both CPUs, bundled dependencies and UI resources")
 
 
 if __name__ == "__main__":

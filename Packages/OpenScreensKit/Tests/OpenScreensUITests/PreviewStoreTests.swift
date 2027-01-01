@@ -55,6 +55,29 @@ struct PreviewStoreTests {
         #expect(png.data.starts(with: [137, 80, 78, 71]))
     }
 
+    @Test func unavailableHEICEncoderKeepsAFullSizePNG() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let color = try #require(CIColor(red: 2, green: 1, blue: 0, alpha: 1, colorSpace: space))
+        let patch = CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360))
+        let image = try #require(HDRDesktopImage.render(patch))
+        var attempted = false
+        let result = ScreenshotEncoder.file(image, for: "Test/Mac", scale: 2) { _, dpi in
+            attempted = true
+            #expect(dpi == 144)
+            return nil
+        }
+        #expect(attempted)
+        let file = try #require(result)
+        #expect(file.type == .png)
+        #expect(file.name.hasSuffix(".png"))
+        #expect(!file.name.contains("/"))
+        let source = try #require(CGImageSourceCreateWithData(file.data as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(decoded.width == 640)
+        #expect(decoded.height == 360)
+    }
+
     @Test func sonomaHDRScreenshotPreservesResolutionAndHighlights() throws {
         let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
         let color = try #require(CIColor(red: 3, green: 3, blue: 3, alpha: 1, colorSpace: space))

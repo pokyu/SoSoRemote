@@ -27,7 +27,8 @@ source, target = map(Path,sys.argv[1:3])
 prefix = sys.argv[3] + "/"
 files = ("SoSoRemote-Mac.dmg", "SoSoRemote-Android.apk", "打开两台 Android.command",
          "SoSoRemote-iPhone-iPad.zip", "SoSoRemote-Simulator.zip", "快速开始.txt", "先读我.md")
-media = ("实测结果.md", "Mac-横屏.png", "Mac-竖屏.png", "Mac-宽窗口.png",
+media = ("实测结果.md", "Mac-登录页.png", "iPhone-登录页.png", "iPad-登录页.png",
+         "Mac-横屏.png", "Mac-竖屏.png", "Mac-宽窗口.png",
          "Android-控制端.png", "Android-被控端.png", "iPhone-Android.mp4", "iPad-Android.mp4")
 if (source / "实测").is_symlink():
     raise SystemExit("请使用已核对的测试资料目录。")
