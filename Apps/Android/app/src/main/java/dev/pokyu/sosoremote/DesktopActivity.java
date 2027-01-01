@@ -1,0 +1,327 @@
+package dev.pokyu.sosoremote;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.SurfaceTexture;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.List;
+
+/** Private, single-use activity. No token, key, image or consent in an Intent or saved state. */
+public final class DesktopActivity extends Activity implements TextureView.SurfaceTextureListener {
+    private static final int MATCH=-1, WRAP=-2;
+    private static final int PANEL=0xff111b2b, BLUE=0xff9bcaff, WHITE=0xfff2f6ff;
+    private static final String[] LABELS={"均衡","流畅","高清"};
+    private static final String[] SUFFIX={"","/saver","/sharp"};
+    private SoSoRemote app;
+    private SoSoRemote.Desktop target;
+    private DesktopSession connection;
+    private DesktopPlayer player;
+    private DesktopCanvas desktop;
+    private TextureView texture;
+    private TextView status,feedback;
+    private Button quality,keyboard;
+    private LinearLayout overlay,controls;
+    private Button retry;
+    private boolean started,done,ime,shown;
+    private int serial,choice;
+    private String route;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        app = (SoSoRemote)getApplication();
+        target = app.desktop;
+        if (target==null || target.login()!=app.login || state!=null) { leave(); return; }
+        app.endDesktop = this::leave;
+        if (Build.VERSION.SDK_INT>=33) {
+            setRecentsScreenshotEnabled(false);
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
+        } else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        choice = getPreferences(MODE_PRIVATE).getInt("quality",0);
+        if (choice<0 || choice>=LABELS.length) choice=0;
+        build();
+    }
+
+    private int dp(int size) { return Math.round(getResources().getDisplayMetrics().density*size); }
+    private LinearLayout group(boolean horizontal) {
+        LinearLayout row=new LinearLayout(this);
+        row.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+    private TextView label(String text,int size,int color) {
+        TextView value=new TextView(this);
+        value.setText(text);
+        value.setTextSize(size);
+        value.setTextColor(color);
+        return value;
+    }
+    private Button button(String text,int ink,int color,Runnable run) {
+        Button value = new Button(this,null,android.R.attr.borderlessButtonStyle);
+        value.setText(text);
+        value.setAllCaps(false);
+        value.setTextSize(14);
+        value.setTextColor(ink);
+        value.setMinimumWidth(dp(46));
+        value.setMinWidth(dp(46));
+        value.setMinimumHeight(dp(44));
+        value.setMinHeight(dp(44));
+        value.setPadding(dp(12),dp(6),dp(12),dp(6));
+        value.setFilterTouchesWhenObscured(true);
+        GradientDrawable fill=new GradientDrawable();
+        fill.setCornerRadius(dp(13));
+        fill.setColor(color);
+        value.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x40bfdcff),fill,null));
+        value.setOnClickListener(v->run.run());
+        return value;
+    }
+    private void tool(Button b) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP,WRAP);
+        params.rightMargin = dp(6);
+        controls.addView(b,params);
+    }
+    private void key(String text,int code,int flags) {
+        tool(button(text,WHITE,0xff253449,()->{
+            if (shown && !target.viewOnly()) input(DesktopInput.tap(code,flags));
+            desktop.requestFocus();
+        }));
+    }
+
+    private void build() {
+        LinearLayout layout=group(false);
+        layout.setBackgroundColor(PANEL);
+        setContentView(layout);
+        if (Build.VERSION.SDK_INT>=30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().getInsetsController().setSystemBarsAppearance(0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            layout.setOnApplyWindowInsetsListener((v,insets)->{
+                var bars=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+                ime=insets.isVisible(WindowInsets.Type.ime());
+                if (keyboard!=null) keyboard.setText(ime ? "收起" : "键盘");
+                return insets;
+            });
+        } else layout.setFitsSystemWindows(true);
+        LinearLayout top=group(true);
+        top.setPadding(dp(14),dp(6),dp(8),dp(6));
+        layout.addView(top,MATCH,WRAP);
+        LinearLayout info=group(false);
+        TextView title=label(target.target().name(),17,WHITE);
+        title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        title.setSingleLine();
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        status=label("连接中",12,0xff9cb5d4);
+        info.addView(title,MATCH,WRAP);
+        info.addView(status,MATCH,WRAP);
+        top.addView(info,new LinearLayout.LayoutParams(0,WRAP,1));
+        quality=button(LABELS[choice]+" ▾",BLUE,Color.TRANSPARENT,this::quality);
+        quality.setContentDescription("选择画质");
+        top.addView(quality,WRAP,WRAP);
+        top.addView(button("结束",0xffffb8bd,0xff422432,this::leave),WRAP,WRAP);
+
+        FrameLayout stage = new FrameLayout(this);
+        stage.setBackgroundColor(0xff05090f);
+        layout.addView(stage,new LinearLayout.LayoutParams(MATCH,0,1));
+        texture = new TextureView(this);
+        texture.setOpaque(false);
+        texture.setSurfaceTextureListener(this);
+        stage.addView(texture,MATCH,MATCH);
+        desktop = new DesktopCanvas(this,texture,target.viewOnly(),this::input);
+        stage.addView(desktop,MATCH,MATCH);
+        overlay=group(false);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setPadding(dp(24),dp(4),dp(24),dp(4));
+        overlay.setBackgroundColor(0xff05090f);
+        overlay.setClickable(true);
+        feedback=label("正在连接 Mac…",16,WHITE);
+        feedback.setGravity(Gravity.CENTER);
+        feedback.setPadding(0,0,0,dp(12));
+        overlay.addView(feedback,MATCH,WRAP);
+        retry=button("重新连接",WHITE,0xff175eca,()->connect(false));
+        retry.setVisibility(View.GONE);
+        overlay.addView(retry,WRAP,WRAP);
+        stage.addView(overlay,MATCH,MATCH);
+
+        HorizontalScrollView bar=new HorizontalScrollView(this);
+        bar.setHorizontalScrollBarEnabled(false);
+        controls=group(true);
+        controls.setPadding(dp(8),dp(6),dp(4),dp(6));
+        bar.addView(controls);
+        layout.addView(bar,MATCH,WRAP);
+        if (!target.viewOnly()) {
+            keyboard=button("键盘",WHITE,0xff165bc4,this::keyboard);
+            tool(keyboard);
+            key("Esc",53,0);
+            key("Tab",48,0);
+        }
+        tool(button("适应",BLUE,0xff253449,desktop::fit));
+        tool(button("手势",BLUE,0xff253449,this::help));
+        if (!target.viewOnly()) {
+            key("⌘ A",0,DesktopInput.COMMAND);
+            key("⌘ C",8,DesktopInput.COMMAND);
+            key("⌘ V",9,DesktopInput.COMMAND);
+            key("⌘ Z",6,DesktopInput.COMMAND);
+            key("←",123,0); key("↑",126,0); key("↓",125,0); key("→",124,0);
+            key("退格",51,0); key("回车",36,0);
+        }
+    }
+    private void keyboard() {
+        if (!shown) return;
+        if (ime) hideKeyboard();
+        else desktop.toggleKeyboard();
+    }
+    private void hideKeyboard() {
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(desktop.getWindowToken(),0);
+    }
+    private void help() {
+        String tips = target.viewOnly() ? "当前仅观看。双指缩放，放大后单指平移，点「适应」恢复全屏画面。"
+                : "轻点左键，双击打开，双指轻点右键。\n\n单指拖动，双指滚动或缩放。放大后单指平移，长按后拖动。\n\n点「键盘」直接输入，横滑工具栏使用快捷键。复制和粘贴使用远端 Mac 的剪贴板。";
+        new AlertDialog.Builder(this).setTitle("桌面手势").setMessage(tips)
+                .setPositiveButton("知道了",null).show();
+    }
+    private void quality() {
+        new AlertDialog.Builder(this).setTitle("选择画质，更改后重新连接")
+                .setSingleChoiceItems(new String[]{"均衡 · 自动适应网络","流畅 · 节省流量","高清 · 查看文字和细节"},
+                        choice,(dialog,value)->{
+                            dialog.dismiss();
+                            if (choice==value || done) return;
+                            choice=value;
+                            quality.setText(LABELS[choice]+" ▾");
+                            getPreferences(MODE_PRIVATE).edit().putInt("quality",choice).apply();
+                            connect(false);
+                        }).setNegativeButton("取消",null).show();
+    }
+    private void input(List<DesktopInput> values) {
+        if (connection!=null && !target.viewOnly() && shown) connection.input(values);
+    }
+
+    private void connect(boolean legacy) {
+        if (done || !started || target!=app.desktop || !texture.isAvailable()) return;
+        stop();
+        int current=serial;
+        route="连接中";
+        status.setText(route);
+        status.setTextColor(0xff9cb5d4);
+        overlay.setVisibility(View.VISIBLE);
+        retry.setVisibility(View.GONE);
+        controls.setVisibility(View.INVISIBLE);
+        texture.setAlpha(1);
+        feedback.setText(legacy ? "正在切换兼容画面…" : "正在连接 Mac…");
+        player = new DesktopPlayer(new Surface(texture.getSurfaceTexture()),new DesktopPlayer.Display() {
+            @Override public void image(int width,int height,Bitmap jpeg) {
+                if (serial!=current || done || !started || connection==null) return;
+                desktop.show(width,height,jpeg);
+                if (!shown) {
+                    shown=true;
+                    overlay.setVisibility(View.GONE);
+                    controls.setVisibility(View.VISIBLE);
+                    status.setTextColor(0xff64dfc6);
+                    connection.shown();
+                    updateStatus();
+                }
+            }
+            @Override public void unsupported() {
+                runOnUiThread(()->{ if (serial==current && connection!=null) connection.codecFailed(); });
+            }
+        });
+        DesktopPlayer sink=player;
+        connection = app.createDesktop(target,SUFFIX[choice],legacy,new DesktopSession.Listener() {
+            @Override public void status(String value) {
+                runOnUiThread(()->{
+                    if (current!=serial) return;
+                    if (!shown) feedback.setText(value);
+                    if (value.equals("公网直连") || value.equals("加密中继")) {
+                        route=value;
+                        updateStatus();
+                        if (!shown) feedback.setText("正在显示桌面…");
+                    }
+                });
+            }
+            @Override public void frame(DesktopMedia.Frame frame) throws Exception { sink.frame(frame); }
+            @Override public void ended(String reason,boolean expired,boolean tryLegacy) {
+                runOnUiThread(()->{
+                    if (current!=serial || done) return;
+                    stop();
+                    if (expired) {
+                        if (target.login()==app.login) app.signOut(true);
+                        leave();
+                        return;
+                    }
+                    if (tryLegacy) { connect(true); return; }
+                    status.setText("连接已结束");
+                    status.setTextColor(0xffffb8bd);
+                    feedback.setText(reason);
+                    overlay.setVisibility(View.VISIBLE);
+                    controls.setVisibility(View.INVISIBLE);
+                    retry.setVisibility(View.VISIBLE);
+                });
+            }
+        });
+        connection.start();
+    }
+    private void updateStatus() {
+        status.setText(route+(target.viewOnly() ? " · 仅观看" : shown ? " · 可操作" : ""));
+    }
+    private void stop() {
+        serial++;
+        if (desktop!=null) { hideKeyboard(); desktop.clear(); }
+        shown=false;
+        if (connection!=null) connection.close();
+        if (player!=null) player.close();
+        connection=null;
+        player=null;
+    }
+    private void leave() {
+        if (done) return;
+        done=true;
+        stop();
+        if (target!=null) app.leaveDesktop(target);
+        finish();
+    }
+    private void back() { if (ime) hideKeyboard(); else leave(); }
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    @Override public void onBackPressed() { back(); }
+    @Override protected void onStart() {
+        super.onStart();
+        started=true;
+        if (!done && texture.isAvailable() && connection==null) connect(false);
+    }
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (!focus && desktop!=null) desktop.release();
+    }
+    @Override protected void onPause() {
+        if (desktop!=null) desktop.release();
+        super.onPause();
+    }
+    @Override protected void onStop() { started=false; leave(); super.onStop(); }
+    @Override protected void onDestroy() { leave(); super.onDestroy(); }
+    @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int width,int height) {
+        if (started && !done && connection==null) connect(false);
+    }
+    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface,int width,int height) {}
+    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) { stop(); return true; }
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) { if (player!=null) player.onTextureUpdated(); }
+}

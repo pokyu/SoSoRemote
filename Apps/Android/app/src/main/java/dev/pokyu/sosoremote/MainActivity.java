@@ -43,6 +43,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
     private boolean dark, registering, editingLogin, visitingSettings, resumed;
     private int bg, card, primary, muted, accent, soft, positive, danger, border;
     private LinearLayout page;
+    private ScrollView currentScroll;
     private TextView error, waiting, mode, help;
     private final Runnable checkFreshness = this::updateMode;
     private Button submit;
@@ -182,7 +183,11 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         theme(false);
         root.removeAllViews();
         screen = null;
+        int oldY = !login && currentScroll != null && app.state == SoSoRemote.State.IDLE
+                ? currentScroll.getScrollY() : 0;
         ScrollView scroll = new ScrollView(this);
+        currentScroll = login ? null : scroll;
+        if (oldY > 0) scroll.post(()->scroll.scrollTo(0,oldY));
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         FrameLayout layer = new FrameLayout(this);
@@ -226,8 +231,8 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         scaffold(true);
         brand(false);
-        add(page,text(register ? "创建账号" : "手机协助",31,primary,true),28);
-        add(page,text("用手机、平板或 Mac 登录同一账号即可发起协助。",15,muted,false),7);
+        add(page,text(register ? "创建账号" : "连接你的设备",31,primary,true),28);
+        add(page,text("登录同一账号，就能从这里连接 Mac 或协助其他手机和平板。",15,muted,false),7);
         int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         user = add(page,field("用户名",type),24);
         user.setText(previous);
@@ -319,8 +324,70 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             }
         }).setNegativeButton("完成",null).show();
     }
+    private void openDesktop(Computer computer,boolean viewing) {
+        if (!app.beginDesktop(computer,viewing)) return;
+        try { startActivity(new Intent(this,DesktopActivity.class)); }
+        catch (RuntimeException unavailable) {
+            app.notice = "不能打开桌面，请重试";
+            app.leaveDesktop(app.desktop);
+        }
+    }
+
+    private void computer(Computer computer) {
+        Computer.State status = computer.state(android.os.SystemClock.elapsedRealtime());
+        boolean current = app.roster == SoSoRemote.Roster.CURRENT;
+        boolean available = current && status == Computer.State.READY;
+        LinearLayout box = add(page,panel(),11);
+        LinearLayout top = add(box,stack(true),0);
+        DeviceArt art = new DeviceArt(this,false,false,true);
+        top.addView(art,dp(58),dp(58));
+        LinearLayout info = stack(false);
+        info.setPadding(dp(14),0,0,0);
+        top.addView(info,new LinearLayout.LayoutParams(0,WRAP,1));
+        TextView name = add(info,text(computer.name(),19,primary,true),0);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        String state = !current ? "待刷新" : switch (status) {
+            case READY -> "可连接";
+            case DISABLED -> "未启用远控";
+            case BUSY -> "使用中";
+            case PREPARING -> "准备连接";
+            case UNSUPPORTED -> "未启用互联网连接";
+            case OFFLINE -> "离线";
+        };
+        String code = computer.id().toString().substring(0,6).toUpperCase(java.util.Locale.ROOT);
+        add(info,text("Mac  ·  "+code+"  ·  "+state,14,available ? positive : muted,false),4);
+        if (available) {
+            LinearLayout actions = add(box,stack(true),16);
+            Button watch = action("仅观看",soft,accent,()->openDesktop(computer,true));
+            watch.setContentDescription("仅观看 "+computer.name());
+            actions.addView(watch,new LinearLayout.LayoutParams(0,WRAP,1));
+            Button connect = call("进入桌面",()->openDesktop(computer,false));
+            connect.setContentDescription("进入桌面 "+computer.name());
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,WRAP,1);
+            params.leftMargin = dp(10);
+            actions.addView(connect,params);
+        } else if (current) {
+            String message = switch (status) {
+                case DISABLED -> "在这台 Mac 上点「启用远控」，按提示完成首次授权。";
+                case BUSY -> "其他设备正在连接，结束后可再试。";
+                case PREPARING -> "正在等待 Mac 就绪，请稍后刷新。";
+                case UNSUPPORTED -> "请在 Mac 上使用新版互联网客户端。";
+                default -> "请确认 Mac 已联网并保持 SoSoRemote 运行。";
+            };
+            add(box,text(message,14,muted,false),13);
+        }
+    }
+
     private void home() {
-        add(page,text("手机协助",30,primary,true),23);
+        LinearLayout header = add(page,stack(true),18);
+        header.addView(text("我的设备",29,primary,true),new LinearLayout.LayoutParams(0,WRAP,1));
+        Button refresh = action("刷新",Color.TRANSPARENT,accent,()->{
+            app.refreshDevices();
+            android.widget.Toast.makeText(this,"正在刷新设备",android.widget.Toast.LENGTH_SHORT).show();
+        });
+        refresh.setContentDescription("刷新设备");
+        header.addView(refresh,WRAP,WRAP);
         String own = "本机  " + app.localName + "  ·  " + app.login.device.toString().substring(0,6).toUpperCase(java.util.Locale.ROOT);
         add(page,text(own,14,muted,false),5);
         if (app.notice != null) {
@@ -329,11 +396,23 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             message.setPadding(dp(14),dp(12),dp(14),dp(12));
             message.setOnClickListener(v->{ app.notice = null; app.connect(); refresh(); });
         }
-        add(page,text(app.ready ? "在线设备  "+app.phones.size() : "正在连接互联网…",15,app.ready ? positive : muted,true),22);
+        String caption = switch (app.roster) {
+            case CURRENT -> app.computers.isEmpty() ? "电脑" : "电脑  "+app.computers.size();
+            case LOADING -> "电脑  ·  正在查找…";
+            case ERROR -> "暂时无法确认电脑状态，请刷新";
+        };
+        add(page,text(caption,15,app.roster == SoSoRemote.Roster.ERROR ? danger : muted,true),22);
+        for (Computer item:app.computers) computer(item);
+        if (app.computers.isEmpty() && app.roster == SoSoRemote.Roster.CURRENT) {
+            LinearLayout guide = add(page,panel(),11);
+            add(guide,text("连接你的 Mac",18,primary,true),0);
+            add(guide,text("在 Mac 上登录同一账号，点「启用远控」。本机作为控制端无需录屏或点按权限。",15,muted,false),9);
+        }
+        add(page,text(app.ready ? "手机与平板  "+app.phones.size() : "手机与平板  ·  正在连接…",15,muted,true),22);
         for (SoSoRemote.Peer p : app.phones) {
             LinearLayout box = add(page,panel(),11);
             LinearLayout top = add(box,stack(true),0);
-            PhoneArt art = new PhoneArt(this,p.android(),p.platform().equals("iPad"));
+            DeviceArt art = new DeviceArt(this,p.android(),p.platform().equals("iPad"),false);
             top.addView(art,dp(58),dp(58));
             LinearLayout info = stack(false);
             info.setPadding(dp(14),0,0,0);
@@ -355,12 +434,12 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
                 actions.addView(operate,params);
             } else add(box,text("Apple 设备可共享屏幕，由对方操作。",13,muted,false),12);
         }
-        if (app.phones.isEmpty()) {
+        if (app.ready && app.phones.isEmpty()) {
             LinearLayout guide = add(page,panel(),12);
-            add(guide,text("在另一台设备上打开 SoSoRemote",18,primary,true),0);
-            add(guide,text("两台手机登录同一账号后可在这里发起协助。用 Mac 操作本机时，请在电脑上选择这台设备。",15,muted,false),10);
+            add(guide,text("协助另一台手机或平板",18,primary,true),0);
+            add(guide,text("对方打开 SoSoRemote 并登录同一账号后，会出现在这里。操作 Android 需机主同意，iPhone 和 iPad 支持观看。",15,muted,false),10);
         }
-        add(page,text("对方确认后优先公网直连，双方可见公网地址。直连不通会自动使用加密中继。",13,muted,false),18);
+        add(page,text("优先公网直连，双方可见公网地址。直连不可用时自动改用加密中继。",13,muted,false),18);
     }
 
     private void session() {
@@ -500,14 +579,15 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         if (app.control) root.postDelayed(checkFreshness,Math.max(10,1810-(android.os.SystemClock.elapsedRealtime()-frame.shown())));
     }
 
-    private static final class PhoneArt extends View {
+    private static final class DeviceArt extends View {
         private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final boolean tablet;
-        PhoneArt(Activity parent,boolean robot,boolean tablet) {
+        private final boolean tablet,mac;
+        DeviceArt(Activity parent,boolean robot,boolean tablet,boolean mac) {
             super(parent);
             this.tablet = tablet;
+            this.mac = mac;
             GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    robot ? new int[]{0xff36bea6,0xff047382} : new int[]{0xff6caaff,0xff4a54c7});
+                    mac ? new int[]{0xff459ef4,0xff2152c4} : robot ? new int[]{0xff36bea6,0xff047382} : new int[]{0xff6caaff,0xff4a54c7});
             background.setCornerRadius(parent.getResources().getDisplayMetrics().density*17);
             setBackground(background);
         }
@@ -517,6 +597,13 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             paint.setColor(Color.WHITE);
             paint.setStyle(android.graphics.Paint.Style.STROKE);
             paint.setStrokeWidth(2.4f);
+            if (mac) {
+                c.drawRoundRect(11,14,47,38,3,3,paint);
+                paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                c.drawLine(29,38,29,44,paint);
+                c.drawLine(22,44,36,44,paint);
+                return;
+            }
             c.drawRoundRect(tablet ? 16 : 19,12,tablet ? 42 : 39,46,4,4,paint);
             paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
             c.drawLine(26,41.8f,32,41.8f,paint);

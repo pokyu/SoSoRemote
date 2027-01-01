@@ -40,6 +40,19 @@ final class Directory {
             return new JSONObject(res.body().string());
         }
     }
+    JSONObject changes(AccountStore.Login login,long revision) throws Exception {
+        Request request = request("devices",login).header("Prefer","wait=8")
+                .header("X-Directory-Revision",Long.toString(revision)).build();
+        try (Response res = client.newCall(request).execute()) {
+            if (res.code()==204) return null;
+            if (!res.isSuccessful() || res.body()==null) throw new Error(res.code());
+            return new JSONObject(res.body().string());
+        }
+    }
+
+    // Each desktop session owns a separate Directory, including its long polls.
+    void cancel() { client.dispatcher().cancelAll(); }
+
     WebSocket relay(AccountStore.Login login, java.util.UUID relayID, WebSocketListener listener) {
         return client.newWebSocket(request("relay",login)
                 .header("X-Relay-ID",relayID.toString()).build(),listener);

@@ -1,0 +1,48 @@
+package dev.pokyu.sosoremote;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.List;
+
+/** Never build a growing backlog of gestures, or drop one half of a key press. */
+final class DesktopEvents {
+    private record Record(DesktopInput input,long receipt,double arrival) {}
+    private final ArrayDeque<Record> queue = new ArrayDeque<>();
+    private final boolean viewing;
+    private boolean shown, closed;
+    DesktopEvents(boolean viewOnly) { viewing = viewOnly; }
+    synchronized void shown() { shown = true; }
+
+    synchronized void submit(List<DesktopInput> events) throws IOException {
+        if (closed || viewing || !shown) return;
+        if (events.size()+queue.size()>256) throw new IOException("Input queue full");
+        for (DesktopInput input:events) {
+            if (input.replaceable() && !queue.isEmpty()) {
+                DesktopInput prev = queue.getLast().input();
+                if (prev != null && input.kind().equals(prev.kind()) && input.code() == prev.code() &&
+                        input.flags() == prev.flags()) queue.removeLast();
+            }
+            queue.add(new Record(input,0,0));
+        }
+        notifyAll();
+    }
+
+    synchronized void feedback(long id,double arrival) throws IOException {
+        if (closed) return;
+        if (queue.size() >= 256) throw new IOException("Control channel stalled");
+        queue.add(new Record(null,id,arrival));
+        notifyAll();
+    }
+
+    byte[] take() throws Exception {
+        Record next;
+        synchronized (this) {
+            while (queue.isEmpty() && !closed) wait();
+            if (closed) return null;
+            next = queue.removeFirst();
+        }
+        return next.input() != null ? next.input().bytes() : DesktopInput.ack(next.receipt(),next.arrival());
+    }
+
+    synchronized void close() { closed = true; queue.clear(); notifyAll(); }
+}

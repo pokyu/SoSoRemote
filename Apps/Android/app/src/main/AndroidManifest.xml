@@ -16,6 +16,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".DesktopActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <service android:name=".ShareService" android:exported="false" android:stopWithTask="true"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TouchAccess" android:label="@string/touch_name"

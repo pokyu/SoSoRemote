@@ -59,6 +59,52 @@ public final class SoSoRemote extends Application {
     State state = State.IDLE;
     boolean ready, authenticating, foreground;
     List<Peer> phones = new ArrayList<>();
+    List<Computer> computers = List.of();
+    enum Roster { LOADING, CURRENT, ERROR }
+    Roster roster = Roster.LOADING;
+    record Desktop(Computer target,AccountStore.Login login,boolean viewOnly) {}
+    Desktop desktop;
+    Runnable endDesktop;
+    private final Runnable expireComputers = this::expireComputers;
+    private void expireComputers() {
+        if (desktop == null && state == State.IDLE && foreground) changed();
+        scheduleExpiry();
+    }
+    private void scheduleExpiry() {
+        main.removeCallbacks(expireComputers);
+        if (!shouldConnect()) return;
+        long now = SystemClock.elapsedRealtime(), next = Long.MAX_VALUE;
+        for (Computer c:computers) if (c.expires()>now) next = Math.min(next,c.expires());
+        if (next != Long.MAX_VALUE) main.postDelayed(expireComputers,next-now+1);
+    }
+    boolean beginDesktop(Computer target,boolean viewOnly) {
+        Computer latest = null;
+        for (Computer computer:computers)
+            if (computer.account().equals(target.account()) && computer.id().equals(target.id())) latest = computer;
+        if (!foreground || login == null || state != State.IDLE || desktop != null || latest == null ||
+                roster != Roster.CURRENT || latest.state(SystemClock.elapsedRealtime()) != Computer.State.READY) {
+            refreshDevices();
+            return false;
+        }
+        desktop = new Desktop(latest,login,viewOnly);
+        disconnect();
+        return true;
+    }
+    void leaveDesktop(Desktop prior) {
+        if (prior == null || desktop != prior) return;
+        desktop = null;
+        endDesktop = null;
+        if (foreground) { connect(); changed(); }
+    }
+    DesktopSession createDesktop(Desktop target,String quality,boolean legacy,DesktopSession.Listener listener) {
+        if (target != desktop || login != target.login()) throw new IllegalStateException("Account changed");
+        return new DesktopSession(store,login,target.target(),quality,target.viewOnly(),legacy,listener);
+    }
+    void refreshDevices() {
+        if (!shouldConnect()) return;
+        if (socket == null) connect();
+        else heartbeat();
+    }
     String notice;
     String localName;
     Peer peer;
@@ -132,6 +178,7 @@ public final class SoSoRemote extends Application {
         foreground = true;
         observer = view;
         connect();
+        observeDevices();
         changed();
     }
     void awaitSettings(Observer view) {
@@ -154,13 +201,16 @@ public final class SoSoRemote extends Application {
         if (observer != view) return;
         foreground = false;
         observer = null;
+        stopObserving();
         if (!hosting() && state != State.CONSENT) {
             if (state != State.IDLE) end("已离开协助页面，连接已停止");
             disconnect();
         }
     }
     private boolean hosting() { return state == State.HOST || state == State.STARTING; }
-    private boolean shouldConnect() { return login != null && (foreground || hosting() || state == State.CONSENT); }
+    private boolean shouldConnect() {
+        return login != null && desktop == null && (foreground || hosting() || state == State.CONSENT);
+    }
     void signIn(boolean register, String name, String password, String invite) {
         if (authenticating || login != null) return;
         authenticating = true;
@@ -208,6 +258,12 @@ public final class SoSoRemote extends Application {
         if (old == null) return;
         end(null);
         login = null;
+        computers = List.of();
+        revision = -1;
+        roster = Roster.LOADING;
+        if (endDesktop != null) endDesktop.run();
+        desktop = null;
+        endDesktop = null;
         returningFromSettings = false;
         disconnect();
         localName = Build.MODEL;
@@ -229,6 +285,82 @@ public final class SoSoRemote extends Application {
             }
         });
     }
+    private boolean sameComputers(List<Computer> list) {
+        if (computers.size() != list.size()) return false;
+        long now = SystemClock.elapsedRealtime();
+        for (int i=0;i<list.size();i++) {
+            Computer old = computers.get(i), fresh = list.get(i);
+            if (!old.id().equals(fresh.id()) || !old.name().equals(fresh.name()) ||
+                    !old.account().equals(fresh.account()) || old.state(now) != fresh.state(now)) return false;
+        }
+        return true;
+    }
+
+    // Defer long polling until the first authenticated snapshot. A phone
+    // socket reconnect must not suspend discovery of computers.
+    private final ExecutorService rosterWorker = Executors.newSingleThreadExecutor();
+    private final Directory rosterDirectory = new Directory();
+    private long revision = -1;
+    private Object observation;
+    private final Runnable observe = this::observeDevices;
+
+    private void updateRoster(AccountStore.Login user,JSONObject snapshot,Object request) throws Exception {
+        List<Computer> list = Computer.list(snapshot,user.device,SystemClock.elapsedRealtime());
+        long version = snapshot.getLong("revision");
+        JSONArray members = snapshot.getJSONArray("devices");
+        for (int i=0;i<members.length();i++) {
+            JSONObject device = members.getJSONObject(i);
+            if (!device.getString("id").equals(user.device.toString())) continue;
+            String name = device.getString("name");
+            main.post(()->{
+                if (login != user || !shouldConnect() || version<revision ||
+                        (request!=null && observation!=request)) return;
+                boolean update = roster != Roster.CURRENT || !localName.equals(name) || !sameComputers(list);
+                revision = version;
+                localName = name;
+                computers = list;
+                roster = Roster.CURRENT;
+                scheduleExpiry();
+                if (update && state == State.IDLE) changed();
+                if (request==null) observeDevices();
+            });
+            break;
+        }
+    }
+
+    private void observeDevices() {
+        main.removeCallbacks(observe);
+        if (revision<0 || observation!=null || !foreground || !shouldConnect()) return;
+        AccountStore.Login user=login;
+        Object request=new Object();
+        observation=request;
+        long current=revision;
+        rosterWorker.execute(()->{
+            boolean failed=false;
+            try {
+                JSONObject snapshot=rosterDirectory.changes(user,current);
+                if (snapshot!=null) updateRoster(user,snapshot,request);
+            } catch (Exception error) {
+                failed=true;
+                if (error instanceof Directory.Error status && status.status==401)
+                    main.post(()->{ if (login==user) signOut(true); });
+            } finally {
+                long delay=failed ? 3000 : 200;
+                main.post(()->{
+                    if (observation!=request) return;
+                    observation=null;
+                    main.postDelayed(observe,delay);
+                });
+            }
+        });
+    }
+
+    private void stopObserving() {
+        main.removeCallbacks(observe);
+        observation=null;
+        rosterDirectory.cancel();
+    }
+
     private void heartbeat() {
         main.removeCallbacks(watch);
         if (!shouldConnect()) return;
@@ -238,18 +370,17 @@ public final class SoSoRemote extends Application {
         AccountStore.Login user = login;
         requests.execute(()->{
             try {
-                JSONArray members = directory.call("heartbeat",user,new JSONObject().put("canHost",false)).getJSONArray("devices");
-                for (int i=0;i<members.length();i++) {
-                    JSONObject device = members.getJSONObject(i);
-                    if (device.getString("id").equals(user.device.toString())) {
-                        String name = device.getString("name");
-                        main.post(()->{ if (login == user && !name.equals(localName)) { localName = name; changed(); } });
+                JSONObject snapshot = directory.call("heartbeat",user,new JSONObject().put("canHost",false));
+                updateRoster(user,snapshot,null);
+            } catch (Exception error) {
+                main.post(()->{
+                    if (login != user) return;
+                    if (error instanceof Directory.Error status && status.status == 401) signOut(true);
+                    else if (roster != Roster.ERROR && shouldConnect()) {
+                        roster = Roster.ERROR;
+                        if (state == State.IDLE) changed();
                     }
-                }
-            } catch (Directory.Error e) {
-                if (e.status == 401) main.post(()->{ if (login == user) signOut(true); });
-            } catch (Exception ignored) {
-                // The authenticated socket governs a live session, independent of directory polling.
+                });
             } finally { main.post(()->heartbeatActive = false); }
         });
     }
@@ -284,8 +415,10 @@ public final class SoSoRemote extends Application {
         });
     }
     private void disconnect() {
+        if (!shouldConnect()) stopObserving();
         main.removeCallbacks(retry);
         main.removeCallbacks(watch);
+        main.removeCallbacks(expireComputers);
         WebSocket old = socket;
         socket = null;
         if (old != null) old.close(1000,"");
@@ -299,7 +432,11 @@ public final class SoSoRemote extends Application {
         if (state != State.IDLE) clear("网络连接中断，本次协助已停止");
         else notice = "未连上协助服务，轻点重试";
         changed();
-        if (shouldConnect()) main.postDelayed(retry,Math.min(30000,1500L << Math.min(failures++,4)));
+        if (shouldConnect()) {
+            main.postDelayed(retry,Math.min(30000,1500L << Math.min(failures++,4)));
+            main.postDelayed(watch,15000);
+            scheduleExpiry();
+        }
     }
     private boolean send(JSONObject message) {
         if (socket != null && socket.send(message.toString())) return true;
