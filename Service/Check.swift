@@ -288,12 +288,20 @@ import Foundation
             }
             return id
         }
+        var phoneCloses = 0
+        registry.registerPhone(UUID(),device:phone.deviceID) { phoneCloses += 1 }
+        registry.registerPhone(UUID(),device:otherMac.deviceID) { phoneCloses += 1 }
+        registry.registerPhone(UUID(),device:UUID()) { phoneCloses += 1 }
         let first = watch(mac.deviceID), second = watch(mac.deviceID)
         let independent = watch(otherMac.deviceID)
         let ended = watch(otherMac.deviceID)
         registry.unregister(ended)
         registry.reconcile(directory)
-        precondition(closed.isEmpty)
+        precondition(phoneCloses == 2)
+        registry.endPhoneAssistance()
+        registry.endPhoneAssistance()
+        precondition(phoneCloses == 3 && closed.isEmpty)
+        print("Phone membership, nested session exclusion and desktop isolation passed")
         let withdrawn = try await client.snapshot(mac, heartbeat: false)
         precondition(directory.apply(withdrawn, sessionID: directory.sessionID))
         registry.reconcile(directory)

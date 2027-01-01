@@ -58,7 +58,7 @@ let package = Package(
             name: "OpenScreensUI",
             dependencies: [
                 "OpenScreensCore",
-                .target(name: "MobileAssist", condition: .when(platforms: [.iOS])),
+                "MobileAssist",
                 .product(name: "rootshellVNC", package: "rootshell-vnc"),
                 .product(name: "RFBProtocol", package: "rootshell-vnc"),
                 .product(name: "RFBTransport", package: "rootshell-vnc"),

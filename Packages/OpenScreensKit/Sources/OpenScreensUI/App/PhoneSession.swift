@@ -149,7 +149,7 @@ private struct PhoneCanvas: UIViewRepresentable {
         private var origin = CGPoint.zero
         private var start: TimeInterval = 0
         private var revision: UInt32 = 0
-        private var displayed: UInt64 = 0
+        private var displayed: PhoneInputFrame?
         private let mark = CALayer()
         override var bounds: CGRect { didSet { if oldValue != bounds { cancel() } } }
         override init(frame:CGRect) {
@@ -172,7 +172,8 @@ private struct PhoneCanvas: UIViewRepresentable {
             if revision != image.revision || session !== assistance { cancel() }
             session = assistance
             revision = image.revision
-            displayed = image.sequence
+            guard let stamp = assistance.inputFrame, stamp.sequence == image.sequence else { return }
+            displayed = stamp
             accessibilityLabel = assistance.operates && image.allowsInput ? "对方屏幕，可点按或滑动" : "对方屏幕，仅观看"
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -189,7 +190,7 @@ private struct PhoneCanvas: UIViewRepresentable {
         private func cancel() { finger = nil; mark.opacity = 0 }
         override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
             guard finger == nil, let touch = touches.first, event?.allTouches?.count == 1,
-                  session?.operates == true, session?.image?.allowsInput == true, session?.fresh == true,
+                  let displayed, session?.mayOperate(displayed) == true,
                   bounds.contains(touch.location(in:self)) else { cancel(); return }
             finger = touch
             start = touch.timestamp
@@ -205,7 +206,7 @@ private struct PhoneCanvas: UIViewRepresentable {
         override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
             defer { cancel() }
             guard let touch = finger, touches.contains(touch), let session,
-                  bounds.width > 0, bounds.height > 0, session.fresh else { return }
+                  bounds.width > 0, bounds.height > 0, let displayed, session.mayOperate(displayed) else { return }
             let duration = touch.timestamp-start
             var end = touch.location(in:self)
             guard duration >= 0, duration <= 1.2, bounds.contains(end) else { return }
@@ -214,7 +215,7 @@ private struct PhoneCanvas: UIViewRepresentable {
             session.gesture(.init(x:origin.x/bounds.width,y:origin.y/bounds.height,
                                   toX:end.x/bounds.width,toY:end.y/bounds.height,
                                   ms:tap ? 65 : Int(min(700,max(100,duration*1000))),
-                                  revision:revision,frame:displayed))
+                                  revision:revision,frame:displayed.sequence),on:displayed)
         }
     }
 }

@@ -35,3 +35,8 @@ PY
 done
 xcrun swiftc -swift-version 6 -parse-as-library "$swift"/*.swift Service/MobileChecks/Pixels.swift -o "$work/Pixels"
 "$work/Pixels"
+
+xcrun swiftc -swift-version 6 -parse-as-library Packages/OpenScreensKit/Sources/OpenScreensUI/Library/PhonePointer.swift \
+    Packages/OpenScreensKit/Sources/OpenScreensUI/App/PhoneInputFrame.swift \
+    Service/MobileChecks/PhonePointerCheck.swift -o "$work/PhonePointerCheck"
+"$work/PhonePointerCheck"

@@ -242,6 +242,7 @@ public struct DirectoryClient: Sendable {
         let api: Int
         public let registration: String?
         public let relay: Bool?
+        public let macViewer: Bool?
     }
 
     @discardableResult

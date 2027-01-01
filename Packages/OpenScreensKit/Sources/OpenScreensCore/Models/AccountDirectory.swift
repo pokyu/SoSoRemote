@@ -185,6 +185,7 @@ public final class MacPublicationHeartbeat {
 public final class AccountSessionRegistry {
     private struct Entry {
         let host: UUID
+        let phone: Bool
         let close: @MainActor () -> Void
     }
     private var entries: [UUID: Entry] = [:]
@@ -192,7 +193,16 @@ public final class AccountSessionRegistry {
     public init() {}
 
     public func register(_ session: UUID, host: UUID, close: @escaping @MainActor () -> Void) {
-        entries[session] = Entry(host: host, close: close)
+        entries[session] = Entry(host: host, phone: false, close: close)
+    }
+
+    /// Phones require a fresh invitation. They never publish Mac desktops.
+    public func registerPhone(_ session:UUID, device:UUID, close:@escaping @MainActor () -> Void) {
+        entries[session] = Entry(host:device,phone:true,close:close)
+    }
+
+    public func endPhoneAssistance() {
+        closeMatching { $0.phone }
     }
 
     public func unregister(_ session: UUID) {
@@ -200,7 +210,7 @@ public final class AccountSessionRegistry {
     }
 
     public func revoke(host: UUID) {
-        closeMatching { $0 == host }
+        closeMatching { $0.host == host }
     }
 
     public func revokeAll() {
@@ -211,11 +221,12 @@ public final class AccountSessionRegistry {
     /// A cached lease may be stale, so leave timeouts to live revalidation.
     public func reconcile(_ directory: AccountDirectory) {
         let published = Set(directory.devices.filter(\.canHost).map(\.id))
-        closeMatching { !published.contains($0) }
+        let phones = Set(directory.devices.filter { $0.platform != .mac }.map(\.id))
+        closeMatching { !($0.phone ? phones : published).contains($0.host) }
     }
 
-    private func closeMatching(_ matches: (UUID) -> Bool) {
-        for (id, entry) in entries where matches(entry.host) {
+    private func closeMatching(_ matches: (Entry) -> Bool) {
+        for (id, entry) in entries where matches(entry) {
             entries.removeValue(forKey: id)?.close()
         }
     }

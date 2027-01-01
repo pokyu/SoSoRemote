@@ -161,6 +161,9 @@ final class DeviceAccount {
 
     private func beginRelay(_ grant: DirectoryClient.AcceptedConnection, client: DirectoryClient, session: DirectorySession) {
         guard relayEnabled, publishing, relayController == nil, login?.session.deviceID == grant.hostID else { return }
+        // End local phone viewing before a remote desktop starts capturing
+        // this Mac. Do not depend on SwiftUI updating a hidden library first.
+        accountSessions.endPhoneAssistance()
         relayController = grant.controllerID
         relayTask = Task { [weak self] in
             do {

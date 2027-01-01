@@ -1,5 +1,8 @@
 import SwiftUI
 import OpenScreensCore
+#if os(macOS)
+import MobileAssist
+#endif
 
 @MainActor @Observable
 final class InternetCollection {
@@ -65,6 +68,7 @@ private struct InternetGrid: View {
     @State private var creating = false
     @State private var groupName = ""
     @State private var lookup = AccountLookup()
+    @State private var phone = MacPhoneWindow()
     @State private var notice: String?
     @State private var compact = false
     @State private var selected: UUID?
@@ -87,8 +91,69 @@ private struct InternetGrid: View {
     private var local: UUID { login.session.deviceID }
     private var groups: [String] { library.prefs.groups.keys.sorted() }
     private var cleanName: String { groupName.trimmingCharacters(in:.whitespacesAndNewlines) }
+    private var hasPhones: Bool { devices.contains { $0.platform != .mac } }
+    private var canUsePhones: Bool {
+        !model.isLocked && account.login?.session.deviceID == local && account.relayController == nil
+    }
+    private var phoneTask: Int? { canUsePhones && hasPhones ? phone.session.retry : nil }
+    private func peer(_ d: AccountDevice) -> AssistPeer? {
+        guard d.platform != .mac, !account.statusUnconfirmed else { return nil }
+        return phone.session.peers.first { $0.id == d.id && $0.label == d.platformName }
+    }
     private func online(_ d: AccountDevice) -> Bool {
-        !account.statusUnconfirmed && account.directory?.isOnline(d, at:now) == true
+        if d.platform != .mac {
+            // A ReplayKit extension may continue sharing after the main
+            // iPhone app has left the foreground and the idle roster.
+            return peer(d) != nil || (phone.session.stage == .viewing && phone.session.peer?.id == d.id)
+        }
+        return !account.statusUnconfirmed && account.directory?.isOnline(d, at:now) == true
+    }
+    private func phoneStatus(_ d: AccountDevice) -> String {
+        if account.relayController != nil { return "本机受控中" }
+        if account.statusUnconfirmed { return "同步中" }
+        if phone.session.peer?.id == d.id { return phone.session.stage == .requesting ? "等待确认" : "协助中" }
+        switch phone.session.availability {
+        case .connecting: return "正在连接"
+        case .otherWindow: return "其他窗口使用中"
+        case .unavailable: return "正在重连"
+        case .upgradeServer: return "需更新服务"
+        case .ready: break
+        }
+        guard let item = peer(d) else { return "离线" }
+        if item.acceptsMac != true { return "需更新手机端" }
+        if item.busy == true { return "忙碌" }
+        return d.isAndroid ? "可请求操作" : "可请求观看"
+    }
+    private func canRequest(_ d:AccountDevice) -> Bool {
+        guard canUsePhones, !phone.session.presenting, let item = peer(d) else { return false }
+        return item.acceptsMac == true && item.busy != true && phone.session.availability == .ready
+    }
+    private func requestPhone(_ d:AccountDevice, operate:Bool) {
+        guard canUsePhones, let current = devices.first(where:{ $0.id == d.id && $0.platform != .mac }) else { return }
+        notice = nil
+        account.message = nil
+        phone.session.notice = nil
+        if phone.session.presenting {
+            if phone.session.peer?.id != d.id { notice = "请先结束正在进行的手机协助。"; return }
+        } else if !canRequest(current) {
+            if phone.session.availability == .upgradeServer {
+                notice = "当前账号服务尚不支持 Mac 发起手机协助，请更新账号服务后刷新设备。"
+            } else if let target = peer(current) {
+                notice = target.acceptsMac == true ? "对方正在协助中，请稍后重试。" : "请将对方的 SoSoRemote 更新到 1.14 或更高版本。"
+            } else {
+                notice = "请在「" + current.name + "」打开 SoSoRemote 并保持在前台。"
+            }
+            return
+        }
+        phone.request(current,operate:operate,registry:account.accountSessions)
+    }
+    private func refresh() {
+        notice = nil
+        phone.session.notice = nil
+        if phone.session.availability == .unavailable || phone.session.availability == .upgradeServer {
+            phone.session.retry += 1
+        }
+        Task { await account.retryDeviceAccess() }
     }
     private var visible: [AccountDevice] {
         let items: [AccountDevice]
@@ -158,6 +223,7 @@ private struct InternetGrid: View {
         notice = nil
         account.message = nil
         guard !model.isLocked, let current = devices.first(where:{ $0.id == d.id }) else { return }
+        if current.platform != .mac { requestPhone(current,operate:false); return }
         let status = state(current,at:.now)
         if status == .local { setup = true; return }
         guard status == .ready else { notice = status.help(for:current); return }
@@ -179,6 +245,13 @@ private struct InternetGrid: View {
             ConnectionQualityMenu(preference:Binding(
                 get:{ library.prefs.quality[d.id] ?? .balanced },
                 set:{ library.prefs.quality[d.id] = $0 }))
+        } else if canRequest(d) {
+            Button("查看屏幕",systemImage:"eye") { requestPhone(d,operate:false) }
+            if d.isAndroid {
+                Button("请求操作",systemImage:"hand.tap") { requestPhone(d,operate:true) }
+            }
+        } else {
+            Button(phone.session.peer?.id == d.id ? "返回协助" : "查看连接说明",systemImage:"iphone") { connect(d) }
         }
         Divider()
         Button(library.prefs.favorites.contains(d.id) ? "取消收藏" : "收藏",systemImage:"star") { favorite(d.id) }
@@ -194,7 +267,7 @@ private struct InternetGrid: View {
         }
     }
     private func status(_ d: AccountDevice) -> String {
-        if d.platform != .mac { return d.platformName + " · " + state(d).title }
+        if d.platform != .mac { return d.platformName + " · " + phoneStatus(d) }
         guard d.id == local else { return state(d).title }
         if account.relayController != nil { return "本机 · 正在接受控制" }
         if !online(d) { return "本机 · 正在同步" }
@@ -203,6 +276,29 @@ private struct InternetGrid: View {
     }
 
     @ViewBuilder private func primaryAction(_ d: AccountDevice) -> some View {
+        if d.platform != .mac {
+            if canRequest(d) {
+                HStack(spacing:6) {
+                    Button("查看屏幕") { requestPhone(d,operate:false) }
+                        .accessibilityLabel("查看" + d.name + "的屏幕")
+                        .accessibilityIdentifier("phone.view." + d.displayCode)
+                    if d.isAndroid {
+                        Button("请求操作") { requestPhone(d,operate:true) }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityLabel("请求操作" + d.name)
+                            .accessibilityIdentifier("phone.control." + d.displayCode)
+                    }
+                }.controlSize(compact ? .small : .regular).fixedSize()
+            } else if phone.session.peer?.id == d.id {
+                Button("返回协助") { connect(d) }
+            } else {
+                Button("连接说明") { connect(d) }.buttonStyle(.borderless)
+            }
+        } else {
+            macAction(d)
+        }
+    }
+    @ViewBuilder private func macAction(_ d: AccountDevice) -> some View {
         switch state(d) {
         case .local:
             Button(account.publishing ? "管理远控" : "启用远控") { setup = true }
@@ -229,7 +325,7 @@ private struct InternetGrid: View {
                 }
                 .overlay(alignment:.bottomLeading) {
                     HStack(spacing:6) {
-                        Circle().fill(state(d) == .ready || (d.id == local && online(d)) ? Color.mint : Color.white.opacity(0.65)).frame(width:7,height:7)
+                        Circle().fill(state(d) == .ready || ((d.id == local || d.platform != .mac) && online(d)) ? Color.mint : Color.white.opacity(0.65)).frame(width:7,height:7)
                         Text(status(d)).font(.caption.weight(.medium))
                     }.foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,5)
                         .background(.black.opacity(0.34),in:Capsule()).padding(10)
@@ -253,7 +349,7 @@ private struct InternetGrid: View {
         .onTapGesture(count:2) { connect(d) }
         .onTapGesture {
             selected = d.id
-            if d.id != local && state(d) != .ready { notice = state(d).help(for:d) }
+            if d.platform == .mac && d.id != local && state(d) != .ready { notice = state(d).help(for:d) }
             else { notice = nil }
         }
         .contextMenu { actions(d) }
@@ -262,12 +358,12 @@ private struct InternetGrid: View {
     private var content: some View {
         VStack(spacing:0) {
             AccountLookupBanner(lookup:lookup,account:account,open:open)
-            if let text = notice ?? account.message {
+            if let text = notice ?? phone.session.notice ?? account.message {
                 HStack {
                     Text(text).foregroundStyle(.secondary)
                     Spacer()
-                    Button("刷新") { notice = nil; Task { await account.retryDeviceAccess() } }
-                    Button("关闭") { notice = nil; account.message = nil }
+                    Button("刷新",action:refresh)
+                    Button("关闭") { notice = nil; phone.session.notice = nil; account.message = nil }
                 }.padding()
             }
             if account.statusUnconfirmed {
@@ -288,11 +384,17 @@ private struct InternetGrid: View {
                         HStack(spacing:14) {
                             Image(systemName:"macbook.and.iphone").font(.title).foregroundStyle(Color.accentColor)
                             VStack(alignment:.leading,spacing:4) {
-                                Text(account.publishing ? "从其他设备连接这台 Mac" : "开始第一次连接").font(.headline)
-                                Text(account.publishing
-                                     ? "在另一台 Mac、iPhone 或 iPad 登录同一账号，找到本机并点「进入桌面」。"
-                                     : "要控制另一台 Mac，请在那台 Mac 登录同一账号并点「启用远控」。想让其他设备连接本机？在下方启用即可。")
-                                    .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                                if hasPhones {
+                                    Text("手机协助").font(.headline)
+                                    Text("在对方设备上打开 SoSoRemote。机主同意后可查看屏幕，Android 还可以请求点按和滑动。")
+                                        .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                                } else {
+                                    Text(account.publishing ? "从其他设备连接这台 Mac" : "开始第一次连接").font(.headline)
+                                    Text(account.publishing
+                                         ? "在另一台 Mac、iPhone 或 iPad 登录同一账号，找到本机并点「进入桌面」。"
+                                         : "要控制另一台 Mac，请在那台 Mac 登录同一账号并点「启用远控」。")
+                                        .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                                }
                             }
                             Spacer(minLength:0)
                         }.padding(16).background(.blue.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
@@ -309,7 +411,7 @@ private struct InternetGrid: View {
             ToolbarItemGroup {
                 Label(account.statusUnconfirmed ? "重新连接中" : "互联网",systemImage:"globe")
                     .labelStyle(.titleAndIcon).foregroundStyle(.secondary).help(login.server.absoluteString)
-                Button { Task { await account.retryDeviceAccess() } } label: { Image(systemName:"arrow.clockwise") }
+                Button(action:refresh) { Image(systemName:"arrow.clockwise") }
                     .disabled(account.busy).help("刷新设备")
                 Button { compact.toggle() } label: { Image(systemName:compact ? "square.grid.2x2" : "square.grid.3x3") }
                     .help("切换卡片大小")
@@ -342,7 +444,22 @@ private struct InternetGrid: View {
                         .prefix(5).map { .init(epoch:directory.sessionID,id:$0.id,name:$0.name) }
                 }
             }
-            .onDisappear { lookup.cancel(); NativeHostIndicator.shared.available = nil }
+            .task(id:phoneTask) {
+                guard phoneTask != nil else { phone.close(); return }
+                await phone.session.listen(account:account,login:login)
+            }
+            .onChange(of:account.directory?.devices) {
+                if let members = account.directory?.devices { phone.session.checkMembers(members) }
+            }
+            .onChange(of:phone.session.stage) {
+                if phone.session.stage == .viewing, let peer = phone.session.peer { library.connected(peer.id) }
+                if !phone.session.presenting { phone.close() }
+            }
+            .onChange(of:canUsePhones) { if !canUsePhones { phone.close() } }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in phone.close() }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.screensDidSleepNotification)) { _ in phone.close() }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.sessionDidResignActiveNotification)) { _ in phone.close() }
+            .onDisappear { phone.close(); lookup.cancel(); NativeHostIndicator.shared.available = nil }
             .onChange(of:model.isLocked) { if model.isLocked { lookup.cancel() } }
             .onReceive(NotificationCenter.default.publisher(for:NativeHostIndicator.connectRequest)) { note in
                 guard let target = note.object as? NativeHostIndicator.Target, !model.isLocked,

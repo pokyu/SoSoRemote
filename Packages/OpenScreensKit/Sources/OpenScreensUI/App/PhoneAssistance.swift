@@ -9,7 +9,12 @@ import OpenScreensCore
 @MainActor @Observable
 final class PhoneAssistance {
     enum Stage { case idle, requesting, incoming, preparing, picker, sharing, viewing }
-    enum Availability { case connecting, ready, unavailable, otherWindow }
+    enum Availability {
+        case connecting, ready, unavailable, otherWindow
+        #if os(macOS)
+        case upgradeServer
+        #endif
+    }
     private(set) var stage = Stage.idle
     private(set) var availability = Availability.connecting
     private(set) var peers: [AssistPeer] = []
@@ -34,6 +39,15 @@ final class PhoneAssistance {
 
     var presenting: Bool { stage != .idle }
     var fresh: Bool { shown.map { .now - $0 < .milliseconds(1800) } ?? false }
+    var inputFrame: PhoneInputFrame? {
+        guard let session, let image, let shown else { return nil }
+        return PhoneInputFrame(session:session,revision:image.revision,sequence:image.sequence,received:shown)
+    }
+    func mayOperate(_ rendered:PhoneInputFrame) -> Bool {
+        guard stage == .viewing, operates, peer?.isAndroid == true,
+              image?.allowsInput == true, let latest = inputFrame else { return false }
+        return rendered.usable(with:latest)
+    }
 
     func listen(account: DeviceAccount, login: DeviceAccount.Login) async {
         let token = UUID()
@@ -83,6 +97,15 @@ final class PhoneAssistance {
                 reset()
                 detach()
                 availability = .unavailable
+                #if os(macOS)
+                // Check only after a failed handshake, not on the normal path.
+                if delay >= 2, let client = try? DirectoryClient(endpoint:login.server),
+                   let status = try? await client.checkService(), status.macViewer != true {
+                    guard !Task.isCancelled, generation == token else { return }
+                    availability = .upgradeServer
+                    delay = 20
+                }
+                #endif
                 try? await Task.sleep(for:.seconds(delay))
                 delay = min(delay*2,20)
             }
@@ -231,9 +254,19 @@ final class PhoneAssistance {
             guard let id = msg.id, let remote = msg.peer, remote.id != local,
                   remote.isViewer, let key = msg.key, msg.mode == "view" else { throw AssistError.peer }
             if account.directory?.devices.contains(where:{ Self.matches($0,remote) }) != true {
-                await account.refresh()
+                // A newly signed-in Mac can invite before the normal directory
+                // refresh. Don't turn a throttled refresh into a false decline.
+                let until = ContinuousClock.now + .seconds(4)
+                while account.busy, ContinuousClock.now < until {
+                    try await Task.sleep(for:.milliseconds(100))
+                    guard connection === socket, account.login?.session.deviceID == local else { return }
+                }
+                if account.directory?.devices.contains(where:{ Self.matches($0,remote) }) != true {
+                    await account.refresh(force:true)
+                }
             }
-            guard !Task.isCancelled, connection === socket, stage == .idle, canInvite,
+            guard !Task.isCancelled, connection === socket, account.login?.session.deviceID == local,
+                  stage == .idle, canInvite,
                   account.directory?.devices.contains(where:{ Self.matches($0,remote) }) == true else {
                 try await connection.end(id)
                 return
@@ -323,20 +356,22 @@ final class PhoneAssistance {
         let revision: UInt32
         let frame: UInt64
     }
-    func gesture(_ touch: Touch) {
-        guard !sending, stage == .viewing, operates, fresh, peer?.isAndroid == true,
-              let image, image.allowsInput, touch.revision == image.revision, touch.frame == image.sequence,
+    func gesture(_ touch: Touch, on rendered:PhoneInputFrame) {
+        guard !sending, mayOperate(rendered),
+              touch.revision == rendered.revision, touch.frame == rendered.sequence,
               [touch.x,touch.y,touch.toX,touch.toY].allSatisfy({ (0...1).contains($0) }),
               (40...700).contains(touch.ms), let socket, let cipher else { return }
-        do {
-            let record = try cipher.seal(JSONEncoder().encode(touch))
-            sending = true
-            Task {
-                do { try await socket.send(record) }
-                catch { socket.close() }
-                if self.cipher === cipher { sending = false }
-            }
-        } catch { end("无法发送操作，请重新连接。") }
+        sending = true
+        Task {
+            defer { if self.cipher === cipher { sending = false } }
+            // A disconnect, revocation or window switch may have happened
+            // after mouseUp/touchesEnded but before this task was scheduled.
+            guard self.cipher === cipher, self.socket === socket, mayOperate(rendered) else { return }
+            do {
+                let record = try cipher.seal(JSONEncoder().encode(touch))
+                try await socket.send(record)
+            } catch { socket.close() }
+        }
     }
 }
 #endif
