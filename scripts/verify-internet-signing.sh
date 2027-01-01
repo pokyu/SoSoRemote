@@ -9,6 +9,7 @@ trap 'rm -rf "$work"' EXIT
 id=dev.pokyu.sosoremote.internet
 codesign --verify --strict --deep --all-architectures "$app"
 xcrun lipo "$app/Contents/MacOS/OpenScreens" -verify_arch arm64 x86_64
+python3 "$(dirname "$0")/check-internet-entitlements.py" "$app"
 [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == "$id" ]]
 [[ ! -e "$app/Contents/Frameworks/Sparkle.framework" ]]
 if [[ -n "$previous" ]]; then

@@ -9,6 +9,9 @@ trap 'if [[ -n "${mounted:-}" ]]; then hdiutil detach -quiet "$work/dmg" || exit
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
 if [[ -f "$out/SoSoRemote-Android.apk" || -f "$out/打开两台 Android.command" ]]; then
     bash scripts/test-android-launcher.sh "$out"
+    if [[ -n "${3:-}" || -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]]; then
+        bash scripts/verify-android-preview.sh "$out/SoSoRemote-Android.apk" "${3:-}"
+    fi
 fi
 hdiutil verify -quiet "$out/SoSoRemote-Mac.dmg"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/dmg" "$out/SoSoRemote-Mac.dmg"
@@ -92,12 +95,15 @@ STUB
     for kind in iPhone iPad; do
         script="$preview/打开 $kind.command"
         test -x "$script"
+        cmp "$script" scripts/launch-internet-simulator.command
+        if [[ -d "$out/SoSoRemote-模拟器" ]]; then
+            cmp "$script" "$out/SoSoRemote-模拟器/打开 $kind.command"
+        fi
         bash -n "$script"
         if [[ "$kind" == iPhone ]]; then expected=phone; else expected=tablet; fi
         output=$(PATH="$work/stubs:$PATH" EXPECTED="$expected" LC_ALL=C.UTF-8 "$script")
         grep -Fq "正在打开 ${kind}。" <<< "$output"
         grep -Fxq "launched-$expected" <<< "$output"
-        cmp "$script" "$out/SoSoRemote-模拟器/打开 $kind.command"
     done
     test -z "$(find "$preview" -iname '*.sqlite' -o -name 'lab.json' -o -name '*.mobileprovision')"
     echo "PASS: simulator app signature, platform, version, account service and both launchers"
