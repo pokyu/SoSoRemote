@@ -116,6 +116,21 @@ struct NativeAccess: View {
                         .accessibilityIdentifier("internet.enableHost")
                 }
             }
+            if account.publishing {
+                Toggle("接电时保持在线", isOn:Binding(
+                    get:{ account.keepOnlineOnPower }, set:{ account.setKeepOnlineOnPower($0) }))
+                    .accessibilityIdentifier("internet.keepOnlineOnPower")
+                switch account.hostPower.state {
+                case .ready:
+                    Label("屏幕可自动熄灭和锁定。有人连接时屏幕可能亮起。", systemImage:"powerplug")
+                        .font(.callout).foregroundStyle(.secondary)
+                case .needsPower:
+                    Label("使用电池时允许自动睡眠。接通电源后恢复。", systemImage:"battery.50")
+                        .font(.callout).foregroundStyle(.secondary)
+                case .off:
+                    Text("Mac 自动睡眠后将无法连接。").font(.callout).foregroundStyle(.secondary)
+                }
+            }
         } header: {
             Text("允许其他设备控制这台 Mac")
         } footer: {
@@ -133,19 +148,7 @@ struct NativeAccess: View {
                 } else if !installed {
                     Text("请先从「应用程序」打开，以便设置登录项。").foregroundStyle(.secondary)
                 }
-                Toggle("合盖时保持可连接",isOn:Binding(
-                    get:{ account.closedDisplay },set:{ account.setClosedDisplay($0) }))
-                    .disabled(!account.publishing)
-                if account.closedDisplay && account.publishing {
-                    switch account.hostPower.state {
-                    case .needsPower: Label("已暂停，请连接电源",systemImage:"powerplug")
-                    case .needsDisplay: Label("已暂停，请连接外接显示器",systemImage:"display")
-                    case .ready, .connected:
-                        Label("已阻止系统空闲休眠",systemImage:"checkmark.circle").foregroundStyle(.green)
-                    case .off: EmptyView()
-                    }
-                }
-                Text("合盖前请接好电源、外接屏幕和键鼠，确认合盖后外屏仍显示桌面。系统睡眠期间无法连接。")
+                Text("合盖前请接好电源、外接屏幕和键鼠，确认合盖后外屏仍显示桌面。手动睡眠后需先唤醒 Mac。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

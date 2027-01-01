@@ -14,28 +14,56 @@ import IOKit.pwr_mgt
               let all = result?.takeRetainedValue() as? [Int:[[String:Any]]] else { fatalError() }
         return (all[Int(getpid())] ?? []).contains { $0[kIOPMAssertionTypeKey] as? String == kind }
     }
+    @MainActor static func expect(system:Bool, display:Bool = false) async throws {
+        for _ in 0..<40 {
+            try await Task.sleep(for:.milliseconds(50))
+            if held(kIOPMAssertPreventUserIdleSystemSleep) == system &&
+                held(kIOPMAssertPreventUserIdleDisplaySleep) == display { return }
+        }
+        fatalError("Unexpected idle sleep assertions. Expected system=\(system), display=\(display)")
+    }
     @MainActor static func main() async throws {
-        let evaluate = HostWakefulness.evaluate
-        precondition(evaluate(false,true,true,true) == .off)
-        precondition(evaluate(true,false,true,true) == .needsPower)
-        precondition(evaluate(true,true,false,true) == .needsDisplay)
-        precondition(evaluate(true,true,true,false) == .ready)
-        precondition(evaluate(true,true,true,true) == .connected)
-        let host = HostWakefulness()
-        host.update(enabled:true,connected:false)
-        print("Power mode",host.state)
-        guard host.state == .ready else { print("Hardware check skipped"); return }
-        try await Task.sleep(for:.milliseconds(500))
-        precondition(held(kIOPMAssertPreventUserIdleSystemSleep))
-        precondition(!held(kIOPMAssertPreventUserIdleDisplaySleep))
-        host.update(enabled:true,connected:true)
-        try await Task.sleep(for:.milliseconds(500))
-        precondition(held(kIOPMAssertPreventUserIdleDisplaySleep))
-        host.update(enabled:false,connected:false)
-        try await Task.sleep(for:.milliseconds(500))
-        precondition(!held(kIOPMAssertPreventUserIdleSystemSleep))
-        precondition(!held(kIOPMAssertPreventUserIdleDisplaySleep))
-        print("PASS: idle system, session display and release")
+        // The test must cover AC without an external display, even on a laptop
+        // running on battery. Inspect actual macOS assertions for this PID.
+        final class Supply { var pluggedIn = true }
+        let supply = Supply()
+        let host = HostWakefulness(onAC: { supply.pluggedIn })
+        try await expect(system:false)
+        host.update(enabled:true)
+        precondition(host.state == .ready)
+        try await expect(system:true)
+        for _ in 0..<5 { host.update(enabled:true) }
+        try await expect(system:true)
+        supply.pluggedIn = false
+        host.update(enabled:true)
+        precondition(host.state == .needsPower)
+        try await expect(system:false)
+        supply.pluggedIn = true
+        for _ in 0..<75 where host.state != .ready {
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        precondition(host.state == .ready, "Reconnect AC without reopening the window")
+        try await expect(system:true)
+        host.update(enabled:false)
+        precondition(host.state == .off)
+        try await expect(system:false)
+        weak var released: HostWakefulness?
+        do {
+            let transient = HostWakefulness(onAC: { true })
+            released = transient
+            transient.update(enabled:true)
+            try await expect(system:true)
+            withExtendedLifetime(transient) {}
+        }
+        precondition(released == nil)
+        try await expect(system:false)
+        let local = HostWakefulness()
+        local.update(enabled:true)
+        print("Local supply:", local.state)
+        try await expect(system: local.state == .ready)
+        local.update(enabled:false)
+        try await expect(system:false)
+        print("PASS: no display dependency, AC, battery, replug, no idle display assertion, disable and deinit")
     }
 }
 SWIFT

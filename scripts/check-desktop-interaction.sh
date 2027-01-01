@@ -10,7 +10,12 @@ enum Lab { static func trace(_ value:String) {} }
 struct DesktopVideoDecoder { static let capabilities = 0 }
 struct SecureRelay: Sendable {
     func close() {}
-    func read() async throws -> Data { fatalError("Unexpected live transport") }
+    var legacy = false
+    func read() async throws -> Data {
+        guard legacy else { throw URLError(.networkConnectionLost) }
+        try await Task.sleep(for: .seconds(2))
+        return Data([41])
+    }
     func write(_ data:Data, prefix:Data? = nil) async throws { fatalError("Unexpected live transport") }
 }' >"$work/Types.swift"
 sed -n '/^public struct DesktopInput:/,/^}/p' "$models/NativeDesktop.swift" >>"$work/Types.swift"
@@ -127,6 +132,15 @@ import Foundation
         precondition(DesktopRecovery.canRetry(URLError(.timedOut)))
         precondition(DesktopRecovery.canRetry(URLError(.networkConnectionLost)))
         precondition(DesktopRecovery.canRetry(DirectoryClient.Failure.status(503)))
+        let gone = DesktopPath(SecureRelay())
+        do { try await gone.host(); fatalError("A closed connection must not advance to display wake") }
+        catch { precondition((error as? URLError)?.code == .networkConnectionLost) }
+        let legacy = DesktopPath(SecureRelay(legacy:true))
+        try await legacy.host()
+        let first = try await legacy.read()
+        precondition(first == Data([41]))
+        legacy.close()
+        print("PASS: fail a disconnected handshake before display wake and preserve legacy input")
         let path = DesktopPath(SecureRelay())
         await path.rejectInvalidRecord()
         do { _ = try await path.read(); fatalError("Unexpected packet") }

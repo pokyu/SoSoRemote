@@ -2,6 +2,7 @@
 import Foundation
 #if os(macOS)
 import AppKit
+import IOKit.pwr_mgt
 import ScreenCaptureKit
 #endif
 import CoreImage
@@ -67,6 +68,47 @@ public enum NativeQuality: String, CaseIterable, Codable, Sendable {
 }
 
 #if os(macOS)
+/// CGDisplayIsActive is false while an attached display is asleep. Wait for
+/// the current primary display before enumerating ScreenCaptureKit targets.
+enum DesktopDisplay {
+    enum Status { case ready, asleep, unavailable }
+
+    static func currentStatus() -> Status {
+        let main = CGMainDisplayID()
+        if CGDisplayIsAsleep(main) != 0 { return .asleep }
+        return CGDisplayIsActive(main) != 0 ? .ready : .unavailable
+    }
+
+    private static func wakeForRemoteUser() throws -> IOPMAssertionID {
+        var assertion = IOPMAssertionID(0)
+        guard IOPMAssertionDeclareUserActivity("SoSoRemote desktop connection" as CFString,
+                                               kIOPMUserActiveRemote, &assertion) == kIOReturnSuccess
+        else { throw URLError(.resourceUnavailable) }
+        return assertion
+    }
+
+    static func waitUntilReady(
+        status: () -> Status = currentStatus,
+        wake: () throws -> IOPMAssertionID = wakeForRemoteUser,
+        release: (IOPMAssertionID) -> Void = { _ = IOPMAssertionRelease($0) },
+        retries: Int = 80
+    ) async throws {
+        var assertion: IOPMAssertionID?
+        defer { if let assertion { release(assertion) } }
+        for attempt in 0...retries {
+            try Task.checkCancellation()
+            switch status() {
+            case .ready: return
+            case .asleep:
+                if assertion == nil { assertion = try wake() }
+            case .unavailable: break
+            }
+            guard attempt < retries else { throw URLError(.resourceUnavailable) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+}
+
 private final class DisplayFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     let frames = AsyncStream<DesktopCapture>.makeStream(bufferingPolicy:.bufferingNewest(1))
     func stream(_ stream: SCStream, didStopWithError error: Error) { frames.continuation.finish() }
@@ -446,10 +488,16 @@ public final class NativeDesktop: Sendable {
     }
     #endif
 
+    private static func checkHostAccess() throws {
+        try Task.checkCancellation()
+        guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess()
+        else { throw URLError(.noPermissionsToReadFile) }
+    }
+
     public static func host(_ client: DirectoryClient, grant: DirectoryClient.AcceptedConnection,
                             session: DirectorySession) async throws {
-        guard grant.hostID == session.deviceID, AXIsProcessTrusted(), CGPreflightScreenCaptureAccess()
-        else { throw URLError(.noPermissionsToReadFile) }
+        guard grant.hostID == session.deviceID else { throw URLError(.noPermissionsToReadFile) }
+        try checkHostAccess()
         let channel = try await RelayTrust.shared.open(client, grant: grant, session: session)
         let path = DesktopPath(channel)
         defer { path.close() }
@@ -457,6 +505,14 @@ public final class NativeDesktop: Sendable {
         guard let preset = NativeQuality.allCases.first(where: { $0.greeting == hello }) else { throw URLError(.badServerResponse) }
         try await channel.write(hello)
         try await path.host()
+        // An inbox poll or an unverified request must never light the screen.
+        // Recheck after the handshake in case the owner stopped access.
+        try checkHostAccess()
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleDisplaySleepDisabled], reason: "SoSoRemote connected desktop")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        try await DesktopDisplay.waitUntilReady()
+        try checkHostAccess()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
         else { throw URLError(.resourceUnavailable) }
@@ -475,7 +531,7 @@ public final class NativeDesktop: Sendable {
         let capture = SCStream(filter: SCContentFilter(display: display, excludingWindows: []),
                                configuration: config, delegate: output)
         try capture.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "SoSoRemote.frames"))
-        try Task.checkCancellation()
+        try checkHostAccess()
         try await capture.startCapture()
         defer { capture.stopCapture(completionHandler: nil) }
         let flow = DesktopFlow(preset)

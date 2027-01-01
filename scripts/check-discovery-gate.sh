@@ -54,21 +54,36 @@ extension DeviceAccount {
         let session = DirectorySession(accountID:UUID(), deviceID:UUID(), token:"FIXTURE")
         let server = URL(string:"https://example.invalid")!
         let login = DeviceAccount.Login(server:server, email:"fixture", session:session)
-        defer { MacHostAccess.clear(session:session) }
+        let powerKey = "keepOnlineOnPower." + session.deviceID.uuidString
+        defer {
+            MacHostAccess.clear(session:session)
+            UserDefaults.standard.removeObject(forKey:powerKey)
+        }
         let host = DeviceAccount()
         host.seed(login)
         // Block network work for this fixture and test local access independently.
         host.backgroundSync(true)
         await host.setPublishing(true)
-        precondition(host.hostAccess == .disabled && !host.publishing)
+        precondition(host.hostAccess == .disabled && !host.publishing && host.hostPower.state == .off)
         Fixture.screen = true
         Fixture.input = true
         host.recheckHostAccess()
         precondition(!host.publishing)
         await host.setPublishing(true)
         precondition(host.publishing && host.relayEnabled)
+        precondition(host.hostPower.state != .off, "An opted-in Internet host must monitor AC power by default")
+        host.setKeepOnlineOnPower(false)
+        precondition(host.publishing && host.hostPower.state == .off)
+        let optedOut = DeviceAccount()
+        optedOut.seed(login)
+        optedOut.backgroundSync(true)
+        optedOut.restore(login)
+        precondition(optedOut.publishing && !optedOut.keepOnlineOnPower && optedOut.hostPower.state == .off)
+        host.setKeepOnlineOnPower(true)
+        precondition(host.hostPower.state != .off)
         Fixture.screen = false
         host.recheckHostAccess()
+        precondition(host.hostPower.state == .off)
         precondition(host.hostAccess == .waitingForPermission && !host.publishing && !host.relayEnabled)
         let restarted = DeviceAccount()
         restarted.seed(login)
@@ -81,7 +96,10 @@ extension DeviceAccount {
         precondition(!restarted.publishing)
         Fixture.input = true
         restarted.recheckHostAccess()
-        precondition(restarted.publishing && restarted.relayEnabled)
+        precondition(restarted.publishing && restarted.relayEnabled && restarted.hostPower.state != .off)
+        await restarted.setPublishing(false)
+        precondition(restarted.hostPower.state == .off)
+        await restarted.setPublishing(true)
         Fixture.input = false
         restarted.recheckHostAccess()
         await restarted.setPublishing(false)
@@ -93,7 +111,7 @@ extension DeviceAccount {
         restarted.accountSessions.registerPhone(UUID(),device:UUID()) { closed = true }
         let signOut = Task { await restarted.remove(session.deviceID) }
         try await Task.sleep(for:.milliseconds(150))
-        precondition(closed && !restarted.publishing && !restarted.relayEnabled)
+        precondition(closed && !restarted.publishing && !restarted.relayEnabled && restarted.hostPower.state == .off)
         signOut.cancel()
         await signOut.value
         precondition(restarted.failedSignOut == session.deviceID)
@@ -125,7 +143,7 @@ extension DeviceAccount {
         precondition(!account.publishing && account.sharingStatus == .unexpected)
         try await expect(false)
         await account.setPublishing(true)
-        precondition(account.publishing && account.sharingStatus == .apple)
+        precondition(account.publishing && account.sharingStatus == .apple && account.hostPower.state == .off)
         try await expect(true)
         await account.refresh(force: true)
         try await expect(true)
@@ -197,7 +215,7 @@ swiftc -swift-version 6 -I "$work" -L "$work" -lRFBProtocol \
     "$src"/OpenScreensUI/Library/{LocalDirectory,LocalSharingCheck}.swift \
     "$src/OpenScreensUI/Library/HostWakefulness.swift" "$work/Coordinator.swift" -o "$work/GateTest"
 "$work/GateTest" --host-access
-PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
+DIRECTORY_BIND=127.0.0.1 PORT=0 DIRECTORY_DB="$work/db" node Service/directory.mjs >"$work/address" &
 pid=$!
 for i in {1..100}; do [[ -s "$work/address" ]] && break; sleep .05; done
 address=$(awk '/^Directory listening on 127\.0\.0\.1:/{print $4}' "$work/address")

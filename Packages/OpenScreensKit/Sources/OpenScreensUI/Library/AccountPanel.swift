@@ -80,7 +80,7 @@ final class DeviceAccount {
         else { await refresh(force:true) }
     }
     let hostPower = HostWakefulness()
-    private(set) var closedDisplay = false
+    private(set) var keepOnlineOnPower = true
     // Quit is distinct from explicitly disabling host access. Keep the owner's
     // preference, stop local input now, and give the withdrawal a bounded grace period.
     func endInternetSessions() -> Task<Void,Never>? {
@@ -97,16 +97,15 @@ final class DeviceAccount {
             _ = try? await client?.snapshot(login.session, heartbeat:false)
         }
     }
-    func setClosedDisplay(_ enabled: Bool) {
-        guard DirectoryClient.internetOnly, let login, publishing || !enabled else { return }
-        UserDefaults.standard.set(enabled,forKey:"closedDisplay." + login.session.deviceID.uuidString)
-        closedDisplay = enabled
+    func setKeepOnlineOnPower(_ enabled: Bool) {
+        guard DirectoryClient.internetOnly, let login, publishing else { return }
+        UserDefaults.standard.set(enabled, forKey:"keepOnlineOnPower." + login.session.deviceID.uuidString)
+        keepOnlineOnPower = enabled
         updateHostPower()
     }
 
     private func updateHostPower() {
-        hostPower.update(enabled:publishing && closedDisplay && DirectoryClient.internetOnly,
-                         connected:relayController != nil)
+        hostPower.update(enabled: DirectoryClient.internetOnly && publishing && keepOnlineOnPower)
     }
 
     private func wokeUp() async {
@@ -138,7 +137,6 @@ final class DeviceAccount {
     private(set) var relayEnabled = false
     private(set) var relayController: UUID? {
         didSet {
-            updateHostPower()
             if DirectoryClient.internetOnly { NativeHostIndicator.shared.show(relayController != nil) }
         }
     }
@@ -280,7 +278,8 @@ final class DeviceAccount {
 
     private func resumeDiscovery(_ saved: Login) {
         if DirectoryClient.internetOnly {
-            closedDisplay = UserDefaults.standard.bool(forKey:"closedDisplay." + saved.session.deviceID.uuidString)
+            let key = "keepOnlineOnPower." + saved.session.deviceID.uuidString
+            keepOnlineOnPower = UserDefaults.standard.object(forKey:key) as? Bool ?? true
             applyHostAccess(.restore(server:saved.server, session:saved.session, authorized:authorizedToHost))
             startPresence()
             Task { [weak self] in await self?.refresh(force: true) }
@@ -511,8 +510,11 @@ final class DeviceAccount {
         #if os(macOS)
         if let login { MacHostAccess.clear(session:login.session) }
         hostAccess = .disabled
-        if let login { UserDefaults.standard.removeObject(forKey:"closedDisplay." + login.session.deviceID.uuidString) }
-        closedDisplay = false
+        if let login {
+            UserDefaults.standard.removeObject(forKey:"keepOnlineOnPower." + login.session.deviceID.uuidString)
+            UserDefaults.standard.removeObject(forKey:"closedDisplay." + login.session.deviceID.uuidString)
+        }
+        keepOnlineOnPower = true
         heartbeat.stop()
         publishing = false
         useTailscale = false

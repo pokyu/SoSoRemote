@@ -149,6 +149,8 @@ actor DesktopPath {
         closed = true
         terminalError = error
         replay?.cancel()
+        firstReader?.cancel()
+        firstReader = nil
         assembling.removeAll()
         pending.removeAll()
         missing.removeAll()
@@ -194,15 +196,24 @@ actor DesktopPath {
         #if SOSO_DESKTOP_LAB
         labDirection = "host"
         #endif
-        let reader = Task { try await relay.read() }
-        firstReader = reader
-        Task {
-            if let data = try? await reader.value, !legacy { first = data }
+        // Older clients wait for a frame before sending input. Only a pending
+        // read can mean that. A failed read must not advance to display wake.
+        firstReader = Task {
+            do {
+                let packet = try await relay.read()
+                if !legacy { first = packet }
+                return packet
+            } catch {
+                stop(throwing: error)
+                throw error
+            }
         }
         let until = ContinuousClock.now + .milliseconds(1750)
-        while first == nil && ContinuousClock.now < until {
+        while !closed && first == nil && ContinuousClock.now < until {
             try await Task.sleep(for:.milliseconds(10))
         }
+        try Task.checkCancellation()
+        guard !closed else { throw terminalError }
         guard let first else { legacy = true; return }
         firstReader = nil
         guard first.count < 1024, let offer = try JSONDecoder().decode(DesktopInput.self,from:first).route,

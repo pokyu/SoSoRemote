@@ -1,25 +1,27 @@
 #if os(macOS)
-import AppKit
+import Foundation
 import IOKit.ps
 import Observation
 
+/// A published Mac must renew its lease even with no windows or awake displays.
+/// Only the authenticated desktop session itself may request an awake display.
 @MainActor @Observable
 final class HostWakefulness {
-    enum State: Equatable { case off, needsPower, needsDisplay, ready, connected }
+    enum State: Equatable { case off, needsPower, ready }
     private(set) var state = State.off
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private var monitor: Task<Void,Never>?
-    private var connected = false
+    private let onAC: () -> Bool
 
-    static func evaluate(enabled: Bool, ac: Bool, external: Bool, connected: Bool) -> State {
-        guard enabled else { return .off }
-        guard ac else { return .needsPower }
-        guard external else { return .needsDisplay }
-        return connected ? .connected : .ready
+    init(onAC: @escaping () -> Bool = {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return source as String == kIOPSACPowerValue
+    }) {
+        self.onAC = onAC
     }
 
-    func update(enabled: Bool, connected: Bool) {
-        self.connected = connected
+    func update(enabled: Bool) {
         guard enabled else {
             monitor?.cancel()
             monitor = nil
@@ -30,8 +32,8 @@ final class HostWakefulness {
         if monitor == nil {
             monitor = Task { [weak self] in
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for:.seconds(5)) } catch { return }
-                    guard let self else { return }
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    guard !Task.isCancelled, let self else { return }
                     self.sample()
                 }
             }
@@ -39,24 +41,19 @@ final class HostWakefulness {
     }
 
     private func sample() {
-        let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
-        let source = IOPSGetProvidingPowerSourceType(info).takeUnretainedValue() as String
-        let external = NSScreen.screens.contains { screen in
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return false }
-            return CGDisplayIsBuiltin(id) == 0 && CGDisplayIsActive(id) != 0
-        }
-        transition(Self.evaluate(enabled:true, ac:source == kIOPSACPowerValue, external:external, connected:connected))
+        transition(onAC() ? .ready : .needsPower)
     }
 
-    private func transition(_ next:State) {
+    private func transition(_ next: State) {
         guard state != next else { return }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         state = next
-        guard next == .connected || next == .ready else { return }
-        var options: ProcessInfo.ActivityOptions = [.idleSystemSleepDisabled]
-        if next == .connected { options.insert(.idleDisplaySleepDisabled) }
-        activity = ProcessInfo.processInfo.beginActivity(options:options,reason:"SoSoRemote closed-display hosting")
+        guard next == .ready else { return }
+        // userInitiated keeps the background listener responsive and includes
+        // idleSystemSleepDisabled. Let macOS turn off and lock the display.
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiated, reason: "SoSoRemote awaiting remote connections on AC power")
     }
 
     isolated deinit {
