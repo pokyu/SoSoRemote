@@ -478,7 +478,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
     private void updateMode() {
         if (screen == null || app.state != SoSoRemote.State.VIEWER) return;
         SoSoRemote.Image current = app.image;
-        boolean stale = current != null && android.os.SystemClock.elapsedRealtime()-current.shown() >= 1800;
+        boolean stale = current != null && android.os.SystemClock.elapsedRealtime()-current.shown() >= TouchPolicy.VIEWER_MAX_AGE_MS;
         boolean interactive = app.control && current != null && !stale && TouchPolicy.acceptsInput(current.revision());
         String title = !app.control ? "仅观看" : current == null ? "等待画面" :
                 interactive ? "可操作" : stale ? "操作暂停 · 正在刷新" : "操作暂停 · 仅观看";

@@ -52,7 +52,8 @@ final class FramePacer {
         smoothed = 0;
         smallRun = lateRun = 0;
     }
-    boolean available(long now) {
+    boolean available(long now) { return available(now,false); }
+    boolean available(long now, boolean interactive) {
         if (now < next) return false;
         if (pending.isEmpty()) return true;
         long age = now-pending.values().iterator().next().sent();
@@ -64,7 +65,16 @@ final class FramePacer {
             smallRun = lateRun = stable = 0;
             return true;
         }
-        if (direct || age >= 1350 || pending.size() >= window || buffered >= MAX_IN_FLIGHT_BYTES) return false;
+        if (direct || age >= 1350 || buffered >= MAX_IN_FLIGHT_BYTES) return false;
+        if (interactive && cumulative && smoothed >= 480) {
+            // On a slow control relay a burst of overlapping tiles can leave
+            // the next capture waiting behind its entire round trip. Bound
+            // that burst. With just one small update still outstanding we
+            // may sample again without waiting past the input deadline.
+            if (pending.size() == 1 && confirmed != 0 && age >= 620 && buffered <= 12 * 1024) return true;
+            if (buffered >= 8 * 1024 || (pending.size() >= 2 && buffered >= 5 * 1024)) return false;
+        }
+        if (pending.size() >= window) return false;
         // Avoid a burst of large images while the first image at a new
         // resolution is still unconfirmed.
         return pending.size() < 2 || !cumulative || pending.values().iterator().next().damage() != null;

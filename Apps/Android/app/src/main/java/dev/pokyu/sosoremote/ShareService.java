@@ -44,6 +44,9 @@ public final class ShareService extends Service {
     // A second system-bar layout can arrive ~600ms after a turn. Avoid
     // advertising a transient, soon-invalid touch region as interactive.
     private static final long ROTATION_SETTLE_MS = 720;
+    // Some Android compositors coalesce a detach and reattach in the same
+    // traversal, so a static display never returns a fresh buffer.
+    private static final long SURFACE_SETTLE_MS = 40;
     private static final String CHANNEL = "live_share";
     private static final String STOP = "dev.pokyu.sosoremote.STOP";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -375,11 +378,19 @@ public final class ShareService extends Service {
 
     private void requestFreshFrame(int rev) {
         if (!freshness.request(rev,SystemClock.elapsedRealtime())) return;
+        ImageReader source = reader;
         main.post(()->{
-            if (stopped || !visible || rev != revision || display == null || reader == null) return;
+            if (stopped || !visible || rev != revision || display == null || source == null || source != reader) return;
+            VirtualDisplay target = display;
             try {
-                display.setSurface(null);
-                display.setSurface(reader.getSurface());
+                target.setSurface(null);
+                // Keep the same approved projection. Never reattach after a
+                // stop, a permission change, a rotation or a window switch.
+                main.postDelayed(()->{
+                    if (stopped || !visible || rev != revision || target != display || source != reader) return;
+                    try { target.setSurface(source.getSurface()); }
+                    catch (RuntimeException failure) { stopSharing("无法刷新屏幕，请重新连接"); }
+                },SURFACE_SETTLE_MS);
             } catch (RuntimeException failure) { stopSharing("无法刷新屏幕，请重新连接"); }
         });
     }
@@ -417,7 +428,8 @@ public final class ShareService extends Service {
         if (pending == null && freshness.needsRefresh(rev,hasBase,lastSent,now)) {
             requestFreshFrame(rev);
         }
-        if ((!pathReady && now < startBy) || !pace.available(now) || channel.queueSize() > 128*1024) {
+        if ((!pathReady && now < startBy) || !pace.available(now,TouchPolicy.acceptsInput(rev)) ||
+                channel.queueSize() > 128*1024) {
             if (pending != null && !scheduled) {
                 scheduled = true;
                 worker.postDelayed(render,65);

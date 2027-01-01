@@ -20,8 +20,7 @@ final class ScreenView extends View {
     private SoSoRemote.Image frame;
     private float x, y, downX, downY;
     private long started;
-    private int revision;
-    private boolean tracking;
+    private TouchPolicy.Press press;
     private long mark;
 
     public ScreenView(Context context) { this(context,(SoSoRemote)context.getApplicationContext()); }
@@ -33,17 +32,15 @@ final class ScreenView extends View {
         setContentDescription(app.control ? "对方屏幕，可点按或滑动" : "对方屏幕，仅观看");
     }
     void clear() {
-        tracking = false;
+        press = null;
         mark = 0;
         frame = null;
         image.setEmpty();
         invalidate();
     }
     void update(SoSoRemote.Image next) {
-        if (frame == null || next.revision() != frame.revision() ||
-                next.bitmap().getWidth() != frame.bitmap().getWidth() || next.bitmap().getHeight() != frame.bitmap().getHeight()) {
-            tracking = false;
-        }
+        if (press != null && !press.active(next.revision(),next.bitmap().getWidth(),next.bitmap().getHeight(),
+                SystemClock.elapsedRealtime())) press = null;
         frame = next;
         fit();
         invalidate();
@@ -56,13 +53,14 @@ final class ScreenView extends View {
         image.set(dx,dy,dx+w*scale,dy+h*scale);
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
-        tracking = false;
+        press = null;
         fit();
     }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (frame != null) canvas.drawBitmap(frame.bitmap(),null,image,pixels);
         float amount = (SystemClock.elapsedRealtime()-mark)/300f;
+        boolean tracking = press != null;
         if (tracking || amount < 1) {
             dot.setColor(0xff40d5ff);
             dot.setAlpha(tracking ? 160 : Math.max(0,(int)(155*(1-amount))));
@@ -73,30 +71,35 @@ final class ScreenView extends View {
     // A synthetic accessibility click must not create a remote touch at an arbitrary coordinate.
     @Override public boolean performClick() { return super.performClick(); }
     @Override public boolean onTouchEvent(MotionEvent event) {
+        long now = SystemClock.elapsedRealtime();
         if (frame == null || !app.control || !TouchPolicy.acceptsInput(frame.revision())
-                || SystemClock.elapsedRealtime()-frame.shown() > 1800) { tracking = false; return false; }
+                || now-frame.shown() >= TouchPolicy.VIEWER_MAX_AGE_MS) {
+            press = null;
+            invalidate();
+            return false;
+        }
         x = event.getX();
         y = event.getY();
         if (event.getPointerCount() != 1 || !image.contains(x,y) || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-            tracking = false;
+            press = null;
             invalidate();
             return true;
         }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             started = event.getEventTime();
-            tracking = true;
             downX = x;
             downY = y;
-            revision = frame.revision();
-        } else if (event.getActionMasked() == MotionEvent.ACTION_UP && tracking && revision == frame.revision()) {
-            tracking = false;
+            press = new TouchPolicy.Press(frame.revision(),frame.sequence(),frame.bitmap().getWidth(),
+                    frame.bitmap().getHeight(),frame.shown(),(x-image.left)/image.width(),(y-image.top)/image.height());
+        } else if (event.getActionMasked() == MotionEvent.ACTION_UP && press != null) {
+            TouchPolicy.Press start = press;
+            press = null;
             long elapsed = event.getEventTime()-started;
-            if (elapsed <= 1200) {
+            if (elapsed >= 0 && elapsed <= 1200 && start.active(frame.revision(),frame.bitmap().getWidth(),
+                    frame.bitmap().getHeight(),now)) {
                 boolean tap = Math.hypot(x-downX,y-downY) < slop;
-                float x0 = (downX-image.left)/image.width(), y0 = (downY-image.top)/image.height();
-                app.gesture(new TouchPolicy.Touch(x0,y0,tap ? x0 : (x-image.left)/image.width(),
-                        tap ? y0 : (y-image.top)/image.height(),tap ? 65 : (int)Math.max(100,Math.min(700,elapsed)),
-                        revision,frame.sequence()));
+                app.gesture(start.finish(tap ? start.x() : (x-image.left)/image.width(),
+                        tap ? start.y() : (y-image.top)/image.height(),tap ? 65 : (int)Math.max(100,Math.min(700,elapsed))));
                 if (tap) performClick();
                 mark = SystemClock.elapsedRealtime();
             }

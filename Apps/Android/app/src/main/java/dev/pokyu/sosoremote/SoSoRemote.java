@@ -501,7 +501,7 @@ public final class SoSoRemote extends Application {
     void gesture(TouchPolicy.Touch gesture) {
         if (!foreground || state != State.VIEWER || !control || !gesture.valid() || socket == null ||
                 image == null || image.revision() != gesture.revision() || socket.queueSize() > 4096 ||
-                SystemClock.elapsedRealtime()-image.shown() > 1800) return;
+                SystemClock.elapsedRealtime()-image.shown() >= TouchPolicy.VIEWER_MAX_AGE_MS) return;
         networkEvent("Gesture frame " + gesture.frame());
         try {
             byte[] sealed = cipher.seal(gesture.encode());

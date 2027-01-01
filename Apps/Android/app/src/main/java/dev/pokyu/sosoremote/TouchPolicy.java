@@ -10,12 +10,34 @@ import java.util.Map;
 /** Freshness is measured on the sharer's monotonic clock, never the viewer's clock. */
 final class TouchPolicy {
     static final long MAX_AGE_MS = 2500;
+    static final long VIEWER_MAX_AGE_MS = 1800;
     // Keep the revision positive and compatible with earlier viewers.
     // The host also enforces this flag independently of viewer behavior.
     static final int VIEW_ONLY = 1 << 30;
 
     static boolean acceptsInput(int revision) {
         return revision > 0 && (revision & VIEW_ONLY) == 0;
+    }
+    // A bitrate change can resize the bitmap without moving the fitted image.
+    // Any actual change in the window, permission or image aspect cancels input.
+    static boolean sameInputArea(int first, int width, int height, int next, int w, int h) {
+        if (first != next || !acceptsInput(next) || width <= 0 || height <= 0 || w <= 0 || h <= 0 ||
+                (width > height) != (w > h)) return false;
+        // Each encoding may round its short edge by up to half a pixel.
+        long difference = Math.abs((long)width * h - (long)height * w);
+        return difference <= ((long)Math.max(width,height) + Math.max(w,h)) / 2;
+    }
+
+    // The receiving phone checks the age of the picture the user pressed on,
+    // even if a later screen update arrived between finger down and finger up.
+    record Press(int revision, long frame, int width, int height, long shown, float x, float y) {
+        boolean active(int next, int w, int h, long now) {
+            return shown >= 0 && now >= shown && now - shown < VIEWER_MAX_AGE_MS &&
+                    sameInputArea(revision,width,height,next,w,h);
+        }
+        Touch finish(float endX, float endY, int duration) {
+            return new Touch(x,y,endX,endY,duration,revision,frame);
+        }
     }
     // A real window event always invalidates the frames. A later safety check
     // only needs a new surface when the window has gained or lost eligibility.

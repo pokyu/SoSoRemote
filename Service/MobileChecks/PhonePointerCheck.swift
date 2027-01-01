@@ -56,6 +56,11 @@ import Foundation
         precondition(!drawn.usable(with:latest(7 | (1 << 30)),at:near))
         precondition(!drawn.usable(with:latest(),at:t + .milliseconds(1800)))
         precondition(!drawn.usable(with:latest(),at:t - .milliseconds(15)))
+        // A new decode during a long drag cannot extend the age of the
+        // picture the user actually pressed on, even with the same revision.
+        let released = PhoneInputFrame(session:link,revision:7,sequence:14,received:t + .milliseconds(1920))
+        precondition(released.usable(with:released,at:t + .seconds(2)))
+        precondition(!drawn.usable(with:released,at:t + .seconds(2)))
         let paused = latest(7 | (1 << 30))
         precondition(!paused.usable(with:paused,at:near))
         print("PASS: Mac phone clicks, drags, scaling, letterboxing, resize and orientation")

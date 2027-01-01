@@ -183,6 +183,7 @@ private struct PhoneSurface: NSViewRepresentable {
         private var drawnArea = CGRect.zero
         private var drawnBounds = CGRect.zero
         private var pointer: PhonePointer?
+        private var pressed: PhoneInputFrame?
         private var first: CGPoint?
         private var cursor: CGPoint?
         private var area: CGRect {
@@ -239,6 +240,7 @@ private struct PhoneSurface: NSViewRepresentable {
         }
         @objc private func cancel() {
             pointer = nil
+            pressed = nil
             first = nil
             cursor = nil
             needsDisplay = true
@@ -250,6 +252,7 @@ private struct PhoneSurface: NSViewRepresentable {
             guard let start = PhonePointer(at:point,area:drawnArea,viewport:bounds,
                                            revision:displayed.revision,time:event.timestamp) else { return }
             pointer = start
+            pressed = displayed
             first = point
             cursor = point
         }
@@ -261,11 +264,11 @@ private struct PhoneSurface: NSViewRepresentable {
         }
         override func mouseUp(with event: NSEvent) {
             defer { cancel() }
-            guard let pointer, canPoint, let displayed,
+            guard let pointer, canPoint, let displayed, let pressed, pressed.usable(with:displayed),
                   let stroke = pointer.finish(at:convert(event.locationInWindow,from:nil),area:drawnArea,
                                               viewport:bounds,revision:displayed.revision,time:event.timestamp) else { return }
             session?.gesture(.init(x:stroke.from.x,y:stroke.from.y,toX:stroke.to.x,toY:stroke.to.y,ms:stroke.ms,
-                                   revision:displayed.revision,frame:displayed.sequence),on:displayed)
+                                   revision:pressed.revision,frame:pressed.sequence),on:pressed)
         }
     }
 }

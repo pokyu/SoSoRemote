@@ -83,6 +83,39 @@ public final class SessionTest {
         assertNotEquals(recovered, TouchPolicy.windowRevision(recovered, true, true));
         assertEquals(1, TouchPolicy.windowRevision(TouchPolicy.VIEW_ONLY - 1, true, true));
     }
+    @Test public void bitrateMayChangeDuringASwipeButTheInputAreaMayNot() {
+        int revision = 9;
+        // The two bitmaps fit into exactly the same part of the viewer.
+        assertTrue(TouchPolicy.sameInputArea(revision,260,520,revision,320,640));
+        assertTrue(TouchPolicy.sameInputArea(revision,1280,640,revision,640,320));
+        assertTrue(TouchPolicy.sameInputArea(revision,296,640,revision,240,520));
+        assertTrue(TouchPolicy.sameInputArea(revision,640,296,revision,520,240));
+        assertFalse(TouchPolicy.sameInputArea(revision,260,520,revision,322,640));
+        assertFalse(TouchPolicy.sameInputArea(revision,260,520,revision,520,260));
+        assertFalse(TouchPolicy.sameInputArea(revision,260,520,revision+1,260,520));
+        assertFalse(TouchPolicy.sameInputArea(revision,0,520,revision,0,640));
+        int blocked = revision | TouchPolicy.VIEW_ONLY;
+        assertFalse(TouchPolicy.sameInputArea(blocked,260,520,blocked,260,520));
+    }
+
+    @Test public void frameAtTheStartOfASwipeCannotBorrowTimeFromANewerImage() {
+        var press = new TouchPolicy.Press(5,72,320,640,1000,0.2f,0.3f);
+        assertTrue(press.active(5,260,520,2750));
+        assertFalse(press.active(5,260,520,2800));
+        assertFalse(press.active(5,260,520,999));
+        assertFalse(press.active(6,260,520,1400));
+        TouchPolicy.Touch swipe = press.finish(0.7f,0.8f,210);
+        assertEquals(72,swipe.frame());
+        assertEquals(5,swipe.revision());
+        assertEquals(0.2f,swipe.x(),0);
+        TouchPolicy gate = new TouchPolicy();
+        gate.reset(5);
+        gate.delivered(72,5,900);
+        gate.delivered(73,5,2600);
+        assertFalse(gate.allowed(swipe,3401));
+        assertTrue(gate.allowed(drag(5,73),3401));
+    }
+
     @Test public void touchNeedsVisibleRecentFrameOfCurrentWindow() throws Exception {
         TouchPolicy gate = new TouchPolicy();
         gate.reset(1);
@@ -209,6 +242,46 @@ public final class SessionTest {
         assertEquals(0,sender.base());
         assertEquals(-1,sender.acknowledged(3,10003));
     }
+    @Test public void congestedControlRelayLeavesRoomForANewCapture() {
+        FramePacer sender = new FramePacer();
+        sender.enableRegions();
+        FrameRegion update = new FrameRegion(8,8,48,48);
+        sender.sent(1,0,true,5500,null);
+        sender.acknowledged(1,800);
+        sender.sent(2,800,true,2000,update);
+        sender.acknowledged(2,1600);
+        sender.sent(3,1600,true,3300,update);
+        sender.sent(4,1840,true,3800,update);
+        assertTrue(sender.available(2080,false)); // view-only keeps the existing motion budget
+        assertFalse(sender.available(2080,true));
+        // A late ACK reduces the window to one. Permit just one small
+        // in-flight update to be followed by a fresh picture.
+        sender.acknowledged(3,3000);
+        assertFalse(sender.available(3000,false));
+        assertTrue(sender.available(3000,true));
+        sender.sent(5,3000,true,2200,update);
+        assertFalse(sender.available(3340,true));
+        sender.acknowledged(4,3460);
+        assertFalse(sender.available(3619,true));
+        assertTrue(sender.available(3620,true));
+        assertFalse(sender.available(4350,true));
+        sender.path(true);
+        assertFalse(sender.available(3630,true));
+    }
+
+    @Test public void aNewOrOverloadedChannelCannotBorrowAnExtraFrame() {
+        FramePacer sender = new FramePacer();
+        sender.enableRegions();
+        sender.sent(1,0,true,7500,null);
+        assertFalse(sender.available(700,true)); // no round trip or confirmed base yet
+        sender.acknowledged(1,1500);
+        sender.sent(2,1500,true,13000,null);
+        assertFalse(sender.available(2400,true));
+        sender.invalidate();
+        sender.sent(3,2700,true,800,null);
+        assertFalse(sender.available(3400,true)); // prior window's ACK cannot qualify this one
+    }
+
     @Test public void relayAllowsMotionButOnlyUsesTheLatestConfirmedPixelsForPatches() {
         FramePacer sender = new FramePacer();
         sender.sent(1,0,true,5500,null);
