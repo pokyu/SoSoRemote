@@ -18,6 +18,15 @@ version=$(awk '/^MARKETING_VERSION = / {print $3}' Config/Base.xcconfig)
 build=$(awk '/^CURRENT_PROJECT_VERSION = / {print $3}' Config/Base.xcconfig)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+$ ]]
 name="SoSoRemote-$version-build$build"
+# Only a complete, version-named package advances the local installation shortcut.
+publish=false
+if [[ "${destination##*/}" == "SoSoRemote-v$version.zip" ]]; then
+    publish=true
+    [[ ! -e "$destination.sha256" && ! -L "$destination.sha256" ]] || {
+        echo '同名校验文件已存在，请检查交付目录。' >&2
+        exit 1
+    }
+fi
 # Only approved end-user assets. Never recurse into server tools, the
 # build profile, emulator data, test sessions or unreviewed screenshots.
 python3 -I - "$source_dir" "$work/verified.zip" "$name" <<'PY'
@@ -60,4 +69,11 @@ bash scripts/check-internet-release.sh "$release" "$previous_mac" "$previous_apk
 # Use a same-filesystem link so a previous delivery cannot be overwritten.
 ln "$work/verified.zip" "$destination"
 echo "Verified $version ($build)"
-shasum -a 256 "$destination"
+if [[ "$publish" == true ]]; then
+    (cd "$folder" && shasum -a 256 "SoSoRemote-v$version.zip") > "$work/checksum"
+    ln "$work/checksum" "$destination.sha256"
+    cat "$work/checksum"
+    python3 -I scripts/publish-internet-version.py "$destination"
+else
+    shasum -a 256 "$destination"
+fi

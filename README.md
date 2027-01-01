@@ -1,5 +1,7 @@
 # SoSoRemote 互联网版
 
+**[版本规划与历史版本](docs/版本规划.md)**　安装最新版请打开构建机上的 `SoSoRemote-builds/lasted`。整套安装包为 `SoSoRemote.zip`，四端单独安装文件也在同一目录。阶段包保留在各自的构建目录。
+
 本分支以 OpenScreens 为基础。互联网版默认连接 https://remote.sosobase.com 。在 Mac、iPhone、iPad 或 Android 登录同一账号后，本机会自动加入设备列表，无需扫码。
 
 **手机协助**　Mac、iPhone、iPad 和 Android 都可以发起。两端打开 App，在设备卡片上点「请求操作」或「查看屏幕」。Mac 发起时两端均需 1.14 或更高版本。Android 机主可授权本次点按和滑动，也可只共享画面。iPhone 和 iPad 作为分享方时使用系统屏幕直播，由机主本人操作。[安装、使用和实测范围](docs/手机协助.md)
