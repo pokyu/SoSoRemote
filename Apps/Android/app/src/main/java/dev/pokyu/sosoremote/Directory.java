@@ -40,6 +40,11 @@ final class Directory {
             return new JSONObject(res.body().string());
         }
     }
+    WebSocket relay(AccountStore.Login login, java.util.UUID relayID, WebSocketListener listener) {
+        return client.newWebSocket(request("relay",login)
+                .header("X-Relay-ID",relayID.toString()).build(),listener);
+    }
+
     WebSocket connect(AccountStore.Login login, WebSocketListener listener) {
         return client.newWebSocket(request("assist",login)
                 .header("X-SoSoRemote-Assist","mac-viewer").build(),listener);

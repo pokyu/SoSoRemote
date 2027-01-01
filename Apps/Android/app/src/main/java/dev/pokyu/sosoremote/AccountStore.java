@@ -52,25 +52,73 @@ final class AccountStore {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return generator.generateKey();
     }
-    void save(Login login) throws Exception {
-        byte[] body = new JSONObject().put("user",login.user).put("token",login.token).put("device",login.device.toString())
-                .toString().getBytes(StandardCharsets.UTF_8);
+    private static String seal(JSONObject document, String scope) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key());
-        byte[] sealed = cipher.doFinal(body);
+        if (scope != null) cipher.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+        byte[] sealed = cipher.doFinal(document.toString().getBytes(StandardCharsets.UTF_8));
         byte[] data = ByteBuffer.allocate(12 + sealed.length).put(cipher.getIV()).put(sealed).array();
-        prefs.edit().putString("session",Base64.getEncoder().encodeToString(data)).apply();
+        return Base64.getEncoder().encodeToString(data);
     }
-    Login read() {
+    private static JSONObject open(String encoded,String scope) throws Exception {
+        byte[] data = Base64.getDecoder().decode(encoded);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,data,0,12));
+        if (scope != null) cipher.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+        return new JSONObject(new String(cipher.doFinal(data,12,data.length-12),StandardCharsets.UTF_8));
+    }
+    synchronized void save(Login login) throws Exception {
+        JSONObject document = new JSONObject().put("user",login.user).put("token",login.token)
+                .put("device",login.device.toString());
+        prefs.edit().remove("desktop").putString("session",seal(document,null)).apply();
+    }
+    synchronized Login read() {
         String encoded = prefs.getString("session",null);
         if (encoded == null) return null;
         try {
-            byte[] data = Base64.getDecoder().decode(encoded);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,data,0,12));
-            JSONObject fields = new JSONObject(new String(cipher.doFinal(data,12,data.length-12),StandardCharsets.UTF_8));
+            JSONObject fields = open(encoded,null);
             return new Login(fields.getString("user"),fields.getString("token"),fields.getString("device"));
         } catch (Exception invalid) { clear(); return null; }
     }
-    void clear() { prefs.edit().remove("session").apply(); }
+
+    // Keep the pre-upgrade session readable. The desktop identity is separate,
+    // authenticated for exactly this account and directory device registration.
+    private String scope(Login login,UUID account) throws Exception {
+        Login current = read();
+        if (current == null || !current.device.equals(login.device) || !current.token.equals(login.token))
+            throw new java.security.GeneralSecurityException("Account changed");
+        return "SoSoRemote.desktop.v1/"+account+"/"+login.device;
+    }
+
+    synchronized byte[] desktopSeed(Login login,UUID account) throws Exception {
+        String scope = scope(login,account);
+        String sealed = prefs.getString("desktop",null);
+        if (sealed == null) {
+            byte[] seed = new byte[32];
+            new java.security.SecureRandom().nextBytes(seed);
+            JSONObject doc = new JSONObject().put("seed",Base64.getEncoder().encodeToString(seed));
+            saveDesktop(doc,scope);
+            return seed;
+        }
+        byte[] result = Base64.getDecoder().decode(open(sealed,scope).getString("seed"));
+        if (result.length != 32) throw new java.security.GeneralSecurityException("Invalid identity");
+        return result;
+    }
+
+    synchronized void checkPeer(Login login,UUID account,UUID host,byte[] peer,boolean authenticated) throws Exception {
+        String scope = scope(login,account);
+        JSONObject doc = open(prefs.getString("desktop",""),scope);
+        String field = host.toString(), encoded = Base64.getEncoder().encodeToString(peer);
+        if (peer.length != 32 || host.equals(login.device) ||
+                (doc.has(field) && !encoded.equals(doc.getString(field))))
+            throw new java.security.GeneralSecurityException("Mac identity changed");
+        if (authenticated && !doc.has(field)) saveDesktop(doc.put(field,encoded),scope);
+    }
+
+    private void saveDesktop(JSONObject doc,String scope) throws Exception {
+        if (!prefs.edit().putString("desktop",seal(doc,scope)).commit())
+            throw new java.io.IOException("Cannot save device identity");
+    }
+
+    synchronized void clear() { prefs.edit().remove("desktop").remove("session").apply(); }
 }
