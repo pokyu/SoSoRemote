@@ -183,5 +183,70 @@ struct DesktopTextInputTests {
         s.client.unmarkText()
         #expect(try await s.finish().isEmpty)
     }
+
+    // Provide the same callbacks as a local input source without changing
+    // the developer's selected keyboard or requiring a particular dictionary.
+    private nonisolated final class TestContext: NSTextInputContext {
+        override func handleEvent(_ event: NSEvent) -> Bool {
+            let implicit = NSRange(location: NSNotFound, length: 0)
+            switch event.keyCode {
+            case 45, 34:
+                let text = event.keyCode == 45 ? "n" : "ni"
+                client.setMarkedText(text, selectedRange: NSRange(location: text.count, length: 0),
+                                     replacementRange: implicit)
+            case 49:
+                client.insertText("你", replacementRange: implicit)
+                return false  // a callback must suppress the raw fallback too
+            case 53:
+                client.unmarkText()
+            case 123, 51: break
+            default: return false
+            }
+            return true
+        }
+    }
+
+    private final class TestView: DesktopKeyboardView {
+        private lazy var context = TestContext(client: self)
+        override var inputContext: NSTextInputContext? { context }
+    }
+
+    @Test func compositionGetsKeysBeforeTheHost() async throws {
+        let window = TestWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 400),
+                                styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = TestView(frame: window.contentView!.bounds)
+        window.contentView = view
+        try #require(window.makeFirstResponder(view))
+        view.inputs.activate()
+        func press(_ code: UInt16, _ chars: String) throws {
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try #require(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: chars,
+                    charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
+                if kind == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
+            }
+        }
+        try press(45, "n")
+        try press(34, "i")
+        try press(123, "\u{f702}")
+        try press(51, "\u{7f}")
+        #expect(view.hasMarkedText())
+        try press(49, " ")
+        #expect(!view.hasMarkedText())
+        try press(45, "n")
+        try press(53, "\u{1b}")
+        #expect(!view.hasMarkedText())
+        try press(11, "b")
+        view.inputs.finish()
+        var sent = [DesktopInput]()
+        for await item in view.inputs.stream {
+            if let event = view.inputs.next(item) { sent.append(event) }
+        }
+        #expect(sent.compactMap(\.characters) == ["你"])
+        #expect(sent.map(\.code) == [255, 11, 11])
+        #expect(sent.map(\.kind) == [.keyDown, .keyDown, .keyUp])
+    }
 }
 #endif
