@@ -23,8 +23,7 @@ read_value() { plutil -extract "$1" raw "$plist"; }
 [[ "$(readlink "$work/dmg/Applications")" == /Applications ]]
 cmp "$work/dmg/快速开始.txt" docs/双Mac互联网部署.txt
 test -z "$(find "$work/dmg" -iname '*.command' -o -iname '*.sqlite' -o -name 'lab.json')"
-codesign --verify --strict --deep "$app"
-xcrun lipo "$app/Contents/MacOS/OpenScreens" -verify_arch arm64 x86_64
+bash scripts/verify-internet-signing.sh "$app" "${2:-}"
 echo "PASS: Mac $(read_value CFBundleShortVersionString) ($(read_value CFBundleVersion)), arm64 and x86_64, account service and quick start"
 if [[ -f "$out/SoSoRemote-iPhone-iPad.zip" ]]; then
     archive="$out/SoSoRemote-iPhone-iPad.zip"

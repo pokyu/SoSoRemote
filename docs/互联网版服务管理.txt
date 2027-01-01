@@ -3,7 +3,8 @@ SoSoRemote 互联网版 · 仅供管理服务的 Mac 使用
 客户端通用版构建命令（仅开发者需要）
 bash scripts/build-internet-universal.sh ../SoSoRemote-builds/SoSoRemote-Library
 
-如有固定签名证书，构建前将 SOSO_SIGN_IDENTITY 设置为该证书的名称或 SHA-1 指纹，后续版本沿用同一团队的签名。默认测试包仍使用临时签名。
+请为每个版本使用新目录。在原构建机上默认复用已配置的个人签名，缺失时中止。第一次设置见仓库 docs/自用签名.md。
+另一种选择是显式将 SOSO_SIGN_IDENTITY 设置为自己的 Apple 开发者代码签名身份。更换身份可能触发系统重新授权。
 
 
 服务器

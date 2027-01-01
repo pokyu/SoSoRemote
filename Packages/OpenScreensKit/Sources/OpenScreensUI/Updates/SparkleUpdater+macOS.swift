@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && !SOSOREMOTE_PERSONAL_BUILD
 import AppKit
 import OpenScreensCore
 import Sparkle

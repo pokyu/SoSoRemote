@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 out=${1:?output directory}
 source_app=${2:?Release app}
 mkdir -p "$out"
+[[ ! -e "$out/SoSoRemote-Mac.dmg" ]] || { echo "目标目录已有 Mac 安装包，请使用新版本目录。" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app="$work/SoSoRemote Internet.app"
@@ -23,10 +24,41 @@ done < <(find "$app" -type f -print0)
 plutil -replace CFBundleDisplayName -string 'SoSoRemote Internet' "$info"
 plutil -replace SUEnableAutomaticChecks -bool NO "$info"
 plutil -replace SoSoRemoteDirectoryURL -string https://remote.sosobase.com "$info"
-# Keep the configured signing identity when packaging subsequent updates.
-# A missing requested certificate must fail rather than silently use ad hoc.
-codesign --force --sign "${SOSO_SIGN_IDENTITY:--}" "$app"
-codesign --verify --deep --strict "$app"
+# Sign only after the final plist is in place. Xcode's intermediate signature
+# must never become the identity of a delivered package.
+[[ ! -e "$app/Contents/Frameworks/Sparkle.framework" ]] || {
+    echo '请用 build-internet-universal.sh 构建互联网专用版本。' >&2
+    exit 1
+}
+if [[ -n "${SOSO_SIGN_IDENTITY:-}" ]]; then
+    [[ "$SOSO_SIGN_IDENTITY" != "-" ]] || { echo '拒绝临时签名。' >&2; exit 1; }
+    codesign --force --options runtime --sign "$SOSO_SIGN_IDENTITY" "$app"
+else
+    profile="$HOME/Library/Application Support/SoSoRemoteSigning"
+    [[ -x "$profile/personal-signing" && -s "$profile/personal.der" ]] || {
+        echo '找不到原有自用签名，请检查 docs/自用签名.md。' >&2
+        exit 1
+    }
+    # The local identity has no Apple team. Restore the matching Apple-signed
+    # Swift runtime from Xcode, keeping library validation and hardened runtime.
+    toolchain=$(dirname "$(xcrun --find swiftc)")/../lib
+    slices() { xcrun dwarfdump --uuid "$1" | awk '/\((x86_64|arm64)\)/ {print $2,$3}' | sort; }
+    for lib in "$app"/Contents/Frameworks/*.dylib; do
+        [[ -f "$lib" ]] || continue
+        found=
+        for original in "$toolchain"/swift*/macosx/"$(basename "$lib")"; do
+            [[ -f "$original" && "$(slices "$original")" == "$(slices "$lib")" ]] || continue
+            codesign --verify --strict --all-architectures -R='anchor apple' "$original"
+            xcrun lipo "$original" -verify_arch arm64 x86_64
+            cp "$original" "$lib"
+            found=1
+            break
+        done
+        [[ -n "$found" ]] || { echo "找不到对应的 Apple 原签名运行库 $(basename "$lib")" >&2; exit 1; }
+    done
+    "$profile/personal-signing" sign "$app"
+fi
+bash scripts/verify-internet-signing.sh "$app"
 ln -s /Applications "$work/Applications"
 cp docs/双Mac互联网部署.txt "$work/快速开始.txt"
 cp docs/双Mac互联网部署.txt "$out/快速开始.txt"

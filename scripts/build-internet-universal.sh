@@ -3,9 +3,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 out=${1:?output directory}
+export SOSOREMOTE_PERSONAL_BUILD=1
+if [[ "${SOSO_SIGN_IDENTITY:-}" == "-" ]]; then
+    echo '互联网版安装包不能使用临时签名。' >&2
+    exit 1
+fi
+if [[ -z "${SOSO_SIGN_IDENTITY:-}" && ! -x "$HOME/Library/Application Support/SoSoRemoteSigning/personal-signing" ]]; then
+    echo '请先按 docs/自用签名.md 设置本机签名。' >&2
+    exit 1
+fi
 config=(-project OpenScreens.xcodeproj -scheme OpenScreens -configuration Release
     -destination 'generic/platform=macOS' 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO
-    -jobs 6 "CODE_SIGN_IDENTITY=${SOSO_SIGN_IDENTITY:--}" CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM=
+    -disableAutomaticPackageResolution -skipPackageUpdates -jobs 6
+    "CODE_SIGN_IDENTITY=${SOSO_SIGN_IDENTITY:--}" CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM=
     OPENSCREENS_BUNDLE_ID=dev.pokyu.sosoremote.internet)
 xcodebuild "${config[@]}" build
 app=$(xcodebuild "${config[@]}" -showBuildSettings -json | python3 -c '

@@ -52,8 +52,10 @@ public final class AppModel {
 
     @ObservationIgnored private var settingsTask: Task<Void, Never>?
     #if os(macOS)
+    #if !SOSOREMOTE_PERSONAL_BUILD
     /// Finds and installs updates, and tells ``updates`` where they stand.
     @ObservationIgnored private var updater: SparkleUpdater?
+    #endif
     /// Optional localhost-only MCP server for reaching the library from other
     /// local tools. Off by default.
     public let mcpServer: LocalMCPServer
@@ -164,7 +166,7 @@ public final class AppModel {
         updates.isBusy = { [sessions] in
             sessions.sessions.contains { $0.isConnected }
         }
-        #if os(macOS)
+        #if os(macOS) && !SOSOREMOTE_PERSONAL_BUILD
         updater = SparkleUpdater(model: updates, isIsolated: isIsolated)
         #endif
     }

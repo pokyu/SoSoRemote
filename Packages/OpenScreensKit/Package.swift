@@ -2,6 +2,13 @@
 
 import PackageDescription
 
+// The private Internet package is upgraded by replacing its signed app.
+// Its self-signed identity has no Developer ID team for a third-party updater.
+let internetPackage = Context.environment["SOSOREMOTE_PERSONAL_BUILD"] == "1"
+let updater: [Target.Dependency] = internetPackage ? [] : [
+    .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS]))
+]
+
 let package = Package(
     name: "OpenScreensKit",
     defaultLocalization: "en",
@@ -62,13 +69,12 @@ let package = Package(
                 .product(name: "rootshellVNC", package: "rootshell-vnc"),
                 .product(name: "RFBProtocol", package: "rootshell-vnc"),
                 .product(name: "RFBTransport", package: "rootshell-vnc"),
-                .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
-            ],
+            ] + updater,
             resources: [.process("Resources")],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
                 .defaultIsolation(MainActor.self),
-            ]
+            ] + (internetPackage ? [.define("SOSOREMOTE_PERSONAL_BUILD")] : [])
         ),
 
         // A tiny RFB server showing a drawn desktop. Used by the end-to-end
