@@ -11,6 +11,18 @@ inspect="$sdk/cmdline-tools/latest/bin/apkanalyzer"
 (cd Apps/Android && ./gradlew :app:testPreviewUnitTest :app:lintPreview :app:assemblePreview)
 apk=Apps/Android/app/build/outputs/apk/preview/app-preview.apk
 "$signer" verify --verbose "$apk"
+if [[ -n "${2:-}" ]]; then
+    fingerprint() {
+        "$signer" verify --print-certs "$1" |
+            awk '/certificate SHA-256 digest:/ {print $NF}'
+    }
+    previous=$(fingerprint "$2")
+    [[ $previous =~ ^[0-9a-fA-F]{64}$ && "$previous" == "$(fingerprint "$apk")" ]] || {
+        echo 'Android 签名已变化，请换回原构建机的签名密钥。' >&2
+        exit 1
+    }
+    echo "PASS: Android update uses the same signing certificate"
+fi
 python3 - "$inspect" "$apk" <<'PY'
 from pathlib import Path
 import subprocess, sys, xml.etree.ElementTree as ET, zipfile

@@ -55,8 +55,7 @@ final class TouchPolicy {
         }
         int current(long now, long rotationAt) {
             if (candidate >= 0 && (now < removedAt || now - removedAt > TRANSITION_MS)) clear();
-            if (returned && rotationAt >= 0 && rotationAt <= now &&
-                    Math.abs(removedAt - rotationAt) <= TRANSITION_MS) {
+            if (returned && rotationAt >= 0 && rotationAt <= now && now - rotationAt <= TRANSITION_MS) {
                 target = candidate;
                 candidate = -1;
                 returned = false;

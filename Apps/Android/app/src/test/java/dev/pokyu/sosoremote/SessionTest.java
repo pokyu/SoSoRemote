@@ -53,6 +53,10 @@ public final class SessionTest {
         assertEquals(-1, window.current(12006, 7400)); // unrelated rotation
         window.clear();
         assertEquals(-1, window.current(12006, 12000));
+        window.focused(80, "com.android.deskclock");
+        window.removed(80, 14450);
+        window.added(80, 15900);
+        assertEquals(-1, window.current(15901, 13000)); // time limits cannot accumulate
     }
 
     @Test public void rotationRecoversOnlyWhenTheSameWindowIsSafeAgain() {
