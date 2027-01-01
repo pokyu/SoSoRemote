@@ -40,6 +40,7 @@ media = ("实测结果.md", "Mac-登录页.png", "iPhone-登录页.png", "iPad-�
          "Mac-横屏.png", "Mac-竖屏.png", "Mac-宽窗口.png",
          "Android-Mac.mp4", "Mac-Mac.png",
          "Mac-Android-00.png", "Mac-Android-04.png", "Mac-Android-48.png", "Mac-Android-仅观看.png",
+         "iPhone-暂停.png", "iPhone-仅观看.png", "iPad-暂停.png", "iPad-仅观看.png",
          "iPhone-Mac.png", "iPad-Mac.png", "Android-Mac.png", "Android-我的设备.png",
          "iPhone-Android.png", "iPad-Android.png", "Android-控制端.png", "Android-被控端.png", "iPhone-Android.mp4", "iPad-Android.mp4")
 if (source / "实测").is_symlink():
