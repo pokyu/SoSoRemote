@@ -98,12 +98,28 @@ public final class SessionTest {
         assertFalse(TouchPolicy.sameInputArea(blocked,260,520,blocked,260,520));
     }
 
+    @Test public void aDecodedPictureIsNotYetThePictureUnderTheFinger() {
+        var a = new TouchPolicy.Picture(11,23,260,520,900);
+        var b = new TouchPolicy.Picture(12,24,260,520,990);
+        assertFalse(a.usable(b,1000)); // B arrived, but only A has been painted.
+        assertTrue(b.usable(b,1000));
+        var next = new TouchPolicy.Picture(12,25,320,640,1000);
+        assertTrue(b.usable(next,1010)); // same window, scaled bitmap awaiting paint
+        assertEquals(24,new TouchPolicy.Press(b,0.1f,0.2f).finish(0.1f,0.2f,65).frame());
+        assertFalse(b.usable(null,1010));
+        assertFalse(next.usable(b,1010));
+        assertFalse(next.usable(new TouchPolicy.Picture(12,26,640,320,1001),1010));
+        assertFalse(next.usable(new TouchPolicy.Picture(12 | TouchPolicy.VIEW_ONLY,27,320,640,1001),1010));
+    }
+
     @Test public void frameAtTheStartOfASwipeCannotBorrowTimeFromANewerImage() {
-        var press = new TouchPolicy.Press(5,72,320,640,1000,0.2f,0.3f);
-        assertTrue(press.active(5,260,520,2750));
-        assertFalse(press.active(5,260,520,2800));
-        assertFalse(press.active(5,260,520,999));
-        assertFalse(press.active(6,260,520,1400));
+        var painted = new TouchPolicy.Picture(5,72,320,640,1000);
+        var newer = new TouchPolicy.Picture(5,73,260,520,2000);
+        var press = new TouchPolicy.Press(painted,0.2f,0.3f);
+        assertTrue(painted.usable(newer,2750));
+        assertFalse(painted.usable(newer,2800));
+        assertFalse(painted.usable(painted,999));
+        assertFalse(painted.usable(new TouchPolicy.Picture(6,74,260,520,1300),1400));
         TouchPolicy.Touch swipe = press.finish(0.7f,0.8f,210);
         assertEquals(72,swipe.frame());
         assertEquals(5,swipe.revision());

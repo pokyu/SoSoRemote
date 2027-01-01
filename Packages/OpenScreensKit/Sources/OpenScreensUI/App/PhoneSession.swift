@@ -149,7 +149,19 @@ private struct PhoneCanvas: UIViewRepresentable {
         private var origin = CGPoint.zero
         private var start: TimeInterval = 0
         private var revision: UInt32 = 0
-        private var displayed: PhoneInputFrame?
+        // SwiftUI can deliver the next frame before the screen is redrawn.
+        // Publish the input stamp together with the bitmap in the layer's
+        // display callback. A pending window never receives a touch early.
+        private nonisolated final class PictureLayer: CALayer {
+            var pending: (pixels: CGImage, stamp: PhoneInputFrame)?
+            private(set) var displayed: PhoneInputFrame?
+            override func display() {
+                contents = pending?.pixels
+                displayed = pending?.stamp
+            }
+        }
+        override class var layerClass: AnyClass { PictureLayer.self }
+        private var picture: PictureLayer { layer as! PictureLayer }
         private var pressed: PhoneInputFrame?
         private let mark = CALayer()
         override var bounds: CGRect { didSet { if oldValue != bounds { cancel() } } }
@@ -174,12 +186,9 @@ private struct PhoneCanvas: UIViewRepresentable {
             session = assistance
             revision = image.revision
             guard let stamp = assistance.inputFrame, stamp.sequence == image.sequence else { return }
-            displayed = stamp
             accessibilityLabel = assistance.operates && image.allowsInput ? "对方屏幕，可点按或滑动" : "对方屏幕，仅观看"
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.contents = image.pixels
-            CATransaction.commit()
+            picture.pending = (image.pixels,stamp)
+            picture.setNeedsDisplay()
         }
         private func paint(_ point:CGPoint) {
             CATransaction.begin()
@@ -191,7 +200,7 @@ private struct PhoneCanvas: UIViewRepresentable {
         private func cancel() { finger = nil; pressed = nil; mark.opacity = 0 }
         override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
             guard finger == nil, let touch = touches.first, event?.allTouches?.count == 1,
-                  let displayed, session?.mayOperate(displayed) == true,
+                  let displayed = picture.displayed, session?.mayOperate(displayed) == true,
                   bounds.contains(touch.location(in:self)) else { cancel(); return }
             finger = touch
             pressed = displayed

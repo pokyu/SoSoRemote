@@ -28,15 +28,19 @@ final class TouchPolicy {
         return difference <= ((long)Math.max(width,height) + Math.max(w,h)) / 2;
     }
 
-    // The receiving phone checks the age of the picture the user pressed on,
-    // even if a later screen update arrived between finger down and finger up.
-    record Press(int revision, long frame, int width, int height, long shown, float x, float y) {
-        boolean active(int next, int w, int h, long now) {
-            return shown >= 0 && now >= shown && now - shown < VIEWER_MAX_AGE_MS &&
-                    sameInputArea(revision,width,height,next,w,h);
+    // Keep metadata for the last draw, not an extra bitmap. A decode can
+    // arrive before the next draw, but cannot refresh an older image's age.
+    record Picture(int revision, long sequence, int width, int height, long shown) {
+        boolean usable(Picture latest, long now) {
+            return latest != null && sequence > 0 && sequence <= latest.sequence &&
+                    shown >= 0 && shown <= latest.shown && latest.shown <= now && now - shown < VIEWER_MAX_AGE_MS &&
+                    sameInputArea(revision,width,height,latest.revision,latest.width,latest.height);
         }
+    }
+
+    record Press(Picture picture, float x, float y) {
         Touch finish(float endX, float endY, int duration) {
-            return new Touch(x,y,endX,endY,duration,revision,frame);
+            return new Touch(x,y,endX,endY,duration,picture.revision(),picture.sequence());
         }
     }
     // A real window event always invalidates the frames. A later safety check

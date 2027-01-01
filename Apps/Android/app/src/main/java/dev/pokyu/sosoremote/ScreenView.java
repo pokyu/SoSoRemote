@@ -18,6 +18,7 @@ final class ScreenView extends View {
     private final int slop;
     private final SoSoRemote app;
     private SoSoRemote.Image frame;
+    private TouchPolicy.Picture latest, drawn;
     private float x, y, downX, downY;
     private long started;
     private TouchPolicy.Press press;
@@ -35,14 +36,17 @@ final class ScreenView extends View {
         press = null;
         mark = 0;
         frame = null;
+        latest = drawn = null;
         image.setEmpty();
         invalidate();
     }
     void update(SoSoRemote.Image next) {
-        if (press != null && !press.active(next.revision(),next.bitmap().getWidth(),next.bitmap().getHeight(),
-                SystemClock.elapsedRealtime())) press = null;
+        long now = SystemClock.elapsedRealtime();
+        latest = new TouchPolicy.Picture(next.revision(),next.sequence(),next.bitmap().getWidth(),
+                next.bitmap().getHeight(),next.shown());
+        if (drawn != null && !drawn.usable(latest,now)) drawn = null;
+        if (press != null && !press.picture().usable(latest,now)) press = null;
         frame = next;
-        fit();
         invalidate();
     }
     private void fit() {
@@ -54,11 +58,16 @@ final class ScreenView extends View {
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
         press = null;
-        fit();
+        drawn = null;
+        image.setEmpty();
     }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (frame != null) canvas.drawBitmap(frame.bitmap(),null,image,pixels);
+        if (frame != null) {
+            fit();
+            canvas.drawBitmap(frame.bitmap(),null,image,pixels);
+            drawn = latest;
+        }
         float amount = (SystemClock.elapsedRealtime()-mark)/300f;
         boolean tracking = press != null;
         if (tracking || amount < 1) {
@@ -72,8 +81,7 @@ final class ScreenView extends View {
     @Override public boolean performClick() { return super.performClick(); }
     @Override public boolean onTouchEvent(MotionEvent event) {
         long now = SystemClock.elapsedRealtime();
-        if (frame == null || !app.control || !TouchPolicy.acceptsInput(frame.revision())
-                || now-frame.shown() >= TouchPolicy.VIEWER_MAX_AGE_MS) {
+        if (!app.control || drawn == null || !drawn.usable(latest,now)) {
             press = null;
             invalidate();
             return false;
@@ -89,14 +97,12 @@ final class ScreenView extends View {
             started = event.getEventTime();
             downX = x;
             downY = y;
-            press = new TouchPolicy.Press(frame.revision(),frame.sequence(),frame.bitmap().getWidth(),
-                    frame.bitmap().getHeight(),frame.shown(),(x-image.left)/image.width(),(y-image.top)/image.height());
+            press = new TouchPolicy.Press(drawn,(x-image.left)/image.width(),(y-image.top)/image.height());
         } else if (event.getActionMasked() == MotionEvent.ACTION_UP && press != null) {
             TouchPolicy.Press start = press;
             press = null;
             long elapsed = event.getEventTime()-started;
-            if (elapsed >= 0 && elapsed <= 1200 && start.active(frame.revision(),frame.bitmap().getWidth(),
-                    frame.bitmap().getHeight(),now)) {
+            if (elapsed >= 0 && elapsed <= 1200 && start.picture().usable(latest,now)) {
                 boolean tap = Math.hypot(x-downX,y-downY) < slop;
                 app.gesture(start.finish(tap ? start.x() : (x-image.left)/image.width(),
                         tap ? start.y() : (y-image.top)/image.height(),tap ? 65 : (int)Math.max(100,Math.min(700,elapsed))));
