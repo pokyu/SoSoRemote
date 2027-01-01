@@ -42,7 +42,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     private Button retry,restore;
     private LinearLayout top;
     private HorizontalScrollView bar;
-    private boolean immersive;
+    private boolean immersive,viewing;
     private boolean started,resumed,done,ime,shown;
     private int serial,choice;
     private String route;
@@ -52,6 +52,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         app = (SoSoRemote)getApplication();
         target = app.desktop;
         if (target==null || target.login()!=app.login || state!=null) { leave(); return; }
+        viewing = target.viewOnly();
         app.endDesktop = this::leave;
         if (Build.VERSION.SDK_INT>=33) {
             setRecentsScreenshotEnabled(false);
@@ -161,7 +162,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         texture.setOpaque(false);
         texture.setSurfaceTextureListener(this);
         stage.addView(texture,MATCH,MATCH);
-        desktop = new DesktopCanvas(this,texture,target.viewOnly(),this::input);
+        desktop = new DesktopCanvas(this,texture,viewing,this::input);
         stage.addView(desktop,MATCH,MATCH);
         overlay=group(false);
         overlay.setGravity(Gravity.CENTER);
@@ -191,16 +192,25 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         controls.setPadding(dp(8),dp(6),dp(4),dp(6));
         bar.addView(controls);
         layout.addView(bar,MATCH,WRAP);
-        if (!target.viewOnly()) {
+        buildControls();
+    }
+
+    private void buildControls() {
+        controls.removeAllViews();
+        keyboard=null;
+        if (viewing) {
+            tool(button("开始操作",WHITE,0xff165bc4,()->switchViewing(false)));
+        } else {
             keyboard=button("键盘",WHITE,0xff165bc4,this::keyboard);
             tool(keyboard);
+            tool(button("仅观看",BLUE,0xff253449,()->switchViewing(true)));
             key("Esc",53,0);
             key("Tab",48,0);
         }
         tool(button("全屏",BLUE,0xff253449,()->fullscreen(true)));
         tool(button("适应",BLUE,0xff253449,desktop::fit));
         tool(button("手势",BLUE,0xff253449,this::help));
-        if (!target.viewOnly()) {
+        if (!viewing) {
             key("⌘ A",0,DesktopInput.COMMAND);
             key("⌘ C",8,DesktopInput.COMMAND);
             key("⌘ V",9,DesktopInput.COMMAND);
@@ -208,6 +218,16 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
             key("←",123,0); key("↑",126,0); key("↓",125,0); key("→",124,0);
             key("退格",51,0); key("回车",36,0);
         }
+    }
+    private void switchViewing(boolean value) {
+        if (!shown || viewing==value || !resumed || !hasWindowFocus() || connection==null ||
+                !connection.setViewing(value)) return;
+        viewing=value;
+        if (viewing) hideKeyboard();
+        desktop.setViewing(value);
+        buildControls();
+        bar.scrollTo(0,0);
+        updateStatus();
     }
     private void fullscreen(boolean value) {
         if (value && !shown || immersive==value) return;
@@ -236,7 +256,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(desktop.getWindowToken(),0);
     }
     private void help() {
-        String tips = target.viewOnly() ? "当前仅观看。双指缩放，放大后单指平移，点「适应」恢复全屏画面。"
+        String tips = viewing ? "当前仅观看。双指缩放，放大后单指平移。点「开始操作」后，触控和键盘才会传给这台 Mac。"
                 : "轻点左键，双击打开，双指轻点右键。\n\n单指拖动，双指滚动或缩放。放大后单指平移，长按后拖动。\n\n点「键盘」直接输入，横滑工具栏使用快捷键。复制和粘贴使用远端 Mac 的剪贴板。";
         new AlertDialog.Builder(this).setTitle("桌面手势").setMessage(tips)
                 .setPositiveButton("知道了",null).show();
@@ -254,7 +274,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                         }).setNegativeButton("取消",null).show();
     }
     private void input(List<DesktopInput> values) {
-        if (connection!=null && !target.viewOnly() && shown) connection.input(values);
+        if (connection!=null && !viewing && shown) connection.input(values);
     }
 
     private void connect(boolean legacy) {
@@ -287,7 +307,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
             }
         });
         DesktopPlayer sink=player;
-        connection = app.createDesktop(target,SUFFIX[choice],legacy,new DesktopSession.Listener() {
+        connection = app.createDesktop(target,viewing,SUFFIX[choice],legacy,new DesktopSession.Listener() {
             @Override public void status(String value) {
                 runOnUiThread(()->{
                     if (current!=serial) return;
@@ -322,7 +342,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         connection.start();
     }
     private void updateStatus() {
-        status.setText(route+(target.viewOnly() ? " · 仅观看" : shown ? " · 可操作" : ""));
+        status.setText(route+(viewing ? " · 仅观看" : shown ? " · 可操作" : ""));
     }
     private void stop() {
         serial++;

@@ -155,8 +155,8 @@ assert control.count("Text units ") == 1 and "Chinese commit" in control
 assert control.count("Event keyDown 123 ") == control.count("Event keyUp 123 ") == 1
 assert control.count("Event keyDown 48 ") == control.count("Event keyUp 48 ") == 1
 assert control.count("Event keyDown ") == 3
-assert control.count("Event down 0 ") == control.count("Event up 0 ") == 3
+assert control.count("Event down 0 ") == control.count("Event up 0 ") == 4
 assert control.count("Event down 1 ") == control.count("Event up 1 ") == 1
 assert "Event drag " in control and "Event scroll " in control
-print("PASS: authenticated desktop, pointer, mouse, scroll, key release, composition and view-only")
+print("PASS: authenticated desktop, pointer, mouse, scroll, key release, composition, pause/resume and view-only")
 PY

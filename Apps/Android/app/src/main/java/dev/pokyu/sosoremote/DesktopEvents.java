@@ -10,10 +10,18 @@ final class DesktopEvents {
     record Packet(byte[] data,long epoch) {}
     private long epoch;
     private final ArrayDeque<Record> queue = new ArrayDeque<>();
-    private final boolean viewing;
+    private boolean viewing;
     private boolean shown, closed;
     DesktopEvents(boolean viewOnly) { viewing = viewOnly; }
     synchronized void shown() { shown = true; }
+
+    synchronized void setViewing(boolean value) throws IOException {
+        if (closed || value==viewing) return;
+        // Clear unsent input and release held modifiers before closing the gate.
+        // Media feedback must keep flowing while the user only watches.
+        if (value && shown) submit(List.of(DesktopInput.release()));
+        viewing = value;
+    }
 
     synchronized void submit(List<DesktopInput> events) throws IOException {
         if (closed || viewing || !shown) return;

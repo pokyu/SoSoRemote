@@ -210,6 +210,22 @@ public final class DesktopCheck extends Instrumentation {
         button(screen,"退出全屏");
         invalidated(beforeRestore,"restoring controls");
         SystemClock.sleep(350);
+        InputConnection beforePause=compose(desktop);
+        button(screen,"仅观看");
+        invalidated(beforePause,"pausing");
+        View watching=await(screen,"远程桌面，仅观看");
+        tap(watching,.58f,.54f);
+        mouse(watching,MotionEvent.BUTTON_PRIMARY);
+        key(watching,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER);
+        key(watching,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER);
+        if (main(()->watching.onCreateInputConnection(new EditorInfo())!=null ||
+                visible(screen,"键盘")!=null || visible(screen,"回车")!=null))
+            throw new AssertionError("Input exposed while paused");
+        button(screen,"开始操作");
+        await(screen,"键盘");
+        invalidated(beforePause,"resuming");
+        tap(desktop,.58f,.54f);
+        SystemClock.sleep(650);
         button(screen,"结束");
         SystemClock.sleep(1000);
         Activity read=open(home,true);

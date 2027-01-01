@@ -96,9 +96,9 @@ public final class SoSoRemote extends Application {
         endDesktop = null;
         if (foreground) { connect(); changed(); }
     }
-    DesktopSession createDesktop(Desktop target,String quality,boolean legacy,DesktopSession.Listener listener) {
+    DesktopSession createDesktop(Desktop target,boolean viewing,String quality,boolean legacy,DesktopSession.Listener listener) {
         if (target != desktop || login != target.login()) throw new IllegalStateException("Account changed");
-        return new DesktopSession(store,login,target.target(),quality,target.viewOnly(),legacy,listener);
+        return new DesktopSession(store,login,target.target(),quality,viewing,legacy,listener);
     }
     void refreshDevices() {
         if (!shouldConnect()) return;

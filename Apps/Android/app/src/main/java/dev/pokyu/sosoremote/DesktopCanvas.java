@@ -24,7 +24,7 @@ final class DesktopCanvas extends View {
     private final DesktopViewport view = new DesktopViewport();
     private final TextureView video;
     private final DesktopKeyboard keyboard;
-    private final boolean viewing;
+    private boolean viewing, focused;
     private final Consumer<List<DesktopInput>> send;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF dest = new RectF();
@@ -54,10 +54,21 @@ final class DesktopCanvas extends View {
         setFilterTouchesWhenObscured(true);
         setFocusable(true);
         setFocusableInTouchMode(true);
-        setContentDescription(viewing ? "远程桌面，仅观看" : "远程桌面，点按操作，双指滚动或缩放");
+        describeMode();
     }
 
-    private boolean focused;
+    private void describeMode() {
+        setContentDescription(viewing ? "远程桌面，仅观看" : "远程桌面，点按操作，双指滚动或缩放");
+    }
+    void setViewing(boolean value) {
+        if (viewing==value) return;
+        releasePointer();
+        keyboard.cancel();
+        lastTap=0;
+        viewing=value;
+        describeMode();
+        if (!viewing) restartEditor();
+    }
     void focusChanged(boolean focus) {
         if (focused==focus) return;
         focused=focus;

@@ -59,6 +59,14 @@ final class DesktopSession implements AutoCloseable {
         shown = true;
         events.shown();
     }
+    boolean setViewing(boolean viewing) {
+        if (!shown || closed.get()) return false;
+        try { events.setViewing(viewing); return !closed.get(); }
+        catch (IOException stalled) {
+            fail("连接暂时无法释放按键，已停止连接",false,false);
+            return false;
+        }
+    }
     void input(List<DesktopInput> inputs) {
         try { events.submit(inputs); }
         catch (IOException stalled) { fail("操作积压，已停止连接，请重新进入桌面",false,false); }
