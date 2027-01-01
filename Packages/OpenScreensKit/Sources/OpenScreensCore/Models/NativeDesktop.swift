@@ -36,6 +36,9 @@ public struct DesktopInput: Codable, Sendable {
     }
     var route: DesktopOffer?
     var videoCodecs: Int?
+    // Missing means the original Apple behaviour. Other viewers can still use
+    // the compact frame window and rate feedback without an LZFSE decoder.
+    var supportsLZFSE: Bool?
     fileprivate var frameID: UInt64?
     fileprivate var arrival: Double?
     fileprivate var frameControl: String?
@@ -193,6 +196,7 @@ private struct DesktopEvents {
 actor DesktopFlow {
     private var enabled = false
     private var codecs = 0
+    private var useLZFSE = true
     private let preset: NativeQuality
     private let context = CIContext(options:[.cacheIntermediates:false])
     private var encoder: DesktopVideoEncoder?
@@ -243,7 +247,11 @@ actor DesktopFlow {
             credits.continuation.yield(())
         }
         guard event.kind == .release, let command = event.frameControl else { return false }
-        if command == "compact1", !enabled { enabled = true; codecs = event.videoCodecs ?? 0 }
+        if command == "compact1", !enabled {
+            enabled = true
+            codecs = event.videoCodecs ?? 0
+            useLZFSE = event.supportsLZFSE ?? true
+        }
         if command == "ack1" {
             let old = control.target
             control.feedback(id:event.frameID,arrival:event.arrival,now:now)
@@ -304,7 +312,7 @@ actor DesktopFlow {
             if capture.verified { await Lab.expect(jpeg) }
             #endif
             if enabled {
-                let packet = DesktopCodec.pack(jpeg, previous: previous)
+                let packet = DesktopCodec.pack(jpeg, previous: previous, compress: useLZFSE)
                 #if SOSO_DESKTOP_LAB
                 Lab.trace("compact \(packet.count)/\(jpeg.count)")
                 #endif
@@ -323,7 +331,7 @@ actor DesktopFlow {
 #endif
 actor DesktopCodec {
     private var previous = Data()
-    static func pack(_ jpeg: Data, previous: Data) -> Data {
+    static func pack(_ jpeg: Data, previous: Data, compress: Bool = true) -> Data {
         let limit = min(jpeg.count, previous.count)
         var prefix = 0, suffix = 0
         if limit > 0 {
@@ -339,7 +347,7 @@ actor DesktopCodec {
         for n in [prefix, suffix, middle.count] {
             withUnsafeBytes(of: UInt32(n).bigEndian) { result.append(contentsOf: $0) }
         }
-        if middle.count > 512, let compressed = try? (middle as NSData).compressed(using: .lzfse),
+        if compress, middle.count > 512, let compressed = try? (middle as NSData).compressed(using: .lzfse),
            compressed.length < middle.count {
             result.append(compressed as Data)
         } else { result.append(middle) }
@@ -456,6 +464,13 @@ public final class NativeDesktop: Sendable {
     static func checkFrames(_ host: SecureRelay, _ viewer: SecureRelay) async throws {
         let codec = DesktopCodec()
         let base = Data(repeating: 0xa1, count: 300000)
+        let portable = DesktopCodec.pack(base, previous: Data(), compress: false)
+        precondition(portable.count == base.count + 12 && portable.dropFirst(12) == base)
+        let old = try JSONDecoder().decode(DesktopInput.self, from: JSONEncoder().encode(DesktopInput.control("compact1")))
+        precondition(old.supportsLZFSE == nil)
+        let android = try JSONDecoder().decode(DesktopInput.self, from:
+            Data(#"{"kind":"release","x":0,"y":0,"count":1,"code":0,"flags":0,"frameControl":"compact1","videoCodecs":1,"supportsLZFSE":false}"#.utf8))
+        precondition(android.supportsLZFSE == false && android.videoCodecs == 1)
         var edited = base
         edited[20000] = 0xf0
         var previous = Data()
