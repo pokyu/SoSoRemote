@@ -22,7 +22,7 @@ if [[ -n "${2:-}" ]]; then
     }
     echo "PASS: Android update uses the same signing certificate"
 fi
-python3 - "$inspect" "$apk" <<'PY'
+python3 -I - "$inspect" "$apk" <<'PY'
 from pathlib import Path
 import subprocess, sys, xml.etree.ElementTree as ET, zipfile
 
@@ -42,6 +42,10 @@ app = manifest.find("application")
 assert app.get(ns+"debuggable","false") == "false"
 assert app.get(ns+"allowBackup") == app.get(ns+"usesCleartextTraffic") == "false"
 assert not app.findall("receiver") and not app.findall("provider")
+assert ns+"networkSecurityConfig" not in app.attrib
+activities = {v.get(ns+"name"): v for v in app.findall("activity")}
+assert activities[package+".DesktopActivity"].get(ns+"exported") == "false"
+assert not manifest.findall("instrumentation")
 services = {s.get(ns+"name"):s for s in app.findall("service")}
 assert set(services) == {package+".ShareService",package+".TouchAccess"}
 share = services[package+".ShareService"]
@@ -50,6 +54,8 @@ assert share.get(ns+"foregroundServiceType") in ("0x20","mediaProjection")
 assert services[package+".TouchAccess"].get(ns+"permission") == "android.permission.BIND_ACCESSIBILITY_SERVICE"
 with zipfile.ZipFile(sys.argv[2]) as archive:
     assert not any(path.endswith((".jks",".keystore",".p12","lab.json",".sqlite",".pem")) for path in archive.namelist())
-    assert any(b"https://remote.sosobase.com/v1/" in archive.read(path) for path in archive.namelist() if path.endswith(".dex"))
+    code = [archive.read(path) for path in archive.namelist() if path.endswith(".dex")]
+    assert any(b"https://remote.sosobase.com/v1/" in dex for dex in code)
+    assert not any(b"dev.pokyu.sosoremote.lab" in dex or b"https://127.0.0.1:" in dex for dex in code)
 print("PASS: non-debuggable Android preview, version, permissions and HTTPS endpoint")
 PY

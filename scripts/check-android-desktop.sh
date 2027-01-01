@@ -67,7 +67,7 @@ done
 LAB_RELAY_ONLY=1 "$ctl/host" "https://127.0.0.1:$(cat origin-port)" "$gateway/cert.der" \
     "https://127.0.0.1:$(cat tls-port)" <host-setup >host.log 2>&1 &
 host_pid=$!
-for i in {1..50}; do grep -q 'Studio Mac ready' host.log && break; sleep .1; done
+for i in {1..50}; do [[ -s host.log ]] && grep -q 'Studio Mac ready' host.log && break; sleep .1; done
 grep -q 'Studio Mac ready' host.log || fail host
 
 # Only the transient copy knows the test endpoint and its certificate.
@@ -75,7 +75,22 @@ grep -q 'Studio Mac ready' host.log || fail host
 tlsport=$(cat "$gateway/tls-port")
 mkdir -p "$alab";rsync -aq --delete --exclude .gradle --exclude build --exclude 'local.properties' "$ad/" "$alab/"
 cd "$alab"
-sed -i '' "s@https://remote.sosobase.com/v1/@https://127.0.0.1:$tlsport/v1/@" app/src/main/java/dev/pokyu/sosoremote/Directory.java
+python3 -I - "$tlsport" <<'PY'
+from pathlib import Path
+import sys
+code = Path("app/src/main/java/dev/pokyu/sosoremote")
+for file, old, new in [
+    ("Directory.java", "https://remote.sosobase.com/v1/", "https://127.0.0.1:"+str(int(sys.argv[1]))+"/v1/"),
+    ("DesktopSession.java", "path.discover();", "/* Loopback relay only */")
+]:
+    source = code/file
+    text = source.read_text()
+    if text.count(old)!=1:
+        raise SystemExit("Unexpected test configuration in "+file)
+    source.write_text(text.replace(old,new))
+if any("remote.sosobase.com" in source.read_text() for source in code.glob("*.java")):
+    raise SystemExit("Unexpected production endpoint in test build")
+PY
 sed -i '' "s/applicationId 'dev.pokyu.sosoremote'/applicationId 'dev.pokyu.sosoremote.lab'/" app/build.gradle
 sed -i '' 's/<application android:label/<application android:networkSecurityConfig="@xml\/lab" android:label/' app/src/main/AndroidManifest.xml
 mkdir -p app/src/main/res/raw
@@ -121,11 +136,13 @@ adb -s "$avd1" reverse "tcp:$tlsport" "tcp:$tlsport"
 adb -s "$avd1" install -r "$alab/app/build/outputs/apk/preview/app-preview.apk"
 adb -s "$avd1" install -r "$alab/app/build/outputs/apk/androidTest/preview/app-preview-androidTest.apk"
 adb -s "$avd1" shell wm user-rotation lock 0
+adb -s "$avd1" shell am wait-for-broadcast-idle >/dev/null
+adb -s "$avd1" shell input keyevent KEYCODE_HOME
 
 { printf 'am instrument -w -e fixture %s dev.pokyu.sosoremote.lab.test/dev.pokyu.sosoremote.DesktopCheck\n' \
     "$(cat "$gateway/fixture-password")"; } | adb -s "$avd1" shell sh | tee "$ctl/result"
 grep -q 'PASS Android controller and view-only' "$ctl/result" || fail client
-python3 - "$gateway/host.log" <<'PY'
+python3 -I - "$gateway/host.log" <<'PY'
 import sys, pathlib
 sessions=pathlib.Path(sys.argv[1]).read_text().split("Authenticated\n")[1:]
 assert len(sessions)==2, "Expected control, then view-only"
@@ -136,7 +153,8 @@ for data in sessions:
 assert "Event " not in viewing, "View-only sent input"
 assert control.count("Text units ") == 1 and "Chinese commit" in control
 assert control.count("Event keyDown 123 ") == control.count("Event keyUp 123 ") == 1
-assert control.count("Event keyDown ") == 2
+assert control.count("Event keyDown 48 ") == control.count("Event keyUp 48 ") == 1
+assert control.count("Event keyDown ") == 3
 assert control.count("Event down 0 ") == control.count("Event up 0 ") == 3
 assert control.count("Event down 1 ") == control.count("Event up 1 ") == 1
 assert "Event drag " in control and "Event scroll " in control

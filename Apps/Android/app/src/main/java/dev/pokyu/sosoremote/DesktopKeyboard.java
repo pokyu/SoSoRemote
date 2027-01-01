@@ -24,7 +24,7 @@ final class DesktopKeyboard {
 
     BaseInputConnection open(View view,EditorInfo info) {
         // Replacing an IME connection must not swallow a physical key-up.
-        if (editor != null) editor.discard();
+        discardEditor();
         info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         // English keyboards otherwise buffer a whole word until the next
         // space. Leave candidate-based input methods free to compose.
@@ -43,19 +43,21 @@ final class DesktopKeyboard {
         return editor;
     }
 
+    // A queued IME callback must never apply to another field, even if a new
+    // connection has already opened when the callback finally arrives.
+    private void discardEditor() {
+        Editor previous = editor;
+        editor = null;
+        if (previous != null) previous.discard();
+    }
     void moveInsertionPoint(View target) {
         if (editor==null) return;
-        editor.discard();
-        editor=null;
+        discardEditor();
         target.getContext().getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(target);
     }
-    void reset() {
-        if (editor != null) editor.discard();
-        pressed.clear();
-    }
     void cancel() {
-        reset();
-        editor = null;
+        discardEditor();
+        pressed.clear();
     }
 
     private void text(CharSequence value) {

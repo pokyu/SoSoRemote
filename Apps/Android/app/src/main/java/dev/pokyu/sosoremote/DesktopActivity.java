@@ -43,7 +43,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     private LinearLayout top;
     private HorizontalScrollView bar;
     private boolean immersive;
-    private boolean started,done,ime,shown;
+    private boolean started,resumed,done,ime,shown;
     private int serial,choice;
     private String route;
 
@@ -105,8 +105,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     }
     private void key(String text,int code,int flags) {
         tool(button(text,WHITE,0xff253449,()->{
-            if (shown && !target.viewOnly()) input(DesktopInput.tap(code,flags));
-            desktop.requestFocus();
+            if (shown) desktop.shortcut(code,flags);
         }));
     }
 
@@ -225,7 +224,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                 system.hide(WindowInsets.Type.systemBars());
             } else system.show(WindowInsets.Type.systemBars());
         }
-        desktop.requestFocus();
+        desktop.restartEditor();
     }
 
     private void keyboard() {
@@ -352,10 +351,16 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (!focus && desktop!=null) desktop.release();
+        if (desktop!=null) desktop.focusChanged(focus && resumed);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed=true;
+        if (desktop!=null) desktop.focusChanged(hasWindowFocus());
     }
     @Override protected void onPause() {
-        if (desktop!=null) desktop.release();
+        resumed=false;
+        if (desktop!=null) desktop.focusChanged(false);
         super.onPause();
     }
     @Override protected void onStop() { started=false; leave(); super.onStop(); }

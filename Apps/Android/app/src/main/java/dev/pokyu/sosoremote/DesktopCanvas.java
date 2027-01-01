@@ -57,6 +57,24 @@ final class DesktopCanvas extends View {
         setContentDescription(viewing ? "远程桌面，仅观看" : "远程桌面，点按操作，双指滚动或缩放");
     }
 
+    private boolean focused;
+    void focusChanged(boolean focus) {
+        if (focused==focus) return;
+        focused=focus;
+        if (focus) restartEditor();
+        else release();
+    }
+    void restartEditor() {
+        if (!canInput()) return;
+        requestFocus();
+        getContext().getSystemService(InputMethodManager.class).restartInput(this);
+    }
+    void shortcut(int code,int flags) {
+        if (!canInput()) return;
+        requestFocus();
+        keyboard.moveInsertionPoint(this);
+        input(DesktopInput.tap(code,flags));
+    }
     void show(int w,int h,Bitmap bitmap) {
         if (pixelsWide!=w || pixelsHigh!=h) {
             release();
@@ -64,18 +82,18 @@ final class DesktopCanvas extends View {
             pixelsHigh=h;
             view.layout(getWidth(),getHeight(),w,h);
             transform();
+            restartEditor();
         }
         image = bitmap;
         video.setAlpha(bitmap==null ? 1f : 0f);
         if (!active) {
             active = true;
-            requestFocus();
+            restartEditor();
         }
         invalidate();
     }
     void clear() {
         release();
-        keyboard.cancel();
         active=false;
         image=null;
         video.setAlpha(0);
@@ -104,7 +122,7 @@ final class DesktopCanvas extends View {
         }
     }
 
-    private boolean canInput() { return active && !viewing && hasWindowFocus(); }
+    private boolean canInput() { return active && focused && !viewing && hasWindowFocus(); }
     private void input(List<DesktopInput> events) { if (canInput()) send.accept(events); }
     private void pointer(String kind,DesktopViewport.Point at,int button,int count,int flags) {
         if (at == null) return;
@@ -120,7 +138,7 @@ final class DesktopCanvas extends View {
     }
     void release() {
         releasePointer();
-        keyboard.reset();
+        keyboard.cancel();
         if (active && !viewing) send.accept(List.of(DesktopInput.release()));
     }
     void toggleKeyboard() {
@@ -132,7 +150,7 @@ final class DesktopCanvas extends View {
     }
     @Override public boolean onCheckIsTextEditor() { return active && !viewing; }
     @Override public InputConnection onCreateInputConnection(EditorInfo info) {
-        return active && !viewing ? keyboard.open(this,info) : null;
+        return canInput() ? keyboard.open(this,info) : null;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         return canInput() && keyboard.hardware(event) || super.dispatchKeyEvent(event);
@@ -247,7 +265,7 @@ final class DesktopCanvas extends View {
                     click(at,0,event.getEventTime(),tx,ty);
                 releasePointer();
             }
-            case MotionEvent.ACTION_CANCEL -> release();
+            case MotionEvent.ACTION_CANCEL -> { release(); restartEditor(); }
         }
         return true;
     }
@@ -288,7 +306,7 @@ final class DesktopCanvas extends View {
                 if (pos!=null) last=pos;
                 pointer(mouseButton>=0 ? "drag":"move",pos,Math.max(0,mouseButton),1,flags);
             }
-            case MotionEvent.ACTION_CANCEL -> release();
+            case MotionEvent.ACTION_CANCEL -> { release(); restartEditor(); }
             default -> { return false; }
         }
         return true;

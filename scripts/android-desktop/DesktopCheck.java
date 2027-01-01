@@ -41,10 +41,21 @@ public final class DesktopCheck extends Instrumentation {
         }
         return null;
     }
+    // A fresh emulator can recreate the launcher during its first hardware
+    // configuration update. Follow the actual resumed activity, never its old views.
+    private View visible(Activity page,String name) {
+        if (page instanceof MainActivity) {
+            SoSoRemote app=(SoSoRemote)page.getApplication();
+            if (!(app.observer instanceof MainActivity current)) return null;
+            page=current;
+        }
+        if (page.isFinishing() || page.isDestroyed()) return null;
+        return find(page.getWindow().getDecorView(),name);
+    }
     private View await(Activity page,String name) {
-        for (int i=0;i<220;i++) {
-            View view=main(()->find(page.getWindow().getDecorView(),name));
-            if (view!=null) return view;
+        for (int i=0;i<400;i++) {
+            View view=main(()->visible(page,name));
+            if (view!=null && main(view::hasWindowFocus)) return view;
             SystemClock.sleep(100);
         }
         throw new AssertionError("Missing "+name);
@@ -110,16 +121,38 @@ public final class DesktopCheck extends Instrumentation {
             try { return view.dispatchTouchEvent(event); } finally { event.recycle(); }
         });
     }
+    private InputConnection compose(View target) {
+        return main(()->{
+            InputConnection old=target.onCreateInputConnection(new EditorInfo());
+            if (old==null || !old.setComposingText("ni",1)) throw new AssertionError("Missing editor");
+            return old;
+        });
+    }
+    private void invalidated(InputConnection editor,String step) {
+        if (main(()->editor.commitText("stale",1) || editor.deleteSurroundingText(1,0) ||
+                editor.finishComposingText() || editor.performEditorAction(EditorInfo.IME_ACTION_GO) ||
+                editor.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER))))
+            throw new AssertionError("Stale IME after "+step);
+    }
     private void check() {
         if (!"dev.pokyu.sosoremote.lab".equals(getTargetContext().getPackageName()))
             throw new AssertionError("Requires a disposable fixture app");
         Activity home=startActivitySync(new Intent(getTargetContext(),MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
         if (options.containsKey("fixture")) {
-            EditText name=(EditText)await(home,"用户名");
-            EditText password=(EditText)await(home,"密码");
-            main(()->{ name.setText("fixture"); password.setText(options.getString("fixture")); return true; });
-            button(home,"登录");
+            waitForIdleSync();
+            await(home,"登录");
+            boolean submitted=main(()->{
+                EditText name=(EditText)visible(home,"用户名");
+                EditText password=(EditText)visible(home,"密码");
+                View submit=visible(home,"登录");
+                if (name==null || password==null || submit==null || !submit.hasWindowFocus()) return false;
+                name.setText("fixture");
+                password.setText(options.getString("fixture"));
+                return submit.performClick();
+            });
+            if (!submitted) throw new AssertionError("Login not ready");
+            await(home,"我的设备");
         }
         Activity screen=open(home,false);
         View desktop=await(screen,"远程桌面，点按操作，双指滚动或缩放");
@@ -158,9 +191,24 @@ public final class DesktopCheck extends Instrumentation {
         touch(desktop,MotionEvent.ACTION_UP,.35f,.5f);
         SystemClock.sleep(1200);
         button(screen,"适应");
+        InputConnection beforeTab=compose(desktop);
+        button(screen,"Tab");
+        invalidated(beforeTab,"toolbar Tab");
+        SystemClock.sleep(450);
+        InputConnection beforeLoss=compose(desktop);
+        main(()->{
+            screen.onWindowFocusChanged(false);
+            screen.onWindowFocusChanged(true);
+            return true;
+        });
+        invalidated(beforeLoss,"window focus change");
+        InputConnection beforeFull=compose(desktop);
         button(screen,"全屏");
+        invalidated(beforeFull,"entering full screen");
         SystemClock.sleep(350);
+        InputConnection beforeRestore=compose(desktop);
         button(screen,"退出全屏");
+        invalidated(beforeRestore,"restoring controls");
         SystemClock.sleep(350);
         button(screen,"结束");
         SystemClock.sleep(1000);
