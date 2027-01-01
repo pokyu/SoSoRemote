@@ -153,8 +153,10 @@ for data in sessions:
 assert "Event " not in viewing, "View-only sent input"
 assert control.count("Text units ") == 1 and "Chinese commit" in control
 assert control.count("Event keyDown 123 ") == control.count("Event keyUp 123 ") == 1
-assert control.count("Event keyDown 48 ") == control.count("Event keyUp 48 ") == 1
-assert control.count("Event keyDown ") == 3
+assert control.count("Event keyDown 48 ") == control.count("Event keyUp 48 ") == 2
+assert control.count("Event keyDown 124 ") == 2 and control.count("Event keyUp 124 ") == 1
+assert "Event keyDown 51 " not in control and "Event keyUp 51 " not in control
+assert control.count("Event keyDown ") == 6
 assert control.count("Event down 0 ") == control.count("Event up 0 ") == 4
 assert control.count("Event down 1 ") == control.count("Event up 1 ") == 1
 assert "Event drag " in control and "Event scroll " in control

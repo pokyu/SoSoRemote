@@ -13,7 +13,9 @@ import java.util.function.Consumer;
 /** The desktop itself is the IME target. Pre-edit stays on this phone. */
 final class DesktopKeyboard {
     private final Consumer<List<DesktopInput>> output;
-    private final HashMap<Integer,Integer> pressed = new HashMap<>();
+    private record PhysicalKey(int device,int key) {}
+    private record Press(long since,int remote) {}
+    private final HashMap<PhysicalKey,Press> pressed = new HashMap<>();
     private Editor editor;
     private final Runnable rejected;
 
@@ -68,7 +70,8 @@ final class DesktopKeyboard {
     }
 
     private final class Editor extends BaseInputConnection {
-        Editor(View target) { super(target,true); }
+        final View target;
+        Editor(View target) { super(target,true); this.target=target; }
         void discard() {
             Editable buffer = getEditable();
             if (buffer == null) return;
@@ -106,11 +109,11 @@ final class DesktopKeyboard {
         }
         @Override public boolean performEditorAction(int action) {
             if (editor != this) return false;
-            finishComposingText();
+            moveInsertionPoint(target);
             output.accept(DesktopInput.tap(36,0));
             return true;
         }
-        @Override public boolean sendKeyEvent(KeyEvent event) { return editor==this && hardware(event); }
+        @Override public boolean sendKeyEvent(KeyEvent event) { return editor==this && handle(event,true); }
         @Override public void closeConnection() {
             discard();
             if (editor == this) editor = null;
@@ -165,18 +168,34 @@ final class DesktopKeyboard {
     }
 
     boolean hardware(KeyEvent event) {
+        return handle(event,(event.getFlags()&KeyEvent.FLAG_SOFT_KEYBOARD)!=0);
+    }
+
+    private boolean handle(KeyEvent event,boolean soft) {
         int id = event.getKeyCode(), code = mac(id), modifiers = flags(event.getMetaState());
         if (KeyEvent.isModifierKey(id)) return true;
         if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters()!=null) {
             text(event.getCharacters());
             return true;
         }
+        PhysicalKey source = new PhysicalKey(event.getDeviceId(),id);
         if (event.getAction() == KeyEvent.ACTION_UP) {
-            Integer key = pressed.remove(id);
-            if (key != null) output.accept(List.of(DesktopInput.key(false,key,modifiers,false)));
+            Press key = soft ? null : pressed.remove(source);
+            if (key != null && key.remote()>=0)
+                output.accept(List.of(DesktopInput.key(false,key.remote(),modifiers,false)));
             return key != null || code>=0 || event.isPrintingKey();
         }
         if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+        if (!soft) {
+            // A key held through a pause or loss of focus may still auto-repeat.
+            // Only forward repeats for the press that started in this session.
+            if (event.getRepeatCount()>0) {
+                Press key = pressed.get(source);
+                if (key==null || key.since()!=event.getDownTime()) return true;
+            } else if (code>=0 || event.isPrintingKey()) {
+                pressed.put(source,new Press(event.getDownTime(),-1));
+            }
+        }
         if (editor != null && editor.getEditable().length()>0 && id == KeyEvent.KEYCODE_DEL) {
             Editable value = editor.getEditable();
             value.delete(Character.offsetByCodePoints(value,value.length(),-1),value.length());
@@ -189,10 +208,13 @@ final class DesktopKeyboard {
             return true;
         }
         if (code<0) return false;
-        if (editor != null && editor.getEditable().length()>0) editor.finishComposingText();
-        if ((event.getFlags()&KeyEvent.FLAG_SOFT_KEYBOARD)!=0) output.accept(DesktopInput.tap(code,modifiers));
+        // A hardware shortcut or navigation key may move the remote caret.
+        // Never commit an unfinished local composition into the next field.
+        if (editor != null && event.getRepeatCount()==0 &&
+                (id!=KeyEvent.KEYCODE_DEL || modifiers!=0)) moveInsertionPoint(editor.target);
+        if (soft) output.accept(DesktopInput.tap(code,modifiers));
         else {
-            pressed.put(id,code);
+            pressed.put(source,new Press(event.getDownTime(),code));
             output.accept(List.of(DesktopInput.key(true,code,modifiers,false)));
         }
         return true;

@@ -195,6 +195,11 @@ public final class DesktopCheck extends Instrumentation {
         button(screen,"Tab");
         invalidated(beforeTab,"toolbar Tab");
         SystemClock.sleep(450);
+        InputConnection beforePhysicalTab=compose(desktop);
+        key(desktop,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_TAB);
+        key(desktop,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_TAB);
+        invalidated(beforePhysicalTab,"physical Tab");
+        SystemClock.sleep(450);
         InputConnection beforeLoss=compose(desktop);
         main(()->{
             screen.onWindowFocusChanged(false);
@@ -221,8 +226,20 @@ public final class DesktopCheck extends Instrumentation {
         if (main(()->watching.onCreateInputConnection(new EditorInfo())!=null ||
                 visible(screen,"键盘")!=null || visible(screen,"回车")!=null))
             throw new AssertionError("Input exposed while paused");
+        long heldBefore=SystemClock.uptimeMillis();
+        main(()->watching.dispatchKeyEvent(new KeyEvent(heldBefore,heldBefore,KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_DEL,0)));
         button(screen,"开始操作");
         await(screen,"键盘");
+        main(()->desktop.dispatchKeyEvent(new KeyEvent(heldBefore,SystemClock.uptimeMillis(),
+                KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DEL,1)));
+        key(desktop,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DEL);
+        long heldAfter=SystemClock.uptimeMillis();
+        main(()->desktop.dispatchKeyEvent(new KeyEvent(heldAfter,heldAfter,KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_DPAD_RIGHT,0)));
+        main(()->desktop.dispatchKeyEvent(new KeyEvent(heldAfter,heldAfter+30,KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_DPAD_RIGHT,1)));
+        key(desktop,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_RIGHT);
         invalidated(beforePause,"resuming");
         tap(desktop,.58f,.54f);
         SystemClock.sleep(650);
