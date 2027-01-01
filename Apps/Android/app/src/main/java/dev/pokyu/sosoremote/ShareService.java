@@ -308,23 +308,32 @@ public final class ShareService extends Service {
             int dpi = getResources().getDisplayMetrics().densityDpi;
             ImageReader old = reader;
             ImageReader next = ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,4);
+            boolean resizing = old != null && (old.getWidth() != w || old.getHeight() != h);
             reader = next;
-            if (old != null) old.setOnImageAvailableListener(null,null);
-            worker.post(()->{
-                releasePending();
-                if (old != null) old.close();
-                freshness.bind(epoch,SystemClock.elapsedRealtime());
-                reference = null;
-                pace.invalidate();
-            });
-            next.setOnImageAvailableListener(source -> acquire(source,epoch),worker);
-            if (display == null) {
-                display = projection.createVirtualDisplay("SoSoRemote",w,h,dpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,next.getSurface(),null,main);
-                if (display == null) throw new IllegalStateException("Display");
-            } else {
-                display.resize(w,h,dpi);
-                display.setSurface(next.getSurface());
+            try {
+                if (old != null) old.setOnImageAvailableListener(null,null);
+                worker.post(()->{
+                    releasePending();
+                    freshness.bind(epoch,SystemClock.elapsedRealtime());
+                    reference = null;
+                    pace.invalidate();
+                });
+                // During a size change this reader only establishes geometry.
+                // Queued buffers from the old transform must not authorize input.
+                if (!resizing) next.setOnImageAvailableListener(source -> acquire(source,epoch),worker);
+                if (display == null) {
+                    display = projection.createVirtualDisplay("SoSoRemote",w,h,dpi,
+                            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,next.getSurface(),null,main);
+                    if (display == null) throw new IllegalStateException("Display");
+                } else {
+                    // Android can sample the attached surface size on the resize
+                    // notification. Publish the new surface before notifying it.
+                    display.setSurface(next.getSurface());
+                    display.resize(w,h,dpi);
+                    if (resizing) scheduleSurface(SURFACE_SETTLE_MS);
+                }
+            } finally {
+                if (old != null) worker.post(old::close);
             }
         } catch (RuntimeException error) { stopSharing("无法同步屏幕尺寸，请重新连接"); }
     }

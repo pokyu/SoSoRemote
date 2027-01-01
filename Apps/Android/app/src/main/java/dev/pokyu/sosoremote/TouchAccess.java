@@ -65,7 +65,7 @@ public final class TouchAccess extends AccessibilityService {
         if (session == null || instance != this) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             CharSequence app = event.getPackageName();
-            target.focused(event.getWindowId(),app == null ? null : app.toString());
+            target.focused(event.getWindowId(),app == null ? null : app.toString(),event.isFullScreen());
         } else if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             int changes = event.getWindowChanges();
             if ((changes & (AccessibilityEvent.WINDOWS_CHANGE_ADDED | AccessibilityEvent.WINDOWS_CHANGE_REMOVED |

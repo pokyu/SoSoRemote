@@ -29,7 +29,7 @@ public final class SessionTest {
     }
     @Test public void androidMayTemporarilyRemoveTheForegroundWindowDuringRotation() {
         var window = new TouchPolicy.WindowTarget();
-        window.focused(80, "com.android.deskclock");
+        window.focused(80, "com.android.deskclock", true);
         assertEquals(80, window.current(1000, -1));
         window.removed(80, 1020);
         assertEquals(-1, window.current(1025, 1000));
@@ -40,23 +40,51 @@ public final class SessionTest {
         assertEquals(80, window.current(1080, 1050));
         assertEquals(80, window.current(8100, 1050));
         window.removed(80, 8100);
-        window.focused(69, "com.android.systemui");
+        window.focused(69, "com.android.systemui", true);
         window.added(80, 8200);
         assertEquals(-1, window.current(8201, 8100)); // sensitive intervening state
-        window.focused(80, "com.android.deskclock");
+        window.focused(80, "com.android.deskclock", true);
         window.removed(80, 9000);
         window.added(80, 11800);
         assertEquals(-1, window.current(11810, 11800)); // late reuse
-        window.focused(80, "com.android.deskclock");
+        window.focused(80, "com.android.deskclock", true);
         window.removed(80, 12000);
         window.added(80, 12005);
         assertEquals(-1, window.current(12006, 7400)); // unrelated rotation
         window.clear();
         assertEquals(-1, window.current(12006, 12000));
-        window.focused(80, "com.android.deskclock");
+        window.focused(80, "com.android.deskclock", true);
         window.removed(80, 14450);
         window.added(80, 15900);
         assertEquals(-1, window.current(15901, 13000)); // time limits cannot accumulate
+    }
+
+    @Test public void aSecondaryWindowCannotReplaceTheForegroundTargetOrGrantControl() {
+        var window = new TouchPolicy.WindowTarget();
+        String clock = "com.android.deskclock";
+        window.focused(254, "com.android.settings", true);
+        window.focused(269, clock, true);
+        window.focused(270, clock, false);
+        assertEquals(269, window.current(4000, 0));
+        window.removed(270, 4005);
+        assertEquals(269, window.current(4010, 0));
+        window.focused(271, clock, true);
+        assertEquals(271, window.current(4100, 0));
+        window.focused(272, "com.android.permissioncontroller", false);
+        assertEquals(-1, window.current(4110, 0));
+        window.focused(273, clock, false);
+        assertEquals(-1, window.current(4120, 0));
+        window.focused(274, clock, true);
+        window.focused(-1, clock, false);
+        assertEquals(-1, window.current(4300, 0));
+        window.focused(275, clock, true);
+        window.focused(276, null, false);
+        assertEquals(-1, window.current(4400, 0));
+        window.focused(277, clock, true);
+        window.removed(277, 4500);
+        window.focused(278, clock, false);
+        window.added(277, 4510);
+        assertEquals(-1, window.current(4600, 4490));
     }
 
     @Test public void rotationRecoversOnlyWhenTheSameWindowIsSafeAgain() {

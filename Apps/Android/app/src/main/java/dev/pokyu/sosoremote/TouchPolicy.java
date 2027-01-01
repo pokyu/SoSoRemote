@@ -62,9 +62,17 @@ final class TouchPolicy {
         private boolean returned;
 
         void clear() { target = candidate = -1; returned = false; }
-        void focused(int id, String application) {
+        void focused(int id, String application, boolean fullScreen) {
+            if (id < 0 || sensitive(application)) {
+                clear();
+                return;
+            }
+            // A pane or transient message can send a state event with its own
+            // id immediately after the activity resumes. It cannot select a
+            // new input target or revive one removed during a rotation.
+            if (!fullScreen && target >= 0) return;
             clear();
-            if (id >= 0 && !sensitive(application)) target = id;
+            if (fullScreen) target = id;
         }
         void removed(int id, long now) {
             if (id < 0) return;
