@@ -20,6 +20,7 @@ struct MobileComputerCard<Options: View>: View {
     let isRecent: Bool
     let list: Bool
     let open: () -> Void
+    let watch: () -> Void
     let toggleFavorite: () -> Void
     @ViewBuilder let options: () -> Options
     @Environment(\.dynamicTypeSize) private var type
@@ -48,7 +49,17 @@ struct MobileComputerCard<Options: View>: View {
                 }.padding(.trailing,6)
             } else {
                 mainButton.overlay(alignment:.topTrailing) {
-                    HStack(spacing:0) { star; more }
+                    HStack(spacing:0) {
+                        if state == .ready && !type.isAccessibilitySize {
+                            Button(action:watch) {
+                                Image(systemName:"eye").frame(width:44,height:44).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel("仅观看 " + device.name)
+                                .accessibilityIdentifier("internet.watch." + device.displayCode)
+                        }
+                        star
+                        more
+                    }
                         .foregroundStyle(Color.primary)
                         .padding(4)
                 }

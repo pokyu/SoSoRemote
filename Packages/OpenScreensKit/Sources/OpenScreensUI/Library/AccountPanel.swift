@@ -349,6 +349,7 @@ final class DeviceAccount {
         let deviceID: UUID
         let name: String
         var relay = false
+        var viewing = false
     }
 
     func resolve(_ device: AccountDevice, relay: Bool = false) async -> Destination? {
@@ -1007,6 +1008,7 @@ final class AccountLookup {
     private(set) var device: AccountDevice?
     private(set) var failure: String?
     private(set) var relay = false
+    private(set) var viewing = false
     @ObservationIgnored private var task: Task<Void, Never>?
 
     func cancel() {
@@ -1017,11 +1019,12 @@ final class AccountLookup {
     }
 
     func start(_ target: AccountDevice, account: DeviceAccount, relay: Bool = false,
-               open: @escaping (DeviceAccount.Destination?) -> Void) {
+               viewing: Bool = false, open: @escaping (DeviceAccount.Destination?) -> Void) {
         guard DirectoryClient.internetOnly || !account.busy, let session = account.directory?.sessionID else { return }
         cancel()
         device = target
         self.relay = relay
+        self.viewing = viewing
         task = Task { @MainActor in
             guard !Task.isCancelled, account.directory?.sessionID == session else { return }
             let result = await account.resolve(target, relay: relay)
@@ -1032,8 +1035,9 @@ final class AccountLookup {
                 if account.login == nil { open(nil) }
                 return
             }
-            if let result {
+            if var result {
                 device = nil
+                result.viewing = viewing
                 open(result)
             } else {
                 failure = account.message ?? "设备状态已变化，请重试。"
@@ -1059,7 +1063,7 @@ struct AccountLookupBanner: View {
                 }
                 Spacer(minLength: 0)
                 if lookup.failure != nil {
-                    Button("重试") { lookup.start(device, account: account, relay: lookup.relay, open: open) }
+                    Button("重试") { lookup.start(device, account: account, relay: lookup.relay, viewing: lookup.viewing, open: open) }
                         .disabled(account.busy && !DirectoryClient.internetOnly)
                         .accessibilityIdentifier("account.retryLookup")
                 }

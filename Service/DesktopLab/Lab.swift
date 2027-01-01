@@ -11,6 +11,7 @@ import Foundation
         let deviceID: UUID
         let publication: DirectoryClient.Publication
         let relay = true
+        var viewing = false
         let name = "SoSoRemote · Desktop Lab"
     }
     static let shared = DeviceAccount()

@@ -170,6 +170,7 @@ private struct DesktopNotice: View {
 
     private init(_ target:DeviceAccount.Destination,library:InternetCollection) {
         self.target = target
+        self.viewing = target.viewing
         self.library = library
         super.init()
     }
@@ -177,6 +178,9 @@ private struct DesktopNotice: View {
         let owner = DeviceAccount.shared
         guard let login = owner.login, login.session.deviceID == target.deviceID, target.relay else { return }
         if let existing = active.values.first(where: { $0.hostID == target.publication.id }) {
+            // Bringing a window forward may pause control but must never
+            // implicitly grant it again when the user chose view-only.
+            if target.viewing && !existing.viewing { existing.setViewing(true) }
             existing.window.makeKeyAndOrderFront(nil)
             return
         }
@@ -210,13 +214,18 @@ private struct DesktopNotice: View {
     @objc private func disconnect() { window.close() }
     @objc private func toggleViewing() {
         guard canvas.hasFrame else { return }
-        viewing.toggle()
+        setViewing(!viewing)
+    }
+    private func setViewing(_ value: Bool) {
+        viewing = value
+        canvas.discardComposition()
         canvas.inputs.setViewing(viewing)
         updateControls()
         window.makeFirstResponder(canvas)
     }
     private func updateControls() {
-        pauseButton.title = viewing ? "恢复操作" : "仅观看"
+        pauseButton.title = viewing ? "开始操作" : "仅观看"
+        pauseButton.toolTip = viewing ? "允许键盘和鼠标操作" : "暂停键盘和鼠标操作，继续接收画面"
         pauseButton.isEnabled = canvas.hasFrame
         pasteButton.isEnabled = canvas.hasFrame && !viewing
     }

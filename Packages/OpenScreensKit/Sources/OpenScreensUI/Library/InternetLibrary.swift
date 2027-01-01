@@ -223,7 +223,7 @@ private struct InternetGrid: View {
         guard !model.isLocked, let target, account.login?.session.deviceID == local else { return }
         NativeDesktopWindow.open(target,library:library)
     }
-    private func connect(_ d: AccountDevice) {
+    private func connect(_ d: AccountDevice, viewing: Bool = false) {
         notice = nil
         account.message = nil
         guard !model.isLocked, let current = devices.first(where:{ $0.id == d.id }) else { return }
@@ -231,7 +231,7 @@ private struct InternetGrid: View {
         let status = state(current,at:.now)
         if status == .local { setup = true; return }
         guard status == .ready else { notice = status.help(for:current); return }
-        lookup.start(current,account:account,relay:true,open:open)
+        lookup.start(current,account:account,relay:true,viewing:viewing,open:open)
     }
     private func favorite(_ id: UUID) {
         if library.prefs.favorites.contains(id) { library.prefs.favorites.remove(id) }
@@ -245,6 +245,10 @@ private struct InternetGrid: View {
             }
         } else if d.platform == .mac {
             Button(state(d) == .ready ? "进入桌面" : "查看连接说明",systemImage:"desktopcomputer") { connect(d) }
+            if state(d) == .ready {
+                Button("仅观看",systemImage:"eye") { connect(d,viewing:true) }
+                    .accessibilityIdentifier("internet.startViewing")
+            }
             Button("设备信任管理",systemImage:"checkmark.shield") { verify = d }
             ConnectionQualityMenu(preference:Binding(
                 get:{ library.prefs.quality[d.id] ?? .balanced },
@@ -382,7 +386,7 @@ private struct InternetGrid: View {
                 Spacer()
             } else if visible.isEmpty {
                 ContentUnavailableView(query.isEmpty ? "这里还没有设备" : "没有匹配的设备",systemImage:"desktopcomputer",
-                    description: Text(query.isEmpty ? "在其他 Mac 上登录同一账号，或从设备菜单管理收藏和分组。" : "请尝试其他名称或设备编号。"))
+                    description: Text(query.isEmpty ? "在其他电脑、手机或平板上登录同一账号，或从设备菜单管理收藏和分组。" : "请尝试其他名称或设备编号。"))
             } else {
                 ScrollView {
                     if shelf == .all && query.isEmpty && !hasAnotherMac && !account.statusUnconfirmed {
@@ -396,7 +400,7 @@ private struct InternetGrid: View {
                                 } else {
                                     Text(account.publishing ? "从其他设备连接这台 Mac" : "开始第一次连接").font(.headline)
                                     Text(account.publishing
-                                         ? "在另一台 Mac、iPhone 或 iPad 登录同一账号，找到本机并点「进入桌面」。"
+                                         ? "在另一台 Mac、iPhone、iPad 或 Android 设备上登录同一账号，找到本机并点「进入桌面」。"
                                          : "要控制另一台 Mac，请在那台 Mac 登录同一账号并点「启用远控」。")
                                         .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                                 }

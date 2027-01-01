@@ -365,7 +365,7 @@ struct MobileDevices: View {
                                 let availability = state(d,now)
                                 MobileComputerCard(device:d,state:availability,isFavorite:library.prefs.favorites.contains(d.id),
                                                    isRecent:library.prefs.recent.first == d.id,list:isList,
-                                                   open:{ choose(d) },toggleFavorite:{ toggleFavorite(d.id) }) {
+                                                   open:{ choose(d) },watch:{ choose(d,viewing:true) },toggleFavorite:{ toggleFavorite(d.id) }) {
                                     options(d,available:availability == .ready)
                                 }
                             }

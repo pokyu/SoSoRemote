@@ -86,7 +86,7 @@ struct PhoneSection: View {
 
     private var help: String {
         switch assistance.availability {
-        case .ready: return "在另一台手机或平板打开 SoSoRemote，登录同一账号即可发起协助。"
+        case .ready: return "在另一台手机或平板上登录同一账号。经对方同意，可操作 Android 或观看 iPhone 和 iPad 的屏幕。"
         case .unavailable: return "暂时无法连接手机协助。请检查互联网连接或稍后重试。"
         case .connecting: return "正在查找同一账号下的手机和平板…"
         case .otherWindow: return "手机协助已在另一个窗口打开。"
