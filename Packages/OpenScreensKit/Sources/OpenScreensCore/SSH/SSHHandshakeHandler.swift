@@ -3,7 +3,7 @@ import Network
 import NIOCore
 import NIOSSH
 import NIOTransportServices
-import Synchronization
+import os
 
 /// The part of a connection attempt that must be reachable from outside the
 /// event loop.
@@ -19,7 +19,7 @@ final class SSHConnectionAttempt: Sendable {
         var transientError: String?
     }
 
-    private let state = Mutex(State())
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// Takes charge of the channel as soon as it exists, before it connects.
     func adopt(_ channel: any Channel) throws {

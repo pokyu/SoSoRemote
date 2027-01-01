@@ -5,7 +5,7 @@ import Foundation
 import NIOCore
 import NIOPosix
 import NIOSSH
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -29,7 +29,7 @@ extension SSHTests {
 
         /// How the client answered the channels the server asked for.
         final class Answers: Sendable {
-            private let answers = Mutex((confirmed: 0, refusals: [NIOSSHError.ErrorType?]()))
+            private let answers = OSAllocatedUnfairLock(initialState: (confirmed: 0, refusals: [NIOSSHError.ErrorType?]()))
 
             var confirmed: Int { answers.withLock { $0.confirmed } }
             var refusals: [NIOSSHError.ErrorType?] { answers.withLock { $0.refusals } }

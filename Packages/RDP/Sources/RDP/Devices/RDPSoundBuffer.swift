@@ -1,5 +1,5 @@
+import Atomics
 import Foundation
-import Synchronization
 
 /// Sound on its way from the network, which brings it in fits and starts, to
 /// a loudspeaker, which has to have it without a gap.
@@ -21,9 +21,9 @@ public final class RDPSoundBuffer: @unchecked Sendable {
 
     private let samples: RDPSampleQueue
     /// Where the sound that was written last began, after a silence there.
-    private let beginning = Atomic<Int>(0)
+    private let beginning = ManagedAtomic<Int>(0)
     /// How long the last piece was.
-    private let pieceLength = Atomic<Int>(0)
+    private let pieceLength = ManagedAtomic<Int>(0)
 
     // In seconds.
     private static let firstMargin = 0.040

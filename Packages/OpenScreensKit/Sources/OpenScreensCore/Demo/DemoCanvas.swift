@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import RFBProtocol
-import Synchronization
+import os
 
 /// The picture of the demo computer: drawn in points from its top left
 /// corner, and kept in pixels the way a session is sent them, which is blue,
@@ -17,7 +17,7 @@ final class DemoCanvas {
     /// They draw one after the other. Of three or more pictures drawn at the
     /// same time, Core Graphics now and then leaves a part of a shape in
     /// another one, as of macOS 27.3.
-    private static let turn = Mutex(())
+    private static let turn = OSAllocatedUnfairLock()
 
     /// In points.
     var bounds: CGRect {
@@ -55,7 +55,7 @@ final class DemoCanvas {
         if let context, let base = context.data {
             context.saveGState()
             context.clip(to: rect)
-            Self.turn.withLock { _ in draw(context) }
+            Self.turn.withLockUnchecked { draw(context) }
             context.restoreGState()
             pixels.reserveCapacity(columns * rows * 4)
             for row in y..<(y + rows) {

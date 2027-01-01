@@ -2,7 +2,7 @@ import Foundation
 import NIOCore
 import NIOEmbedded
 import NIOSSH
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -16,7 +16,7 @@ extension SSHTests {
 
         /// What the stream has asked of its channel so far.
         final class Requests: Sendable {
-            private let counts = Mutex((reads: 0, closes: 0))
+            private let counts = OSAllocatedUnfairLock(initialState: (reads: 0, closes: 0))
 
             var reads: Int { counts.withLock { $0.reads } }
             var closes: Int { counts.withLock { $0.closes } }
@@ -222,7 +222,7 @@ extension SSHTests {
 extension SSHTests.SSHChannelStreamTests {
     /// The reasons a stream's end observer was given, in order.
     final class Recorder: Sendable {
-        private let recorded = Mutex<[SSHChannelStreamError]>([])
+        private let recorded = OSAllocatedUnfairLock<[SSHChannelStreamError]>(initialState: [])
 
         var values: [SSHChannelStreamError] {
             recorded.withLock { $0 }

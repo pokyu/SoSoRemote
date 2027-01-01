@@ -4,7 +4,7 @@ import Foundation
 import Network
 import RFBProtocol
 import RFBTransport
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -216,7 +216,7 @@ final class SlowLink: Sendable {
     private let target: NWEndpoint.Port
     private let delay: DispatchTimeInterval
     private let queue = DispatchQueue(label: "SlowLink")
-    private let connections = Mutex<[NWConnection]>([])
+    private let connections = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
 
     private init(listener: NWListener, port: Int, target: NWEndpoint.Port, delay: DispatchTimeInterval) {
         self.listener = listener

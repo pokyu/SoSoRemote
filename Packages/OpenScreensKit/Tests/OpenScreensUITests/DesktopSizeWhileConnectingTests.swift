@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import RFBProtocol
 import RFBTransport
-import Synchronization
+import os
 import Testing
 import rootshellVNC
 
@@ -14,7 +14,7 @@ import rootshellVNC
     /// Stands in for a session over another protocol. It is up once it is
     /// let, and keeps the sizes it was asked for.
     private nonisolated final class StandInDriver: ForeignSessionDriver {
-        private let asked = Mutex<[CGSize]>([])
+        private let asked = OSAllocatedUnfairLock<[CGSize]>(initialState: [])
         private let begun = AsyncStream.makeStream(of: Void.self)
         private let up = AsyncStream.makeStream(of: Void.self)
 

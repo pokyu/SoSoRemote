@@ -124,6 +124,7 @@ final class SessionWindowProbeView: NSView {
         guard let window else { return }
 
         NSWindow.allowsAutomaticWindowTabbing = true
+        if #unavailable(macOS 15) { window.isRestorable = false }
         window.tabbingIdentifier = SessionWindowTabbing.identifier
         applyWindowSettings()
 
@@ -173,6 +174,7 @@ private struct DisallowWindowTabbingAccessor: NSViewRepresentable {
 private final class DisallowWindowTabbingView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if #unavailable(macOS 15) { window?.isRestorable = false }
         window?.tabbingMode = .disallowed
     }
 }

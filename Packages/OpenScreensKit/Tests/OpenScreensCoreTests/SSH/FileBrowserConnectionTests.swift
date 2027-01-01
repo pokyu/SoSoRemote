@@ -1,7 +1,7 @@
 #if os(macOS)
 
 import Foundation
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 @testable import OpenScreensUI
@@ -269,7 +269,7 @@ extension SSHTests {
         @Test func closingTheWindowIsSoonOverWhateverTheComputerSays() async throws {
             let local = try TemporaryDirectory()
             let picked = try files(["large.mov"], in: local)
-            let isSilent = Mutex(false)
+            let isSilent = OSAllocatedUnfairLock(initialState: false)
             try await SFTPTestServer.run(script: { request in
                 isSilent.withLock { isSilent in
                     if case .write = request { isSilent = true }
@@ -332,7 +332,7 @@ extension SSHTests {
         /// A server that hangs up before it was any use is not called again
         /// until the user says so, and then it is.
         @Test func aConnectionThatNeverWorkedIsLeftToTryAgain() async throws {
-            let answers = Mutex(false)
+            let answers = OSAllocatedUnfairLock(initialState: false)
             try await SFTPTestServer.run(script: { request in
                 guard case .opendir = request, !answers.withLock({ $0 }) else { return .serve }
                 return .ignore

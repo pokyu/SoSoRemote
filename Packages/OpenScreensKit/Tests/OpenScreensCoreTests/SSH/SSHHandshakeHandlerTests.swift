@@ -3,7 +3,7 @@ import Foundation
 import NIOCore
 import NIOEmbedded
 import NIOSSH
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -18,7 +18,7 @@ extension SSHTests {
     struct SSHHandshakeHandlerTests {
         /// Counts how often something happened, from whatever thread.
         final class Counter: Sendable {
-            private let count = Mutex(0)
+            private let count = OSAllocatedUnfairLock(initialState: 0)
 
             var value: Int {
                 count.withLock { $0 }

@@ -26,7 +26,11 @@ struct PreviewStoreTests {
         #expect(CGImageSourceGetType(source) as String? == UTType.heic.identifier)
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
         #expect(properties?[kCGImagePropertyDPIWidth as String] as? Int == 216)
-        var readings = [(kCGImageSourceDecodeToSDR, Float(1))]
+        var readings: [(CFString, Float)] = []
+        if #available(macOS 15, *) {
+            // Only the gain-map format contains an explicit SDR base.
+            readings.append((kCGImageSourceDecodeToSDR, 1))
+        }
         #if !targetEnvironment(simulator)
         // A simulator reads any such file as black when it is asked for HDR.
         readings.append((kCGImageSourceDecodeToHDR, Float(3.1)))
@@ -49,6 +53,26 @@ struct PreviewStoreTests {
         #expect(png.type == .png)
         #expect(png.name.hasSuffix(".png"))
         #expect(png.data.starts(with: [137, 80, 78, 71]))
+    }
+
+    @Test func sonomaHDRScreenshotPreservesResolutionAndHighlights() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let color = try #require(CIColor(red: 3, green: 3, blue: 3, alpha: 1, colorSpace: space))
+        let image = CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360))
+        let data = try #require(ScreenshotEncoder.pqScreenshot(image, dpi: 144))
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.heic.identifier)
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+        #expect(properties?[kCGImagePropertyDPIWidth as String] as? Int == 144)
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, [
+            kCGImageSourceDecodeRequest: kCGImageSourceDecodeToHDR, kCGImageSourceShouldAllowFloat: true
+        ] as CFDictionary))
+        #expect(decoded.width == 640)
+        #expect(decoded.height == 360)
+        #expect(decoded.bitsPerComponent >= 10)
+        #if !targetEnvironment(simulator)
+        #expect(abs(HDRDesktopImage.peakComponent(of: CIImage(cgImage: decoded)) - 3) < 0.1)
+        #endif
     }
 
     /// A folder of the test's own, removed by the caller.
@@ -124,7 +148,11 @@ struct PreviewStoreTests {
             let preview = try #require(reader.image(for: id))
             #expect(preview.width == 960)
             #expect(preview.height == 540)
-            #expect(preview.contentHeadroom > 3)
+            if #available(macOS 15, *) {
+                #expect(preview.contentHeadroom > 3)
+            } else {
+                #expect(HDRDesktopImage.peakComponent(of: CIImage(cgImage: preview)) > 3)
+            }
             let image = CIImage(cgImage: preview)
             for (x, level) in [(240, Float(1)), (720, Float(3.1))] {
                 var pixel = SIMD4<Float>()

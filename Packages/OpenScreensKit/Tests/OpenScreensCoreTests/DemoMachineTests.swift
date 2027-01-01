@@ -3,7 +3,7 @@ import ImageIO
 import Foundation
 import RDP
 import RFBProtocol
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -44,7 +44,7 @@ import Testing
     /// new one, and either may be first.
     @Test func itIsHiddenOnlyByWhoeverItIsShownTo() async {
         let machine = DemoMachine()
-        let told = Mutex(0)
+        let told = OSAllocatedUnfairLock(initialState: 0)
         let old = await machine.show {}
         let new = await machine.show { told.withLock { $0 += 1 } }
         await machine.hide(old)
@@ -245,7 +245,7 @@ import Testing
 
     /// What is drawn at the same time gets mixed up, see ``DemoCanvas``.
     @Test func onlyOneDrawsAtATime() async {
-        let drawing = Mutex(0)
+        let drawing = OSAllocatedUnfairLock(initialState: 0)
         await withTaskGroup(of: Bool.self) { group in
             for _ in 0..<6 {
                 group.addTask {
@@ -278,8 +278,8 @@ import Testing
 
     /// Notes down what is played, and hears what it is told to.
     private final class Devices: RDPSoundPlayer, RDPMicrophone {
-        let played = Mutex<[(format: RDPSoundFormat, time: UInt16, sound: Data)]>([])
-        let deliver = Mutex<(@Sendable (Data) -> Void)?>(nil)
+        let played = OSAllocatedUnfairLock<[(format: RDPSoundFormat, time: UInt16, sound: Data)]>(initialState: [])
+        let deliver = OSAllocatedUnfairLock<(@Sendable (Data) -> Void)?>(initialState: nil)
         let answer: Bool
 
         init(mayRecord: Bool = true) { answer = mayRecord }

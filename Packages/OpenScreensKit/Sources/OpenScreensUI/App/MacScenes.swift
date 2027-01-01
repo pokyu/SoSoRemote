@@ -58,7 +58,7 @@ public struct OpenScreensScenes: Scene {
         .defaultSize(width: DirectoryClient.internetOnly ? 1120 : 980, height: 680)
         // Always start with the library on screen, whichever windows were
         // open when the app last quit.
-        .defaultLaunchBehavior(.presented)
+        .showLibraryOnLaunch()
         .commands {
             if !DirectoryClient.internetOnly { LibraryCommands(model: model) }
         }
@@ -78,7 +78,7 @@ public struct OpenScreensScenes: Scene {
                 .environment(model)
         }
         .defaultSize(width: 1280, height: 800)
-        .restorationBehavior(.disabled)
+        .excludeFromRestoration()
         .commands {
             SessionCommands(model: model)
         }
@@ -93,7 +93,7 @@ public struct OpenScreensScenes: Scene {
             }
         }
         .defaultSize(width: 720, height: 520)
-        .restorationBehavior(.disabled)
+        .excludeFromRestoration()
 
         Settings {
             SettingsView()
@@ -127,6 +127,40 @@ public struct OpenScreensScenes: Scene {
             openWindow(id: WindowID.library)
         case nil:
             break
+        }
+    }
+}
+
+// SceneBuilder supports a single availability branch but no if/else. Use
+// its public availability wrappers to keep the same window ID on either OS.
+// On Sonoma the first scene is the default window and AppKit opts transient
+// windows out of restoration when they attach.
+private extension Scene {
+    func showLibraryOnLaunch() -> some Scene {
+        let scene = if #available(macOS 15, *) {
+            SceneBuilder.buildLimitedAvailability(defaultLaunchBehavior(.presented))
+        } else {
+            SceneBuilder.buildLimitedAvailability(self)
+        }
+        return SceneBuilder.buildOptional(scene)
+    }
+
+    func excludeFromRestoration() -> some Scene {
+        let scene = if #available(macOS 15, *) {
+            SceneBuilder.buildLimitedAvailability(restorationBehavior(.disabled))
+        } else {
+            SceneBuilder.buildLimitedAvailability(self)
+        }
+        return SceneBuilder.buildOptional(scene)
+    }
+}
+
+private extension View {
+    @ViewBuilder func sessionToolbarVisibility(always: Bool) -> some View {
+        if #available(macOS 15, *) {
+            windowToolbarFullScreenVisibility(always ? .visible : .onHover)
+        } else {
+            self
         }
     }
 }
@@ -214,8 +248,7 @@ struct SessionWindow: View {
             // In full screen the remote screen gets all of it: the title and
             // toolbar come back with the menu bar when the pointer goes to
             // the top, unless they are to stay.
-            .windowToolbarFullScreenVisibility(
-                model.settings.alwaysShowsToolbarInFullScreen ? .visible : .onHover)
+            .sessionToolbarVisibility(always: model.settings.alwaysShowsToolbarInFullScreen)
             .focusedSceneValue(\.activeSession, session)
             .keepsDisplayAwake(session.isConnected && model.settings.keepsDisplayAwake)
             .frame(minWidth: 480, minHeight: 320)

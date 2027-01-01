@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import NIOCore
-import Synchronization
+import os
 
 // MARK: - Transfers
 
@@ -622,10 +622,10 @@ private final class RequestWindow: Sendable {
         var waiting: [CheckedContinuation<Void, Never>] = []
     }
 
-    private let state: Mutex<State>
+    private let state: OSAllocatedUnfairLock<State>
 
     init(size: Int) {
-        state = Mutex(State(free: size))
+        state = OSAllocatedUnfairLock(initialState: State(free: size))
     }
 
     /// Makes a request once there is room for it.
@@ -670,7 +670,7 @@ private final class FolderProgress: Sendable {
 
     private let total: Int64
     private let report: SFTPProgressHandler?
-    private let state = Mutex(State())
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     init(total: Int64, report: SFTPProgressHandler?) {
         self.total = total

@@ -1,6 +1,6 @@
 import Foundation
 import Security
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -35,7 +35,7 @@ final class FakeKeychain: KeychainItems {
         var log: [String] = []
     }
 
-    private let state = Mutex(State())
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     // MARK: Arranging
 
@@ -103,9 +103,11 @@ final class FakeKeychain: KeychainItems {
         return state.broken[query.keychain]?[call]
     }
 
+    // These three synchronous fake keychain calls consume or return Core Foundation
+    // objects. No reference to the protected state escapes their critical sections.
     func copyMatching(_ query: [CFString: Any]) -> (status: OSStatus, result: CFTypeRef?) {
         let parsed = Query(query)
-        return state.withLock { state in
+        return state.withLockUnchecked { state in
             if let status = begin(.copyMatching, parsed, in: &state) { return (status, nil) }
             let stored = state.items[parsed.keychain]?[parsed.service] ?? [:]
             if let account = parsed.account {
@@ -120,7 +122,7 @@ final class FakeKeychain: KeychainItems {
 
     func add(_ attributes: [CFString: Any]) -> OSStatus {
         let parsed = Query(attributes)
-        return state.withLock { state in
+        return state.withLockUnchecked { state in
             if let status = begin(.add, parsed, in: &state) { return status }
             guard let account = parsed.account, let data = attributes[kSecValueData] as? Data else {
                 return errSecParam
@@ -138,7 +140,7 @@ final class FakeKeychain: KeychainItems {
 
     func update(_ query: [CFString: Any], to attributes: [CFString: Any]) -> OSStatus {
         let parsed = Query(query)
-        return state.withLock { state in
+        return state.withLockUnchecked { state in
             if let status = begin(.update, parsed, in: &state) { return status }
             guard let account = parsed.account, let data = attributes[kSecValueData] as? Data else {
                 return errSecParam

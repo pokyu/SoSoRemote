@@ -19,7 +19,7 @@ if let root = ProcessInfo.processInfo.environment["RELAY_CHECKOUTS"] {
         dependencies.append(.package(path: root + "/" + name))
     }
 }
-let package = Package(name: "RelayCheck", platforms: [.macOS(.v15)],
+let package = Package(name: "RelayCheck", platforms: [.macOS(.v14)],
     dependencies: dependencies,
     targets: [.executableTarget(name: "RelayCheck", dependencies: [
         .product(name: "RFBProtocol", package: "rootshell-vnc"),

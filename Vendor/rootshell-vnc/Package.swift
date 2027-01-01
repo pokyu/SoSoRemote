@@ -7,7 +7,7 @@ let package = Package(
     defaultLocalization: "en",
     platforms: [
         .iOS(.v18),
-        .macOS(.v15),
+        .macOS(.v14),
     ],
     products: [
         .library(name: "rootshellVNC", targets: ["rootshellVNC"]),

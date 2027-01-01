@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import os
 
 /// A server's host key, reduced to what a trust decision needs: its algorithm
 /// and its SHA-256 fingerprint.
@@ -133,12 +133,12 @@ public final class KnownHostsStore: Sendable {
 
     /// Serialises every read-modify-write of a known hosts file in this
     /// process, whichever instance performs it.
-    private static let fileLock = Mutex(())
+    private static let fileLock = OSAllocatedUnfairLock()
 
     private let fileURL: URL?
     private let subject: Subject
     /// The entries of a store that has no file.
-    private let memory = Mutex(Document())
+    private let memory = OSAllocatedUnfairLock(initialState: Document())
 
     /// Creates a store backed by a JSON file. Pass `nil` for a store that
     /// lives in memory, for tests and previews.
@@ -287,18 +287,19 @@ public final class KnownHostsStore: Sendable {
         return { $0.port == port && SSHHostName.normalized($0.host) == host }
     }
 
-    private func read<Result>(_ body: (Document) -> Result) throws(Unreadable) -> Result {
+    private func read<Result: Sendable>(_ body: @Sendable (Document) -> Result) throws(Unreadable) -> Result {
         guard let fileURL else {
             return memory.withLock { body($0) }
         }
-        let document = try Self.fileLock.withLock { [subject] _ throws(Unreadable) in
-            try Self.load(fileURL, subject)
+        // Keep the typed read failure across the lock's untyped rethrows API.
+        let document = Self.fileLock.withLock { [subject] in
+            Swift.Result { () throws(Unreadable) in try Self.load(fileURL, subject) }
         }
-        return body(document)
+        return body(try document.get())
     }
 
     /// Changes what is on record, and writes it back if that changed it.
-    private func update<Result>(_ change: (inout Document) -> Result) throws -> Result {
+    private func update<Result: Sendable>(_ change: @Sendable (inout Document) -> Result) throws -> Result {
         guard let fileURL else {
             return memory.withLock { change(&$0) }
         }

@@ -2,7 +2,7 @@
 
 import Foundation
 import Network
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -385,8 +385,8 @@ final class LoopbackServer: Sendable {
     private let listener: NWListener
     private let behavior: Behavior
     private let queue = DispatchQueue(label: "LoopbackServer")
-    private let connections = Mutex<[NWConnection]>([])
-    private let sentByteCount = Mutex(0)
+    private let connections = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
+    private let sentByteCount = OSAllocatedUnfairLock(initialState: 0)
 
     private init(listener: NWListener, port: Int, behavior: Behavior) {
         self.listener = listener
@@ -565,7 +565,7 @@ final class LoopbackServer: Sendable {
 
 /// Collects values from callbacks that may run on any thread.
 final class Recorder<Value: Sendable>: Sendable {
-    private let recorded = Mutex<[Value]>([])
+    private let recorded = OSAllocatedUnfairLock<[Value]>(initialState: [])
 
     var values: [Value] {
         recorded.withLock { $0 }

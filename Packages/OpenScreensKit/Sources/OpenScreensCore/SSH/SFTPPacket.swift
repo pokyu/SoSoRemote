@@ -53,7 +53,10 @@ struct SFTPNameEntry: Equatable, Sendable {
     /// know the entry by: asking for it finds nothing, or finds something
     /// else.
     var filename: String? {
-        String(validating: name, as: UTF8.self)
+        // Round-trip the original bytes to reject repaired UTF-8 and
+        // preserve a leading U+FEFF on macOS 14.
+        let decoded = String(decoding: name, as: UTF8.self)
+        return decoded.utf8.elementsEqual(name) ? decoded : nil
     }
 }
 

@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -73,7 +73,7 @@ final class ChildProcess: Sendable {
     let processIdentifier: pid_t
     /// The exit status once the child has been reaped. A process can only be
     /// waited for once, so the answer is kept.
-    private let reapedStatus = Mutex<Int32?>(nil)
+    private let reapedStatus = OSAllocatedUnfairLock<Int32?>(initialState: nil)
 
     /// Starts `executable` with no standard input.
     /// - Parameter output: A file descriptor for the child's standard output

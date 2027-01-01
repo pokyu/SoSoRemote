@@ -1,7 +1,7 @@
 import CoreGraphics
 import Observation
 import OpenScreensCore
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensUI
 
@@ -30,7 +30,7 @@ struct SessionZoomTests {
     @Test func panningAZoomedPictureLeavesTheMenuAsItIs() throws {
         let session = try session()
         session.viewport.magnify(by: 3, around: CGPoint(x: 320, y: 200))
-        let news = Mutex(0)
+        let news = OSAllocatedUnfairLock(initialState: 0)
         withObservationTracking {
             _ = ScalingMenuItems(session: session).body
         } onChange: {

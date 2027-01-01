@@ -21,6 +21,7 @@ while IFS= read -r -d '' binary; do
         }
     fi
 done < <(find "$app" -type f -print0)
+python3 scripts/check-mac-deployment.py "$app"
 python3 scripts/check-internet-entitlements.py "$app"
 plutil -replace CFBundleDisplayName -string 'SoSoRemote Internet' "$info"
 plutil -replace SUEnableAutomaticChecks -bool NO "$info"

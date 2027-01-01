@@ -62,7 +62,9 @@ final class HDRVideoPresenter {
         // The drawable already holds what the display is to show, with 1.0 at
         // desktop white. macOS, told what the picture was mastered for, maps
         // it once more, and white came out at half of the white around it.
-        layer.toneMapMode = .never
+        if #available(macOS 15, *) {
+            layer.toneMapMode = .never
+        }
         #endif
     }
 

@@ -64,11 +64,15 @@ struct ComputerArtwork: View {
         let preview = showsPreview ? previews.image(for: computer.id) : nil
         Color.clear.overlay {
             if let preview {
-                Image(decorative: preview, scale: 1)
+                let image = Image(decorative: preview, scale: 1)
                     .resizable()
                     .interpolation(.high)
-                    .allowedDynamicRange(preview.contentHeadroom > 1 ? .high : nil)
-                    .aspectRatio(contentMode: .fill)
+                if #available(macOS 15, *) {
+                    image.allowedDynamicRange(preview.contentHeadroom > 1 ? .high : nil)
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    image.aspectRatio(contentMode: .fill)
+                }
             } else {
                 placeholder
             }

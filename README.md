@@ -8,7 +8,7 @@
 
 [Mac 快速开始](docs/双Mac互联网部署.txt) · [自用签名和覆盖升级](docs/自用签名.md) · [iPhone 和 iPad 安装](真机安装说明.md) · [移动端操作指南](真机安装说明.md#操作远程桌面) · [功能对照与验收](docs/安装即用体验.md) · [服务管理](docs/互联网版服务管理.txt)
 
-测试包里的 Mac 安装镜像兼容 Intel 和 Apple 芯片。iPhone 和 iPad 可用 Apple 芯片 Mac 上的模拟器体验包，真机安装需自己的 Apple 开发签名。[当前验收进度](docs/交付进度.md)
+从 1.14.2 起，Mac 互联网版要求 macOS 14 Sonoma 或更高版本。Intel 和 Apple 芯片使用同一份安装包。iPhone 和 iPad 可用 Apple 芯片 Mac 上的模拟器体验包，真机安装需自己的 Apple 开发签名。[当前验收进度](docs/交付进度.md)
 
 下方演示使用早期版本。
 

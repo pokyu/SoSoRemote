@@ -248,6 +248,9 @@ extension SSHTests {
                 == "dätä 日本.bin")
             #expect(entry(Array("plain".utf8)).filename == "plain")
             #expect(entry([]).filename == "")
+            let marked = "\u{FEFF}file"
+            #expect(entry(Array(marked.utf8)).filename == marked)
+            #expect(entry(Array("a\u{FFFD}b".utf8)).filename == "a\u{FFFD}b")
             // A lone continuation byte, a sequence cut short, a surrogate
             // spelled out in UTF-8, and a byte no UTF-8 has.
             for bytes: [UInt8] in [[0x80], [0x61, 0xC3], [0xED, 0xA0, 0x80], [0xFF], [0xC0, 0xAF]] {

@@ -845,13 +845,22 @@ private struct EmptyLibraryView: View {
         // needs from becoming the least height of the split view: on the
         // Mac, a split view taller than its window is centred in it, which
         // puts the top of the sidebar out of sight.
-        ScrollView {
-            message
-                .padding(32)
-                .frame(maxWidth: .infinity)
+        if #available(macOS 15, *) {
+            ScrollView { paddedMessage }
+                .defaultScrollAnchor(.center, for: .alignment)
+                .scrollBounceBehavior(.basedOnSize)
+        } else {
+            // Centre content that fits, but keep the top reachable initially
+            // in short windows where Sonoma only supports one scroll anchor.
+            GeometryReader { bounds in
+                ScrollView { paddedMessage.frame(minHeight: bounds.size.height) }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
         }
-        .defaultScrollAnchor(.center, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var paddedMessage: some View {
+        message.padding(32).frame(maxWidth: .infinity)
     }
 
     private var message: some View {

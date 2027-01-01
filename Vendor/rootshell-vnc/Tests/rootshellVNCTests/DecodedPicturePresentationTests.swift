@@ -84,7 +84,9 @@ final class DecodedPicturePresentationTests: XCTestCase {
             // What is in the drawable is for the display as it is. The
             // system maps it once more when it is let to, and white with it.
             XCTAssertNil(metal.edrMetadata)
-            XCTAssertEqual(metal.toneMapMode, .never)
+            if #available(macOS 15, *) {
+                XCTAssertEqual(metal.toneMapMode, .never)
+            }
             #endif
         }
         renderer.setScreenSize(width: 64, height: 96)

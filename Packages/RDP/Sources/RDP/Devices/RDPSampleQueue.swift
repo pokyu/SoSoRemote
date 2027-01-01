@@ -1,4 +1,4 @@
-import Synchronization
+import Atomics
 
 /// Samples of sound on their way from one thread to another. Neither waits
 /// for the other, and neither takes memory for it: it is what a thread that
@@ -11,8 +11,8 @@ public final class RDPSampleQueue: @unchecked Sendable {
 
     private let samples: UnsafeMutableBufferPointer<Sample>
     /// How many have been written and taken since it was made.
-    private let written = Atomic<Int>(0)
-    private let taken = Atomic<Int>(0)
+    private let written = ManagedAtomic<Int>(0)
+    private let taken = ManagedAtomic<Int>(0)
 
     /// - Parameter room: How many may wait, at the least.
     public init(room: Int) {

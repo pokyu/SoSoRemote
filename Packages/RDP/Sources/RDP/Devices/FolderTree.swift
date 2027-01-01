@@ -155,7 +155,11 @@ struct FolderTree: Sendable {
         let place = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: attrreference_t.self) }
         let start = 4 + Int(place.attr_dataoffset)
         guard buffer.indices.contains(start) else { return nil }
-        return String(validating: buffer[start...].prefix { $0 != 0 }, as: UTF8.self)
+        // Preserve a leading U+FEFF in the actual name. Foundation's
+        // String(bytes:encoding:) can consume it as a byte-order mark.
+        let bytes = buffer[start...].prefix { $0 != 0 }
+        let decoded = String(decoding: bytes, as: UTF8.self)
+        return decoded.utf8.elementsEqual(bytes) ? decoded : nil
     }
     #elseif canImport(Darwin)
     /// What a file is really called. An iPhone's disk finds it by letters

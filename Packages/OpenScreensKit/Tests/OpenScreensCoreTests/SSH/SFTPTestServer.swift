@@ -5,7 +5,7 @@ import Foundation
 import NIOCore
 import NIOPosix
 import NIOSSH
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -239,7 +239,7 @@ extension SFTPTestServer {
             var lastHandle: UInt32 = 0
         }
 
-        fileprivate let state = Mutex(State())
+        fileprivate let state = OSAllocatedUnfairLock(initialState: State())
 
         /// How many entries one reply to a listing carries, as OpenSSH sends
         /// them: a hundred at a time.
@@ -595,7 +595,7 @@ extension SFTPTestServer {
         }
 
         private func serve(_ request: SFTPPacket, context: ChannelHandlerContext, after delay: Duration?) {
-            let reply = volume.state.withLock { $0.serve(request, extensions: extensions) }
+            let reply = volume.state.withLock { [extensions] in $0.serve(request, extensions: extensions) }
             guard let reply else { return }
             guard let delay else {
                 send(reply, context: context)
@@ -617,7 +617,7 @@ extension SFTPTestServer {
 
 /// Counts from callbacks that may run on any thread.
 final class Tally: Sendable {
-    private let count = Mutex(0)
+    private let count = OSAllocatedUnfairLock(initialState: 0)
 
     /// The number of times ``next()`` has been called.
     var value: Int {

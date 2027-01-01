@@ -18,6 +18,9 @@ enum HDRDesktopImage {
                             height: max(1, image.extent.height.rounded()))
         guard let linear = context.createCGImage(image, from: bounds, format: .RGBAh, colorSpace: linearP3)
         else { return nil }
+        // Sonoma can retain the extended linear pixels, but has no API for
+        // attaching explicit content headroom to a CGImage.
+        guard #available(macOS 15, *) else { return linear }
         let headroom: Float
         if #available(macOS 26, *) {
             headroom = linear.calculatedContentHeadroom
@@ -203,14 +206,30 @@ public enum ScreenshotEncoder {
                 kCGImagePropertyDPIWidth as String: dpi, kCGImagePropertyDPIHeight as String: dpi
             ])
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-            if let data = HDRDesktopImage.context.heifRepresentation(
-                of: base, format: .RGBA8, colorSpace: p3,
-                options: [.hdrImage: hdr, .hdrGainMapAsRGB: true, quality: 0.98]) {
+            let data: Data?
+            if #available(macOS 15, *) {
+                data = HDRDesktopImage.context.heifRepresentation(
+                    of: base, format: .RGBA8, colorSpace: p3,
+                    options: [.hdrImage: hdr, .hdrGainMapAsRGB: true, quality: 0.98])
+            } else {
+                data = pqScreenshot(hdr, dpi: dpi)
+            }
+            if let data {
                 return File(data: data, type: .heic, name: fileName(for: computerName, type: .heic))
             }
         }
         guard let data = pngData(image, scale: scale) else { return nil }
         return File(data: data, type: .png, name: fileName(for: computerName))
+    }
+
+    // Sonoma doesn't offer the gain-map encoder. Use the same 10-bit PQ
+    // representation as the on-disk HDR preview, at the original resolution.
+    static func pqScreenshot(_ image: CIImage, dpi: Double) -> Data? {
+        guard let pq = CGColorSpace(name: CGColorSpace.displayP3_PQ) else { return nil }
+        let tagged = image.settingProperties([
+            kCGImagePropertyDPIWidth as String: dpi, kCGImagePropertyDPIHeight as String: dpi
+        ])
+        return try? HDRDesktopImage.context.heif10Representation(of: tagged, colorSpace: pq, options: [:])
     }
 
     /// PNG data for an image, tagged with the pixel density it was captured at

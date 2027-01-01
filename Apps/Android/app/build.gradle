@@ -7,8 +7,8 @@ android {
         applicationId 'dev.pokyu.sosoremote'
         minSdk 29
         targetSdk 36
-        versionCode 35
-        versionName '1.14.1'
+        versionCode 36
+        versionName '1.14.2'
     }
     buildTypes {
         // Local, installable test distribution without a debugger or transport logs.

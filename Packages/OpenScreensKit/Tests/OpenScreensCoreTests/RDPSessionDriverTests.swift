@@ -1,7 +1,7 @@
 import Foundation
 import RFBProtocol
 import RFBTransport
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -11,7 +11,7 @@ import Testing
     /// Whoever asks for a session can change their mind before it has begun
     /// to start.
     @Test func aSessionStoppedBeforeItStartsDoesNotConnect() async {
-        let dials = Mutex(0)
+        let dials = OSAllocatedUnfairLock(initialState: 0)
         let context = ForeignSessionContext(
             host: "windows-pc", port: 3389, username: "someone", password: "secret",
             pixelFormat: .bgra8888, certificateValidationHandler: nil,
@@ -23,7 +23,7 @@ import Testing
             context: context, options: RDPSessionOptions(clientName: "Test", keyboardLayout: 0x0409))
         await driver.stop()
 
-        let events = Mutex<[SessionEvent]>([])
+        let events = OSAllocatedUnfairLock<[SessionEvent]>(initialState: [])
         await #expect(throws: VNCProtocolError.connectionClosed) {
             try await driver.start { event in events.withLock { $0.append(event) } }
         }

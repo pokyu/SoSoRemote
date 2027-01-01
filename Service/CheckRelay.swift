@@ -2,11 +2,11 @@ import CryptoKit
 import Foundation
 import Security
 import Network
-import Synchronization
+import os
 
 private final class CountingSecrets: SecretStorage {
     private let backing = InMemorySecretStorage()
-    private let reads = Mutex(0)
+    private let reads = OSAllocatedUnfairLock(initialState: 0)
     var count: Int { reads.withLock { $0 } }
     func data(account: String) throws -> Data? {
         reads.withLock { $0 += 1 }

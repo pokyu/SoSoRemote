@@ -41,32 +41,32 @@ public struct SettingsView: View {
     public var body: some View {
         #if os(macOS)
         TabView(selection: $pane) {
-            Tab("General", systemImage: "gearshape", value: Pane.general) {
-                GeneralSettingsPane()
-            }
-            Tab("Connections", systemImage: "slider.horizontal.3", value: Pane.connections) {
-                DefaultConnectionPane()
-            }
-            Tab("Shortcuts", systemImage: "command", value: Pane.shortcuts) {
-                ShortcutsSettingsPane()
-            }
-            Tab("Tailscale", systemImage: "point.3.connected.trianglepath.dotted", value: Pane.tailscale) {
-                TailscaleSettingsPane()
-            }
-            Tab("SSH Keys", systemImage: "key", value: Pane.sshKeys) {
-                SSHKeysSettingsPane()
-            }
-            Tab("Privacy", systemImage: "hand.raised", value: Pane.privacy) {
-                PrivacySettingsPane()
-            }
+            GeneralSettingsPane()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(Pane.general)
+            DefaultConnectionPane()
+                .tabItem { Label("Connections", systemImage: "slider.horizontal.3") }
+                .tag(Pane.connections)
+            ShortcutsSettingsPane()
+                .tabItem { Label("Shortcuts", systemImage: "command") }
+                .tag(Pane.shortcuts)
+            TailscaleSettingsPane()
+                .tabItem { Label("Tailscale", systemImage: "point.3.connected.trianglepath.dotted") }
+                .tag(Pane.tailscale)
+            SSHKeysSettingsPane()
+                .tabItem { Label("SSH Keys", systemImage: "key") }
+                .tag(Pane.sshKeys)
+            PrivacySettingsPane()
+                .tabItem { Label("Privacy", systemImage: "hand.raised") }
+                .tag(Pane.privacy)
             if model.updates.canUpdate {
-                Tab("Updates", systemImage: "arrow.down.circle", value: Pane.updates) {
-                    UpdatesSettingsPane()
-                }
+                UpdatesSettingsPane()
+                    .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                    .tag(Pane.updates)
             }
-            Tab("About", systemImage: "info.circle", value: Pane.about) {
-                AboutPane()
-            }
+            AboutPane()
+                .tabItem { Label("About", systemImage: "info.circle") }
+                .tag(Pane.about)
         }
         .scenePadding()
         .frame(width: 620, height: 560)

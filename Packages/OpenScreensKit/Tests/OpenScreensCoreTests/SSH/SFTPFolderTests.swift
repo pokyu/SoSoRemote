@@ -1,7 +1,7 @@
 #if os(macOS)
 
 import Foundation
-import Synchronization
+import os
 import Testing
 @testable import OpenScreensCore
 
@@ -16,7 +16,7 @@ extension SSHTests {
         /// never gets there.
         private final class Gathering: Sendable {
             private let count: Int
-            private let waiting = Mutex<[UInt32]>([])
+            private let waiting = OSAllocatedUnfairLock<[UInt32]>(initialState: [])
 
             init(_ count: Int) {
                 self.count = count
@@ -168,7 +168,7 @@ extension SSHTests {
         /// more what a server says that has no number for "too many".
         private final class FewHandles: Sendable {
             private let limit: Int
-            private let open = Mutex((now: 0, most: 0))
+            private let open = OSAllocatedUnfairLock(initialState: (now: 0, most: 0))
 
             init(_ limit: Int) {
                 self.limit = limit
@@ -274,7 +274,7 @@ extension SSHTests {
         /// wait for the files beside it, which are given up on.
         @Test func aFileThatCannotBeReadEndsTheCopyOfItsFolder() async throws {
             let reads = Tally()
-            let refusal = Mutex<UInt32?>(nil)
+            let refusal = OSAllocatedUnfairLock<UInt32?>(initialState: nil)
             try await SFTPTestServer.run(script: { request in
                 switch request {
                 case .open(let id, "/file 13.txt", _, _):

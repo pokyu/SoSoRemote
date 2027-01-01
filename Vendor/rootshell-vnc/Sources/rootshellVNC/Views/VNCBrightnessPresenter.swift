@@ -6,7 +6,7 @@ import QuartzCore
 
 /// Runtime gate for the modern per-layer EDR APIs. Keep every reference to
 /// iOS/macOS 26 symbols inside the guarded helpers so the package remains safe
-/// to load on its iOS 18 / macOS 15 deployment targets.
+/// to load on its iOS 18 / macOS 14 deployment targets.
 enum VNCBrightnessCapability {
     static var isEDRPresentationAvailable: Bool {
         #if os(visionOS)
@@ -266,10 +266,12 @@ final class VNCBrightnessPresenter {
         } else if let name = extendedColorSpace.name {
             IOSurfaceSetValue(surface, kIOSurfaceColorSpace, name)
         }
-        IOSurfaceSetValue(
-            surface,
-            kIOSurfaceContentHeadroom,
-            NSNumber(value: headroom))
+        if #available(macOS 15, *) {
+            IOSurfaceSetValue(
+                surface,
+                kIOSurfaceContentHeadroom,
+                NSNumber(value: headroom))
+        }
     }
 
     private func ioSurface(for pixelBuffer: CVPixelBuffer) -> IOSurfaceRef? {

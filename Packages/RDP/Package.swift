@@ -12,7 +12,7 @@ let package = Package(
     name: "RDP",
     platforms: [
         .iOS(.v18),
-        .macOS(.v15),
+        .macOS(.v14),
     ],
     products: [
         .library(name: "RDP", targets: ["RDP"]),
@@ -23,6 +23,8 @@ let package = Package(
         .executable(name: "rdp-probe", targets: ["rdp-probe"]),
     ],
     dependencies: [
+        // The audio callbacks use lock-free counters, including on macOS 14.
+        .package(url: "https://github.com/apple/swift-atomics.git", from: "1.2.0"),
         // Hashes and HMAC for NTLM and CredSSP. CryptoKit on Apple's systems.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
         // TLS, which RDP starts in the middle of a connection, over whatever
@@ -34,6 +36,7 @@ let package = Package(
         .target(
             name: "RDP",
             dependencies: [
+                .product(name: "Atomics", package: "swift-atomics"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOEmbedded", package: "swift-nio"),
