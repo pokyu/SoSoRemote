@@ -4,8 +4,8 @@
 // Copy Config/Signing.example.xcconfig to Config/Signing.xcconfig and fill in
 // your own team to build for a device or to archive.
 
-MARKETING_VERSION = 1.14.0
-CURRENT_PROJECT_VERSION = 30
+MARKETING_VERSION = 1.14.1
+CURRENT_PROJECT_VERSION = 31
 
 OPENSCREENS_BUNDLE_ID = dev.pokyu.sosoremote
 // Mac launches the Internet library by default. Dedicated builds override the ID.

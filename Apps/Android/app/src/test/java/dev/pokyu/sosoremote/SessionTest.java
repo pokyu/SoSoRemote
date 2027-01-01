@@ -27,6 +27,58 @@ public final class SessionTest {
     private static TouchPolicy.Touch drag(int rev, long frame) {
         return new TouchPolicy.Touch(0.25f,0.31f,0.9f,0.46f,230,rev,frame);
     }
+    @Test public void androidMayTemporarilyRemoveTheForegroundWindowDuringRotation() {
+        var window = new TouchPolicy.WindowTarget();
+        window.focused(80, "com.android.deskclock");
+        assertEquals(80, window.current(1000, -1));
+        window.removed(80, 1020);
+        assertEquals(-1, window.current(1025, 1000));
+        window.added(69, 1030);
+        assertEquals(-1, window.current(1030, 1000));
+        window.added(80, 1040);
+        assertEquals(-1, window.current(1040, -1)); // no rotation yet
+        assertEquals(80, window.current(1080, 1050));
+        assertEquals(80, window.current(8100, 1050));
+        window.removed(80, 8100);
+        window.focused(69, "com.android.systemui");
+        window.added(80, 8200);
+        assertEquals(-1, window.current(8201, 8100)); // sensitive intervening state
+        window.focused(80, "com.android.deskclock");
+        window.removed(80, 9000);
+        window.added(80, 11800);
+        assertEquals(-1, window.current(11810, 11800)); // late reuse
+        window.focused(80, "com.android.deskclock");
+        window.removed(80, 12000);
+        window.added(80, 12005);
+        assertEquals(-1, window.current(12006, 7400)); // unrelated rotation
+        window.clear();
+        assertEquals(-1, window.current(12006, 12000));
+    }
+
+    @Test public void rotationRecoversOnlyWhenTheSameWindowIsSafeAgain() {
+        int start = TouchPolicy.windowRevision(0, true, true);
+        TouchPolicy gate = new TouchPolicy();
+        gate.reset(start);
+        gate.delivered(1, start, 900);
+        // A transient overlay can be present during the last rotation callback.
+        int blocked = TouchPolicy.windowRevision(start, false, true);
+        assertFalse(TouchPolicy.acceptsInput(blocked));
+        gate.reset(blocked);
+        assertFalse(gate.allowed(drag(start, 1), 955));
+        assertEquals(blocked, TouchPolicy.windowRevision(blocked, false, false));
+        int recovered = TouchPolicy.windowRevision(blocked, true, false);
+        assertTrue(TouchPolicy.acceptsInput(recovered));
+        assertNotEquals(start, recovered);
+        gate.reset(recovered);
+        assertFalse(gate.allowed(drag(start, 1), 1020));
+        assertFalse(gate.allowed(drag(recovered, 1), 1020));
+        gate.delivered(2, recovered, 1040);
+        assertTrue(gate.allowed(drag(recovered, 2), 1100));
+        assertEquals(recovered, TouchPolicy.windowRevision(recovered, true, false));
+        assertFalse(TouchPolicy.acceptsInput(TouchPolicy.windowRevision(recovered, false, false)));
+        assertNotEquals(recovered, TouchPolicy.windowRevision(recovered, true, true));
+        assertEquals(1, TouchPolicy.windowRevision(TouchPolicy.VIEW_ONLY - 1, true, true));
+    }
     @Test public void touchNeedsVisibleRecentFrameOfCurrentWindow() throws Exception {
         TouchPolicy gate = new TouchPolicy();
         gate.reset(1);

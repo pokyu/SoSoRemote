@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.Display;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.os.PowerManager;
@@ -21,7 +22,7 @@ import android.view.accessibility.AccessibilityEvent;
 public final class TouchAccess extends AccessibilityService {
     private static TouchAccess instance;
     private ShareService session;
-    private int target = -1;
+    private final TouchPolicy.WindowTarget target = new TouchPolicy.WindowTarget();
     private boolean dispatching;
 
     static boolean enabled() { return instance != null; }
@@ -41,7 +42,7 @@ public final class TouchAccess extends AccessibilityService {
             AccessibilityServiceInfo info = service.getServiceInfo();
             if (info == null || (info.getCapabilities() & AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) == 0)
                 return false;
-            service.target = -1;
+            service.target.clear();
             info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             service.setServiceInfo(info);
             service.session = owner;
@@ -52,7 +53,7 @@ public final class TouchAccess extends AccessibilityService {
         TouchAccess service = instance;
         if (service == null || service.session != owner) return;
         service.session = null;
-        service.target = -1;
+        service.target.clear();
         try {
             AccessibilityServiceInfo info = service.getServiceInfo();
             if (info == null) return;
@@ -64,21 +65,25 @@ public final class TouchAccess extends AccessibilityService {
         if (session == null || instance != this) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             CharSequence app = event.getPackageName();
-            target = TouchPolicy.sensitive(app == null ? null : app.toString()) ? -1 : event.getWindowId();
+            target.focused(event.getWindowId(),app == null ? null : app.toString());
         } else if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             int changes = event.getWindowChanges();
             if ((changes & (AccessibilityEvent.WINDOWS_CHANGE_ADDED | AccessibilityEvent.WINDOWS_CHANGE_REMOVED |
                     AccessibilityEvent.WINDOWS_CHANGE_BOUNDS | AccessibilityEvent.WINDOWS_CHANGE_ACTIVE |
                     AccessibilityEvent.WINDOWS_CHANGE_FOCUSED | AccessibilityEvent.WINDOWS_CHANGE_LAYER |
                     AccessibilityEvent.WINDOWS_CHANGE_PIP)) == 0) return;
-            if (event.getWindowId() == target && (changes & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0) target = -1;
+            long now = SystemClock.elapsedRealtime();
+            if ((changes & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0) target.removed(event.getWindowId(),now);
+            else if ((changes & AccessibilityEvent.WINDOWS_CHANGE_ADDED) != 0) target.added(event.getWindowId(),now);
         } else return;
         session.windowChanged();
     }
 
     static boolean allowed(ShareService owner, Rect content) {
         TouchAccess service = instance;
-        if (service == null || service.session != owner || service.target < 0 || content.isEmpty()) return false;
+        if (service == null || service.session != owner || content.isEmpty()) return false;
+        int current = service.target.current(SystemClock.elapsedRealtime(),owner.lastRotationAt());
+        if (current < 0) return false;
         try {
             Rect bounds = new Rect();
             int count = 0;
@@ -86,7 +91,7 @@ public final class TouchAccess extends AccessibilityService {
                 if (Build.VERSION.SDK_INT >= 33 && window.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
                 window.getBoundsInScreen(bounds);
                 if (!Rect.intersects(content,bounds)) continue;
-                if (++count != 1 || window.getId() != service.target ||
+                if (++count != 1 || window.getId() != current ||
                         window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION ||
                         !window.isActive() || !window.isFocused() || window.isInPictureInPictureMode() ||
                         !bounds.contains(content)) return false;
@@ -102,7 +107,7 @@ public final class TouchAccess extends AccessibilityService {
     private void disconnected() {
         if (instance != this) return;
         session = null;
-        target = -1;
+        target.clear();
         instance = null;
         ((SoSoRemote)getApplication()).controlLost();
     }
@@ -134,7 +139,7 @@ public final class TouchAccess extends AccessibilityService {
         };
         try { service.dispatching = service.dispatchGesture(gesture,callback,null); }
         catch (RuntimeException failure) {
-            service.target = -1;
+            service.target.clear();
             ((SoSoRemote)service.getApplication()).controlLost();
         }
     }

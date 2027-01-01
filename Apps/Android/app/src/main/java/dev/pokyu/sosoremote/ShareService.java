@@ -68,7 +68,8 @@ public final class ShareService extends Service {
     private ScreenFrames.Pixels reference;
     private long lastSent;
     private final Runnable replaceSurface = this::bindSurface;
-    private long rebindAfter;
+    private long rebindAfter, rotationAt = -1;
+    long lastRotationAt() { return rotationAt; }
     private volatile boolean pathReady;
     private long startBy;
 
@@ -208,6 +209,10 @@ public final class ShareService extends Service {
             // A 180-degree flip can move the navigation bar without a
             // configuration or capture-size callback. Recheck stable insets too.
             refreshDisplay(false);
+            // The final rotation callback may observe a transition window.
+            // Android need not notify us when that overlay finishes animating.
+            if (!stopped && visible && app.controls(ShareService.this) &&
+                    SystemClock.elapsedRealtime() >= rebindAfter) updateWindow(false);
             if (!stopped) main.postDelayed(this,1000);
         }
     };
@@ -243,7 +248,9 @@ public final class ShareService extends Service {
             // Invalidate input immediately but skip transitional full images,
             // which otherwise queue in front of the first usable picture.
             long settle = app.control ? ROTATION_SETTLE_MS : (app.direct ? 150 : 480);
-            rebindAfter = SystemClock.elapsedRealtime() + settle;
+            long now = SystemClock.elapsedRealtime();
+            if (rotation != previousRotation) rotationAt = now;
+            rebindAfter = now + settle;
         }
         return turned || !previous.equals(content);
     }
@@ -336,14 +343,17 @@ public final class ShareService extends Service {
             sendLatest();
         });
     }
-    void windowChanged() {
+    void windowChanged() { updateWindow(true); }
+
+    private void updateWindow(boolean event) {
         if (stopped) return;
-        int version = (revision & (TouchPolicy.VIEW_ONLY-1)) + 1;
         boolean ready = app != null && app.controls(this) && visible &&
                 sourceWidth == originalWidth && sourceHeight == originalHeight && TouchAccess.allowed(this,content);
-        revision = ready ? version : version | TouchPolicy.VIEW_ONLY;
-        touches.reset(revision);
-        if (app != null) app.networkEvent("New window " + version + " interactive " + ready);
+        int next = TouchPolicy.windowRevision(revision,ready,event);
+        if (next == revision) return;
+        revision = next;
+        touches.reset(next);
+        if (app != null) app.networkEvent("New window " + (next & (TouchPolicy.VIEW_ONLY - 1)) + " interactive " + ready);
         // Coalesce the group of window events during an app transition.
         // Keep the existing MediaProjection and change only its output.
         if (worker != null && socket != null && visible) scheduleSurface(90);

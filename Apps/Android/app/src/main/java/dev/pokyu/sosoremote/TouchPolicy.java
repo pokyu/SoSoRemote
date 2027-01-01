@@ -17,6 +17,54 @@ final class TouchPolicy {
     static boolean acceptsInput(int revision) {
         return revision > 0 && (revision & VIEW_ONLY) == 0;
     }
+    // A real window event always invalidates the frames. A later safety check
+    // only needs a new surface when the window has gained or lost eligibility.
+    static int windowRevision(int previous, boolean ready, boolean event) {
+        if (!event && previous != 0 && acceptsInput(previous) == ready) return previous;
+        int next = (previous & (VIEW_ONLY - 1)) + 1;
+        if (next == VIEW_ONLY) next = 1;
+        return ready ? next : next | VIEW_ONLY;
+    }
+
+    // Some devices report removal and immediate re-addition of the very same
+    // window on rotation, without another window-state event. Only remember its
+    // numeric id. Any new foreground state, including a sensitive one, wins.
+    static final class WindowTarget {
+        private static final long TRANSITION_MS = 1500;
+        private int target = -1, candidate = -1;
+        private long removedAt;
+        private boolean returned;
+
+        void clear() { target = candidate = -1; returned = false; }
+        void focused(int id, String application) {
+            clear();
+            if (id >= 0 && !sensitive(application)) target = id;
+        }
+        void removed(int id, long now) {
+            if (id < 0) return;
+            if (id == candidate) clear();
+            if (id != target) return;
+            candidate = target;
+            target = -1;
+            removedAt = now;
+            returned = false;
+        }
+        void added(int id, long now) {
+            if (candidate >= 0 && id == candidate && now >= removedAt && now - removedAt <= TRANSITION_MS)
+                returned = true;
+        }
+        int current(long now, long rotationAt) {
+            if (candidate >= 0 && (now < removedAt || now - removedAt > TRANSITION_MS)) clear();
+            if (returned && rotationAt >= 0 && rotationAt <= now &&
+                    Math.abs(removedAt - rotationAt) <= TRANSITION_MS) {
+                target = candidate;
+                candidate = -1;
+                returned = false;
+            }
+            return target;
+        }
+    }
+
     private final Map<Long, Long> frames = new LinkedHashMap<>();
     private int revision;
     private long lastInput = -1;
