@@ -145,8 +145,11 @@ grep -q 'PASS Android controller and view-only' "$ctl/result" || fail client
 python3 -I - "$gateway/host.log" <<'PY'
 import sys, pathlib
 sessions=pathlib.Path(sys.argv[1]).read_text().split("Authenticated\n")[1:]
-assert len(sessions)==2, "Expected control, then view-only"
-control, viewing = sessions
+assert len(sessions)==4, "Expected fresh sessions after background and display sleep"
+control, resumed, viewing, awake = sessions
+assert resumed.count("Event down 0 ")==resumed.count("Event up 0 ")==1
+assert "Text units " not in resumed and "Event keyDown " not in resumed
+assert "Event " not in awake, "View-only wake sent input"
 for data in sessions:
     assert "Desktop balanced relay" in data
     assert "video 1 size" in data or "compact " in data
@@ -160,5 +163,5 @@ assert control.count("Event keyDown ") == 6
 assert control.count("Event down 0 ") == control.count("Event up 0 ") == 4
 assert control.count("Event down 1 ") == control.count("Event up 1 ") == 1
 assert "Event drag " in control and "Event scroll " in control
-print("PASS: authenticated desktop, pointer, mouse, scroll, key release, composition, pause/resume and view-only")
+print("PASS: authenticated desktop, pointer, mouse, scroll, key release, composition, pause/resume, background, display sleep and view-only")
 PY

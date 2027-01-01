@@ -52,6 +52,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
     private AlertDialog dialog;
     private UUID requested;
     private SoSoRemote.State last;
+    private int category;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -225,6 +226,7 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
         return entry;
     }
     private void showLogin(boolean register) {
+        category=0;
         registering = register;
         String previous = user == null ? "" : user.getText().toString();
         editingLogin = true;
@@ -396,6 +398,31 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             message.setPadding(dp(14),dp(12),dp(14),dp(12));
             message.setOnClickListener(v->{ app.notice = null; app.connect(); refresh(); });
         }
+        LinearLayout filter=add(page,stack(true),16);
+        filter.setPadding(dp(4),dp(4),dp(4),dp(4));
+        filter.setBackground(fill(soft,18));
+        String[] titles={"全部","电脑","手机与平板"};
+        for (int i=0;i<titles.length;i++) {
+            final int index=i;
+            boolean selected=category==index;
+            Button item=action(titles[i],selected ? card : Color.TRANSPARENT,
+                    selected ? accent : muted,()->{
+                if (category==index) return;
+                category=index;
+                currentScroll=null;
+                refresh();
+            });
+            item.setSelected(selected);
+            item.setPadding(dp(3),dp(5),dp(3),dp(5));
+            item.setTextSize(14);
+            filter.addView(item,new LinearLayout.LayoutParams(0,WRAP,i==2 ? 1.5f : 1f));
+        }
+        if (category!=2) computers();
+        if (category!=1) phones();
+        add(page,text("优先公网直连，双方可见公网地址。直连不可用时自动改用加密中继。",13,muted,false),18);
+    }
+
+    private void computers() {
         String caption = switch (app.roster) {
             case CURRENT -> app.computers.isEmpty() ? "电脑" : "电脑  "+app.computers.size();
             case LOADING -> "电脑  ·  正在查找…";
@@ -408,6 +435,9 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             add(guide,text("连接你的 Mac",18,primary,true),0);
             add(guide,text("在 Mac 上登录同一账号，点「启用远控」。本机作为控制端无需录屏或点按权限。",15,muted,false),9);
         }
+    }
+
+    private void phones() {
         add(page,text(app.ready ? "手机与平板  "+app.phones.size() : "手机与平板  ·  正在连接…",15,muted,true),22);
         for (SoSoRemote.Peer p : app.phones) {
             LinearLayout box = add(page,panel(),11);
@@ -439,7 +469,6 @@ public final class MainActivity extends Activity implements SoSoRemote.Observer 
             add(guide,text("协助另一台手机或平板",18,primary,true),0);
             add(guide,text("对方打开 SoSoRemote 并登录同一账号后，会出现在这里。操作 Android 需机主同意，iPhone 和 iPad 支持观看。",15,muted,false),10);
         }
-        add(page,text("优先公网直连，双方可见公网地址。直连不可用时自动改用加密中继。",13,muted,false),18);
     }
 
     private void session() {

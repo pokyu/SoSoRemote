@@ -75,6 +75,32 @@ public final class DesktopCheck extends Instrumentation {
         waitForIdleSync();
         return screen;
     }
+    private void interruptDesktop(Activity screen,boolean sleep) {
+        if (sleep) {
+            if (!getTargetContext().getPackageName().equals("dev.pokyu.sosoremote.lab"))
+                throw new AssertionError("Only for the ephemeral fixture");
+            command("input keyevent KEYCODE_SLEEP");
+        } else if (!main(()->screen.moveTaskToBack(true))) throw new AssertionError("Background failed");
+        for (int i=0;i<80 && main(screen::hasWindowFocus);i++) SystemClock.sleep(100);
+        SystemClock.sleep(1200);
+        if (main(screen::isFinishing) || main(screen::isDestroyed))
+            throw new AssertionError("Desktop discarded on interruption");
+        if (sleep) {
+            if (screen.getSystemService(android.os.PowerManager.class).isInteractive())
+                throw new AssertionError("Display not asleep");
+            command("input keyevent KEYCODE_WAKEUP");
+        }
+        screen.getSystemService(android.app.ActivityManager.class).getAppTasks().get(0).moveToFront();
+        await(screen,"继续连接");
+        if (main(()->visible(screen,"键盘")!=null)) throw new AssertionError("Controls visible before resumption");
+        button(screen,"继续连接");
+        await(screen,"手势");
+    }
+    private void command(String command) {
+        try (var pipe=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                getUiAutomation().executeShellCommand(command))) { while(pipe.read()!=-1) {} }
+        catch (java.io.IOException e) { throw new AssertionError(e); }
+    }
     private void touch(View view,int action,float u,float v) {
         main(()->{
             long now=SystemClock.uptimeMillis();
@@ -154,6 +180,9 @@ public final class DesktopCheck extends Instrumentation {
             if (!submitted) throw new AssertionError("Login not ready");
             await(home,"我的设备");
         }
+        button(home,"手机与平板");
+        if (main(()->visible(home,"进入桌面 Studio Mac")!=null)) throw new AssertionError("Filter");
+        button(home,"电脑");
         Activity screen=open(home,false);
         View desktop=await(screen,"远程桌面，点按操作，双指滚动或缩放");
         tap(desktop,.5f,.01f); // Portrait letterboxing.
@@ -210,6 +239,7 @@ public final class DesktopCheck extends Instrumentation {
         InputConnection beforeFull=compose(desktop);
         button(screen,"全屏");
         invalidated(beforeFull,"entering full screen");
+        await(screen,"键盘");
         SystemClock.sleep(350);
         InputConnection beforeRestore=compose(desktop);
         button(screen,"退出全屏");
@@ -219,6 +249,9 @@ public final class DesktopCheck extends Instrumentation {
         button(screen,"仅观看");
         invalidated(beforePause,"pausing");
         View watching=await(screen,"远程桌面，仅观看");
+        button(screen,"全屏");
+        if (main(()->visible(screen,"键盘")!=null)) throw new AssertionError("Viewer keyboard");
+        button(screen,"退出全屏");
         tap(watching,.58f,.54f);
         mouse(watching,MotionEvent.BUTTON_PRIMARY);
         key(watching,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER);
@@ -243,6 +276,11 @@ public final class DesktopCheck extends Instrumentation {
         invalidated(beforePause,"resuming");
         tap(desktop,.58f,.54f);
         SystemClock.sleep(650);
+        InputConnection stale=compose(desktop);
+        interruptDesktop(screen,false);
+        invalidated(stale,"background");
+        tap(desktop,.58f,.54f);
+        SystemClock.sleep(650);
         button(screen,"结束");
         SystemClock.sleep(1000);
         Activity read=open(home,true);
@@ -254,6 +292,10 @@ public final class DesktopCheck extends Instrumentation {
         key(surface,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER);
         mouse(surface,MotionEvent.BUTTON_PRIMARY);
         SystemClock.sleep(500);
+        interruptDesktop(read,true);
+        tap(await(read,"远程桌面，仅观看"),.5f,.5f);
+        if (main(()->visible(read,"键盘")!=null)) throw new AssertionError("Watch mode lost on wake");
+        SystemClock.sleep(400);
         button(read,"结束");
         await(home,"我的设备");
     }

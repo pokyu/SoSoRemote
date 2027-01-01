@@ -170,6 +170,7 @@ final class DesktopCanvas extends View {
     private void click(DesktopViewport.Point point,int code,long time,float tx,float ty) {
         if (!canInput() || point==null) return;
         keyboard.moveInsertionPoint(this);
+        if (code==0) view.focus(point);
         countClick(code,time,tx,ty);
         input(List.of(DesktopInput.mouse("down",point.x(),point.y(),code,clicks,0),
                 DesktopInput.mouse("up",point.x(),point.y(),code,clicks,0)));
@@ -294,6 +295,7 @@ final class DesktopCanvas extends View {
                 requestFocus();
                 mouseButton=button==MotionEvent.BUTTON_SECONDARY ? 1 : 0;
                 last=pos;
+                if (mouseButton==0) view.focus(pos);
                 countClick(mouseButton,event.getEventTime(),event.getX(),event.getY());
                 pointer("down",pos,mouseButton,clicks,flags);
             }

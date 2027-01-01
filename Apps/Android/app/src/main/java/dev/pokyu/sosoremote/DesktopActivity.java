@@ -39,10 +39,11 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     private TextView status,feedback;
     private Button quality,keyboard;
     private LinearLayout overlay,controls;
-    private Button retry,restore;
+    private Button retry,restore,quickKey;
+    private LinearLayout floating;
     private LinearLayout top;
     private HorizontalScrollView bar;
-    private boolean immersive,viewing;
+    private boolean immersive,viewing,interrupted;
     private boolean started,resumed,done,ime,shown;
     private int serial,choice;
     private String route;
@@ -123,7 +124,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                 var bars=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
                 ime=insets.isVisible(WindowInsets.Type.ime());
-                if (keyboard!=null) keyboard.setText(ime ? "收起" : "键盘");
+                keyboardLabel();
                 return insets;
             });
         } else {
@@ -134,7 +135,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                 boolean visibleIME=layout.getRootView().getHeight()-visible.bottom>dp(100);
                 if (visibleIME!=ime) {
                     ime=visibleIME;
-                    if (keyboard!=null) keyboard.setText(ime ? "收起" : "键盘");
+                    keyboardLabel();
                 }
             });
         }
@@ -170,20 +171,29 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         overlay.setBackgroundColor(0xff05090f);
         overlay.setClickable(true);
         feedback=label("正在连接 Mac…",16,WHITE);
+        feedback.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         feedback.setGravity(Gravity.CENTER);
         feedback.setPadding(0,0,0,dp(12));
         overlay.addView(feedback,MATCH,WRAP);
-        retry=button("重新连接",WHITE,0xff175eca,()->connect(false));
+        retry=button("重新连接",WHITE,0xff175eca,()->{
+            if (!resumed || !hasWindowFocus() || getSystemService(android.app.KeyguardManager.class).isDeviceLocked()) return;
+            interrupted=false;
+            connect(false);
+        });
         retry.setVisibility(View.GONE);
         overlay.addView(retry,WRAP,WRAP);
         stage.addView(overlay,MATCH,MATCH);
 
         restore=button("还原",WHITE,0xc323334b,()->fullscreen(false));
         restore.setContentDescription("退出全屏");
-        restore.setVisibility(View.GONE);
+        floating=group(true);
+        quickKey=button("键盘",WHITE,0xe3175eca,this::keyboard);
+        floating.addView(quickKey,WRAP,WRAP);
+        floating.addView(restore,WRAP,WRAP);
+        floating.setVisibility(View.GONE);
         FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.END|Gravity.BOTTOM);
         corner.setMargins(dp(12),dp(8),dp(12),dp(8));
-        stage.addView(restore,corner);
+        stage.addView(floating,corner);
 
         bar=new HorizontalScrollView(this);
         bar.setHorizontalScrollBarEnabled(false);
@@ -197,6 +207,8 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
 
     private void buildControls() {
         controls.removeAllViews();
+        quickKey.setVisibility(viewing ? View.GONE : View.VISIBLE);
+        restore.setText(viewing ? "仅观看 · 还原" : "还原");
         keyboard=null;
         if (viewing) {
             tool(button("开始操作",WHITE,0xff165bc4,()->switchViewing(false)));
@@ -236,7 +248,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         desktop.release();
         top.setVisibility(value ? View.GONE : View.VISIBLE);
         bar.setVisibility(value ? View.GONE : View.VISIBLE);
-        restore.setVisibility(value ? View.VISIBLE : View.GONE);
+        floating.setVisibility(value ? View.VISIBLE : View.GONE);
         if (Build.VERSION.SDK_INT>=30 && getWindow().getInsetsController()!=null) {
             var system=getWindow().getInsetsController();
             if (value) {
@@ -245,6 +257,12 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
             } else system.show(WindowInsets.Type.systemBars());
         }
         desktop.restartEditor();
+    }
+
+    private void keyboardLabel() {
+        String title=ime ? "收起" : "键盘";
+        if (keyboard!=null) keyboard.setText(title);
+        if (quickKey!=null) quickKey.setText(title);
     }
 
     private void keyboard() {
@@ -278,8 +296,11 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     }
 
     private void connect(boolean legacy) {
-        if (done || !started || target!=app.desktop || !texture.isAvailable()) return;
+        if (done || !started || interrupted || target!=app.desktop || !texture.isAvailable()) return;
         stop();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        bar.setVisibility(View.VISIBLE);
+        quality.setVisibility(View.VISIBLE);
         int current=serial;
         route="连接中";
         status.setText(route);
@@ -330,6 +351,8 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                         return;
                     }
                     if (tryLegacy) { connect(true); return; }
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    retry.setText("重新连接");
                     status.setText("连接已结束");
                     status.setTextColor(0xffffb8bd);
                     feedback.setText(reason);
@@ -383,7 +406,25 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         if (desktop!=null) desktop.focusChanged(false);
         super.onPause();
     }
-    @Override protected void onStop() { started=false; leave(); super.onStop(); }
+    @Override protected void onStop() {
+        started=false;
+        if (!done && !isFinishing()) {
+            // Release the transport, old frames and IME. Keep only the in-memory target.
+            interrupted=true;
+            stop();
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            status.setText("已暂停");
+            status.setTextColor(0xffffd18a);
+            feedback.setText(viewing ? "已隐藏桌面，继续后仅观看" : "已隐藏桌面，继续后可操作");
+            retry.setText("继续连接");
+            retry.setVisibility(View.VISIBLE);
+            overlay.setVisibility(View.VISIBLE);
+            controls.setVisibility(View.INVISIBLE);
+            bar.setVisibility(View.GONE);
+            quality.setVisibility(View.GONE);
+        }
+        super.onStop();
+    }
     @Override protected void onDestroy() { leave(); super.onDestroy(); }
     @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int width,int height) {
         if (started && !done && connection==null) connect(false);
