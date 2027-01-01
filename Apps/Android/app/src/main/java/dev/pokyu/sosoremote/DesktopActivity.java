@@ -352,6 +352,8 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                     }
                     if (tryLegacy) { connect(true); return; }
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    interrupted=true;
+                    quality.setVisibility(View.GONE);
                     retry.setText("重新连接");
                     status.setText("连接已结束");
                     status.setTextColor(0xffffb8bd);
@@ -408,7 +410,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     }
     @Override protected void onStop() {
         started=false;
-        if (!done && !isFinishing()) {
+        if (!done && !interrupted && !isFinishing()) {
             // Release the transport, old frames and IME. Keep only the in-memory target.
             interrupted=true;
             stop();

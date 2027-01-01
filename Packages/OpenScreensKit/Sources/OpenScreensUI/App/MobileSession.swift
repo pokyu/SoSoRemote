@@ -1,3 +1,37 @@
+import Foundation
+
+/// In-memory only. Every suspension invalidates all work, including pending
+/// resolutions and decoder callbacks. Returning to the scene never starts a dial.
+struct MobileDesktopRun {
+    private(set) var token = UUID()
+    private(set) var suspended = false
+    private(set) var ended = false
+    private(set) var rechecking = false
+    let directory: UUID?
+
+    func owns(_ request: UUID, current: UUID?) -> Bool {
+        !ended && !suspended && request == token && directory != nil && current == directory
+    }
+
+    mutating func suspend() {
+        guard !ended, !suspended else { return }
+        suspended = true
+        token = UUID()
+    }
+
+    mutating func retry(active: Bool, unlocked: Bool, current: UUID?) {
+        guard active, unlocked, !ended, directory != nil, current == directory else { return }
+        suspended = false
+        rechecking = true
+        token = UUID()
+    }
+
+    mutating func end() {
+        ended = true
+        token = UUID()
+    }
+}
+
 #if os(iOS)
 import SwiftUI
 import OpenScreensCore
@@ -14,6 +48,7 @@ struct MobileSession: View {
         self.quality = quality
         self.library = library
         _viewing = State(initialValue:target.viewing)
+        _run = State(initialValue:MobileDesktopRun(directory:account.directory?.sessionID))
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -33,20 +68,19 @@ struct MobileSession: View {
     @State private var zoomed = false
     @State private var remoteSize = CGSize.zero
     @State private var effectiveQuality: NativeQuality = .balanced
-    @State private var attempt = 0
+    @State private var run: MobileDesktopRun
     @State private var viewing = false
     @State private var immersive = false
     @State private var help = false
     @State private var details = false
-    @State private var ended = false
     @AppStorage("internet.trackpad") private var trackpad = false
     @AppStorage("internet.hidePad") private var hidePad = false
 
     private var landscape: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && heightClass == .compact
     }
-    private var operating: Bool { ready && !viewing && !ended }
-    private var paused: Bool { phase != .active || help || details || tip != nil || model.isLocked }
+    private var operating: Bool { ready && !viewing && !run.ended && !run.suspended }
+    private var paused: Bool { run.suspended || run.ended || phase != .active || help || details || tip != nil || model.isLocked }
     private var offerKeyboard: Bool { !hardware || keyboardUp }
     private var showKeys: Bool { operating && !immersive && extraKeys }
     private var panelColor: Color { Color(red:0.065,green:0.072,blue:0.092) }
@@ -84,9 +118,16 @@ struct MobileSession: View {
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .statusBarHidden(immersive || landscape)
-        .task(id:attempt) { await connect() }
-        .onChange(of:phase) { if phase == .background { end() } }
-        .onChange(of:model.isLocked) { if model.isLocked { end() } }
+        .overlay {
+            if phase != .active || model.isLocked {
+                panelColor.ignoresSafeArea().overlay {
+                    Image(systemName:"lock.fill").font(.title).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .task(id:run.token) { [token = run.token] in await connect(token) }
+        .onChange(of:phase,initial:true) { if phase == .background { suspend() } }
+        .onChange(of:model.isLocked,initial:true) { if model.isLocked { suspend() } }
         .onChange(of:trackpad) { canvas.setTrackpad(trackpad) }
         .onChange(of:paused) { updateProtection() }
         .sheet(isPresented:$help) { gestures }
@@ -100,13 +141,17 @@ struct MobileSession: View {
         DesktopView(canvas:canvas)
             .frame(maxWidth:.infinity,maxHeight:.infinity)
             .background(.black)
+            .allowsHitTesting(ready && !paused)
+            .accessibilityHidden(!ready || paused)
             .overlay {
-                if let problem {
+                if run.suspended && problem == nil {
+                    resumePanel
+                } else if let problem {
                     ScrollView {
                         VStack(spacing:16) {
                             Image(systemName:"wifi.exclamationmark").font(.largeTitle).foregroundStyle(.secondary)
                             Text(problem).multilineTextAlignment(.center).frame(maxWidth:340)
-                            Button("重新连接") { attempt += 1 }.buttonStyle(.borderedProminent)
+                            Button("重新连接",action:retry).buttonStyle(.borderedProminent)
                         }.frame(maxWidth:.infinity).padding(.top,38).padding()
                     }
                 } else if !ready {
@@ -135,6 +180,39 @@ struct MobileSession: View {
             }
     }
 
+    private var resumePanel: some View {
+        ZStack {
+            LinearGradient(colors:[Color.blue.opacity(0.18),panelColor],startPoint:.topLeading,endPoint:.bottomTrailing)
+            ScrollView {
+                VStack(spacing:14) {
+                    Image(systemName:"display").font(.system(size:32,weight:.medium))
+                        .foregroundStyle(.cyan).frame(width:72,height:72)
+                        .background(.cyan.opacity(0.12),in:RoundedRectangle(cornerRadius:22))
+                    Text("桌面已暂停").font(.title2.bold())
+                    Label(viewing ? "仅观看" : trackpad ? "指针模式" : "直接点按",
+                          systemImage:viewing ? "eye" : trackpad ? "cursorarrow" : "hand.tap")
+                        .font(.subheadline).foregroundStyle(viewing ? Color.orange : Color.mint)
+                    Text("画面和输入已停止。继续时会重新确认这台 Mac 的访问权限。")
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button(action:retry) {
+                        Label("继续连接",systemImage:"play.fill")
+                            .font(.headline).frame(maxWidth:.infinity,minHeight:36)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .accessibilityIdentifier("internet.resume")
+                    Button("返回设备列表") { end(); dismiss() }.frame(minHeight:44)
+                }.frame(maxWidth:340).padding(20).frame(maxWidth:.infinity)
+            }.defaultScrollAnchor(.center, for:.alignment)
+        }
+    }
+
+    private var pauseButton: some View {
+        Button(action:suspend) {
+            Image(systemName:"pause.fill").frame(width:44,height:44)
+                .contentShape(Rectangle())
+        }.accessibilityLabel("暂停连接").accessibilityIdentifier("internet.pause")
+    }
+
     private func header(canFitPad: Bool) -> some View {
         HStack(spacing:7) {
             disconnectButton
@@ -151,6 +229,7 @@ struct MobileSession: View {
             Spacer(minLength:0)
             if ready {
                 if viewing { resumeButton }
+                else { pauseButton }
                 rotateButton
                 tools(canFitPad:canFitPad)
             }
@@ -202,6 +281,7 @@ struct MobileSession: View {
                     keysButton(compact:true)
                 }
                 zoomButton(compact:true)
+                if !viewing { pauseButton }
                 tools(canFitPad:false)
             }.frame(width:52)
         }.frame(width:52).scrollIndicators(.hidden)
@@ -318,6 +398,10 @@ struct MobileSession: View {
                 }
             }
             Divider()
+            if viewing {
+                Button("暂停连接",systemImage:"pause.fill",action:suspend)
+                    .accessibilityIdentifier("internet.pause")
+            }
             Button("连接信息",systemImage:"info.circle") { details = true }
             Button("手势与键盘",systemImage:"questionmark.circle") { help = true }
         } label: {
@@ -387,27 +471,64 @@ struct MobileSession: View {
         updateProtection()
     }
 
-    private func end() {
-        ended = true
+    private func clearDesktop() {
         ready = false
         inputSession = UUID()
+        canvas.hardwareChanged = nil
+        canvas.zoomChanged = nil
+        canvas.keyboardChanged = nil
+        canvas.frameSizeChanged = nil
+        canvas.setViewing(true)
         canvas.stop()
+        keyboardUp = false
+        hardware = false
+        zoomed = false
+        remoteSize = .zero
+        immersive = false
+        tip = nil
+        help = false
+        details = false
     }
 
-    private func connect() async {
-        guard let login = account.login, let epoch = account.directory?.sessionID, !ended else { return }
+    private func suspend() {
+        guard !run.ended, !run.suspended else { return }
+        run.suspend()
+        clearDesktop()
+    }
+
+    private func retry() {
+        run.retry(active:phase == .active,unlocked:!model.isLocked,current:account.directory?.sessionID)
+    }
+
+    private func end() {
+        run.end()
+        clearDesktop()
+    }
+
+    private func connect(_ token: UUID) async {
+        func current() -> Bool {
+            run.owns(token,current:account.directory?.sessionID) &&
+                !model.isLocked && !Task.isCancelled
+        }
+        guard current(), phase != .background, let login = account.login else { return }
         problem = nil
         ready = false
         status = "正在确认设备…"
         let id = UUID()
-        account.accountSessions.register(id,host:device.id) { end(); dismiss() }
+        account.accountSessions.register(id,host:device.id) {
+            guard run.token == token else { return }
+            end()
+            dismiss()
+        }
         defer { account.accountSessions.unregister(id) }
         var last: DirectoryClient.Publication?
         for round in 0...1 {
             do {
-                if attempt > 0 || round > 0 { await account.refresh(force:true) }
-                guard !ended, !model.isLocked, !Task.isCancelled, account.directory?.sessionID == epoch else { return }
-                guard let target = await account.resolve(device,relay:true) else {
+                if run.rechecking || round > 0 { await account.refresh(force:true) }
+                guard current() else { return }
+                let destination = await account.resolve(device,relay:true)
+                guard current() else { return }
+                guard let target = destination else {
                     problem = account.message ?? "无法连接，请检查被控 Mac 的网络和远控设置。"
                     return
                 }
@@ -420,13 +541,15 @@ struct MobileSession: View {
                                                               quality:effectiveQuality)
                 defer {
                     desktop.close()
-                    canvas.hardwareChanged = nil
-                    canvas.zoomChanged = nil
-                    canvas.keyboardChanged = nil
-                    canvas.frameSizeChanged = nil
-                    canvas.stop()
+                    if run.token == token {
+                        canvas.hardwareChanged = nil
+                        canvas.zoomChanged = nil
+                        canvas.keyboardChanged = nil
+                        canvas.frameSizeChanged = nil
+                        canvas.stop()
+                    }
                 }
-                guard !Task.isCancelled, !ended, !model.isLocked, account.directory?.sessionID == epoch else { return }
+                guard current() else { return }
                 inputSession = UUID()
                 keyboardUp = false
                 if automaticKeys { automaticKeys = false; extraKeys = false }
@@ -456,7 +579,7 @@ struct MobileSession: View {
                 }
                 defer { deadline.cancel() }
                 try await withTaskCancellationHandler {
-                    while !Task.isCancelled && !ended {
+                    while current() {
                         let frame = try await desktop.nextMedia()
                         let image: CIImage
                         if frame.video {
@@ -464,7 +587,7 @@ struct MobileSession: View {
                             image = CIImage(cvPixelBuffer:surface.buffer)
                         } else if let jpeg = CIImage(data:frame.data) { image = jpeg }
                         else { throw URLError(.cannotDecodeContentData) }
-                        guard !Task.isCancelled, !ended, !model.isLocked, account.directory?.sessionID == epoch else { return }
+                        guard current() else { return }
                         canvas.display(image)
                         if !ready {
                             deadline.cancel()
@@ -472,12 +595,13 @@ struct MobileSession: View {
                             ready = true
                         }
                         let path = await desktop.usingDirectPath ? "公网直连" : "加密中继"
+                        guard current() else { return }
                         if status != path { status = path }
                     }
                 } onCancel: { desktop.close() }
                 return
             } catch {
-                guard !Task.isCancelled, !ended, account.directory?.sessionID == epoch else { return }
+                guard current() else { return }
                 let displayed = ready
                 ready = false
                 immersive = false
@@ -487,6 +611,7 @@ struct MobileSession: View {
                 if round == 0 && displayed && phase == .active && DesktopRecovery.canRetry(error) {
                     status = "网络中断，正在重新连接…"
                     do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                    guard current() else { return }
                     guard phase == .active else { problem = "连接已暂停，请重新连接。"; return }
                     continue
                 }

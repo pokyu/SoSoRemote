@@ -193,6 +193,10 @@ private struct DesktopNotice: View {
         remote.window.minSize = NSSize(width:550,height:330)
         remote.window.title = target.name
         remote.installControls()
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(remote, selector:#selector(interruptSession(_:)),
+                                                              name:name, object:nil)
+        }
         remote.window.center()
         remote.start(initial:target.publication)
         remote.window.makeKeyAndOrderFront(nil)
@@ -210,6 +214,17 @@ private struct DesktopNotice: View {
         accessory.view = stack
         stack.setFrameSize(stack.fittingSize)
         window.addTitlebarAccessoryViewController(accessory)
+    }
+    @objc private func interruptSession(_ notification: Notification) {
+        guard task != nil else { return }
+        task?.cancel()
+        task = nil
+        canvas.discardComposition()
+        channel?.close()
+        channel = nil
+        resetCanvas()
+        show("桌面已暂停，重新连接后" + (viewing ? "仅观看" : "可继续操作"), failed:true)
+        window.subtitle = "已暂停"
     }
     @objc private func disconnect() { window.close() }
     @objc private func toggleViewing() {
@@ -277,6 +292,7 @@ private struct DesktopNotice: View {
         resetCanvas()
         show("正在连接 " + target.name + "…")
         task = Task {
+            defer { if !Task.isCancelled { task = nil } }
             var previous: DirectoryClient.Publication?
             for attempt in 0...1 {
                 do {
@@ -308,7 +324,10 @@ private struct DesktopNotice: View {
     private func run(_ client:DirectoryClient,publication:DirectoryClient.Publication,session:DirectorySession) async throws {
         let quality = library.quality(hostID)
         let connection = try await NativeDesktop.connect(client,host:publication,session:session,quality:quality)
-        defer { connection.close(); channel = nil }
+        defer {
+            connection.close()
+            if channel === connection { channel = nil }
+        }
         try Task.checkCancellation()
         channel = connection
         let queue = canvas.inputs
@@ -364,12 +383,17 @@ private struct DesktopNotice: View {
             if let image = canvas.frameImage { Lab.measureFirstText(canvas, image) }
             #endif
             let route = await connection.usingDirectPath ? "公网直连" : "加密中继"
+            try Task.checkCancellation()
             let subtitle = route + " · " + codec + " · " + canvas.resolution
             if window.subtitle != subtitle { window.subtitle = subtitle }
         }
     }
-    func windowDidResignKey(_ notification: Notification) { canvas.emit(.init(.release)) }
+    func windowDidResignKey(_ notification: Notification) {
+        canvas.discardComposition()
+        canvas.emit(.init(.release))
+    }
     func windowWillClose(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         library.previews[hostID] = nil
         task?.cancel()
         channel?.close()

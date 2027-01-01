@@ -58,9 +58,9 @@ struct MobileInternet: View {
             }
         }
         #endif
+        // The desktop cover owns suspension. Keep its device and viewing mode
+        // across backgrounding, but never across a new directory login.
         .onChange(of:account.directory?.sessionID) { selected = nil }
-        .onChange(of:model.isLocked) { if model.isLocked { selected = nil } }
-        .onChange(of:phase) { if phase == .background { selected = nil } }
     }
 
 }

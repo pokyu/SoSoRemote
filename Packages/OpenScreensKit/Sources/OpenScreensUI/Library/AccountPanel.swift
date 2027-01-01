@@ -74,6 +74,7 @@ final class DeviceAccount {
     #if os(macOS)
     private let heartbeat = MacPublicationHeartbeat()
     @ObservationIgnored private var pendingPublication: UUID?
+    @ObservationIgnored private var sleeping = false
     private var acceptsTickets = false
     private func refreshPublication() async {
         if busy { pendingPublication = directory?.sessionID }
@@ -109,12 +110,16 @@ final class DeviceAccount {
     }
 
     private func wokeUp() async {
+        sleeping = false
         guard let id = directory?.sessionID else { return }
+        startPresence()
+        recheckHostAccess()
         updateHostPower()
         for delay in [0,2,5] {
             if delay > 0 { try? await Task.sleep(for:.seconds(delay)) }
             guard directory?.sessionID == id else { return }
-            if busy { continue }
+            if sleeping { return }
+            if busy { pendingPublication = id; continue }
             await refresh(force:true)
             if !statusUnconfirmed && (!publishing || inbox != nil) { return }
         }
@@ -161,7 +166,7 @@ final class DeviceAccount {
 
     private func beginRelay(_ grant: DirectoryClient.AcceptedConnection, client: DirectoryClient, session: DirectorySession) {
         recheckHostAccess()
-        guard relayEnabled, publishing, relayController == nil, login?.session.deviceID == grant.hostID else { return }
+        guard !sleeping, relayEnabled, publishing, relayController == nil, login?.session.deviceID == grant.hostID else { return }
         // End local phone viewing before a remote desktop starts capturing
         // this Mac. Do not depend on SwiftUI updating a hidden library first.
         accountSessions.endPhoneAssistance()
@@ -190,7 +195,7 @@ final class DeviceAccount {
     }
 
     private func updateInbox(enabled: Bool, client: DirectoryClient, session: DirectorySession) {
-        guard enabled else {
+        guard enabled && !sleeping else {
             inbox?.cancel()
             inbox = nil
             return
@@ -421,13 +426,17 @@ final class DeviceAccount {
             let center = NSWorkspace.shared.notificationCenter
             _ = center.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.sleeping = true
+                    self?.heartbeat.stop()
                     self?.inbox?.cancel()
                     self?.inbox = nil
                     self?.stopRelay()
                 }
             }
-            _ = center.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
-                Task { @MainActor in await self?.wokeUp() }
+            for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+                _ = center.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in
+                    Task { @MainActor in await self?.wokeUp() }
+                }
             }
             // DeviceAccount owns presence even with the library window closed.
             for notification in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
@@ -787,6 +796,9 @@ final class DeviceAccount {
     }
 
     func refresh(force: Bool = false) async {
+        #if os(macOS)
+        guard !sleeping else { return }
+        #endif
         guard let login, !busy, force || Date().timeIntervalSince(lastSync ?? .distantPast) >= 14 else { return }
         busy = true
         defer { busy = false }

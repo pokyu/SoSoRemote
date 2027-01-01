@@ -32,6 +32,13 @@ struct HostSetup: View {
 
 struct NativeAccess: View {
     let account: DeviceAccount
+    private static func hasExternalScreen() -> Bool {
+        NSScreen.screens.contains { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayIsBuiltin(id.uint32Value) == 0
+        }
+    }
+    @State private var external = NativeAccess.hasExternalScreen()
     @State private var screen = CGPreflightScreenCaptureAccess()
     @State private var input = AXIsProcessTrusted()
     @State private var askedScreen = false
@@ -148,9 +155,14 @@ struct NativeAccess: View {
                 } else if !installed {
                     Text("请先从「应用程序」打开，以便设置登录项。").foregroundStyle(.secondary)
                 }
-                Text("合盖前请接好电源、外接屏幕和键鼠，确认合盖后外屏仍显示桌面。手动睡眠后需先唤醒 Mac。")
+                Label(external ? "已检测到外接显示器" : "未检测到外屏，笔记本建议开盖使用",
+                      systemImage:external ? "display" : "laptopcomputer")
+                Text("合盖前请接好电源、外屏和键鼠，确认合盖后外屏仍显示桌面。整机睡眠期间无法连接，唤醒后自动恢复在线检查。锁屏仍需系统解锁。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)) { _ in
+            external = Self.hasExternalScreen()
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in check() }
         .task {
