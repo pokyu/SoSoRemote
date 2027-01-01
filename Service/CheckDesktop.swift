@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import RFBProtocol
 import RFBTransport
@@ -84,6 +85,84 @@ func checkTruncation(_ read: Task<Data, Error>, _ connection: RelayDesktopConnec
 }
 
 import CoreGraphics
+
+// Feed a generated moving patch into the actual desktop pump. An Intel Mac
+// with no HEVC encoder can still use H.264 or a compact JPEG.
+func checkAdaptiveDesktop(_ sender: SecureRelay, _ remote: NativeDesktop) async throws {
+    let watchdog = Task {
+        try await Task.sleep(for: .seconds(30))
+        remote.close()
+    }
+    defer { watchdog.cancel() }
+    let width = 1920, height = 1080
+    let context = CIContext()
+    let decoder = DesktopVideoDecoder()
+    let flow = DesktopFlow()
+    var hello = DesktopInput.control("compact1")
+    let capabilities = DesktopVideoDecoder.capabilities
+    hello.videoCodecs = capabilities
+    try await remote.send(hello)
+    let offer = try await JSONDecoder().decode(DesktopInput.self, from: sender.read())
+    let negotiated = await flow.consume(offer)
+    precondition(negotiated && offer.videoCodecs == capabilities)
+    struct Receipt: Decodable {
+        let frameControl: String
+        let frameID: UInt64
+        let arrival: Double
+    }
+    let (frames, feed) = AsyncStream<DesktopCapture>.makeStream()
+    let streaming = Task { try await flow.pump(frames, over: DesktopPath(sender)) }
+    defer { feed.finish(); streaming.cancel() }
+    var formats = Set<String>()
+    for i in 0..<6 {
+        var buffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [:] as [String:Int]]
+        let rc = CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                                     options as CFDictionary, &buffer)
+        guard rc == 0, let buffer else { throw URLError(.cannotDecodeContentData) }
+        let x = 100 + i * 240
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let patch = CIImage(color: .white).cropped(to: CGRect(x: x, y: 80, width: 100, height: 100))
+        context.render(patch.composited(over: CIImage(color: .black)).cropped(to: rect), to: buffer)
+        let started = ProcessInfo.processInfo.systemUptime
+        feed.yield(DesktopCapture(surface: DesktopSurface(buffer)))
+        let frame = try await remote.nextMedia()
+        let image: CIImage
+        if frame.video {
+            guard let tag = frame.data.first, tag == 1 || tag == 2, capabilities & Int(tag) != 0 else {
+                throw URLError(.badServerResponse)
+            }
+            let surface = try await decoder.decode(frame.data)
+            image = CIImage(cvPixelBuffer: surface.buffer)
+            formats.insert(tag == 2 ? "HEVC" : "H.264")
+        } else {
+            guard let jpeg = CIImage(data: frame.data) else { throw URLError(.cannotDecodeContentData) }
+            image = jpeg
+            formats.insert("JPEG")
+        }
+        precondition(image.extent == rect)
+        func sample(_ x: Int) -> UInt8 {
+            var rgba = SIMD4<UInt8>()
+            context.render(image, toBitmap: &rgba, rowBytes: 4,
+                           bounds: CGRect(x: x, y: 130, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            return rgba.x
+        }
+        precondition(sample(x + 50) > 190 && sample(i == 0 ? 20 : x - 190) < 50)
+        let response = try await sender.read()
+        let ack = try JSONDecoder().decode(DesktopInput.self, from: response)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: response)
+        precondition(ack.kind == .release && receipt.frameControl == "ack1" && receipt.frameID == UInt64(i + 1))
+        // Both endpoints of this isolated test use the same monotonic clock.
+        precondition(receipt.arrival >= started && receipt.arrival <= ProcessInfo.processInfo.systemUptime)
+        let consumed = await flow.consume(ack)
+        precondition(consumed)
+    }
+    feed.finish()
+    try await streaming.value
+    let mode = formats == ["JPEG"] ? "JPEG fallback only" : "negotiated video"
+    print("Desktop relay, six moving 1080p frames and ACKs passed,", mode, "offered mask", capabilities, "received", formats.sorted())
+}
 
 func checkLoopback(client: DirectoryClient, trust: RelayTrust, mac: DirectorySession,
                    phone: DirectorySession, host: DirectoryClient.Publication) async throws {

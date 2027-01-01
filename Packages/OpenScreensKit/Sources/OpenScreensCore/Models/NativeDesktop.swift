@@ -440,6 +440,7 @@ public final class NativeDesktop: Sendable {
         let input = try await JSONDecoder().decode(DesktopInput.self, from: host.read())
         precondition(input.kind == .down && input.x == 0.4 && input.y == 0.7)
         print("Native encrypted multi-record frame and pointer passed")
+        try await checkAdaptiveDesktop(host, remote)
         try await checkDesktop(host,viewer)
         withExtendedLifetime(remote) {}
     }

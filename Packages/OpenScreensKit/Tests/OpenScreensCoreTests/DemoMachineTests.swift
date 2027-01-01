@@ -201,22 +201,27 @@ import Testing
     @Test func whatIsSentAddsUpToTheWholeDesktop() async throws {
         let machine = await Self.machine(CGSize(width: 402, height: 790))
         let width = 804
-        var shown = Data(count: width * 1580 * 4)
+        var previous = Data(count: width * 1580 * 4)
         func check(_ step: Comment) async {
-            let (update, whole) = await machine.updateAndEverything()
-            for (rect, pixels) in update.pieces {
+            let (update, whole, references) = await machine.updateAndEverything()
+            for ((rect, pixels), reference) in zip(update.pieces, references) {
+                // Compare each payload to the full scene drawn with the same
+                // clip. Core Graphics rounds translucent shadows differently
+                // when the clip changes on Intel.
+                let correctPixels = pixels == reference
+                #expect(correctPixels, step)
+                // The new full-frame pixels may only change inside a sent
+                // rectangle. Check every byte outside those rectangles too.
                 let length = Int(rect.width) * 4
                 for row in 0..<Int(rect.height) {
-                    let from = pixels.startIndex + row * length
-                    let to = ((Int(rect.y) + row) * width + Int(rect.x)) * 4
-                    shown.replaceSubrange(to..<to + length, with: pixels[from..<from + length])
+                    let start = ((Int(rect.y) + row) * width + Int(rect.x)) * 4
+                    let range = start..<(start + length)
+                    previous.replaceSubrange(range, with: whole[range])
                 }
             }
-            // The colours of the background run into each other a little
-            // differently in each piece. Every 37th byte is enough to see
-            // a letter that is not as it should be.
-            let isWrong = stride(from: 0, to: shown.count, by: 37).contains { abs(Int(whole[$0]) - Int(shown[$0])) > 2 }
-            #expect(!isWrong, step)
+            let allChangesSent = previous == whole
+            #expect(allChangesSent, step)
+            previous = whole
         }
         await check("as it opens")
         // With something selected there is no mark that goes on and off.
@@ -377,7 +382,16 @@ import Testing
 private extension DemoMachine {
     /// What is sent, and the desktop as it is by then, all of it drawn at
     /// once. The keys that are shown may go away at any moment after.
-    func updateAndEverything() -> (Update, Data) {
-        (takeUpdate(), canvas.redraw(canvas.aligned(canvas.bounds)) { draw(canvas.bounds, in: $0) }.1)
+    func updateAndEverything() -> (Update, Data, [Data]) {
+        let update = takeUpdate()
+        let reference = DemoCanvas(width: canvas.width, height: canvas.height, scale: canvas.scale)
+        let whole = reference.redraw(reference.aligned(reference.bounds)) { draw(canvas.bounds, in: $0) }.1
+        let clips = update.pieces.map { rect, _ in
+            let region = CGRect(x: CGFloat(rect.x), y: CGFloat(rect.y),
+                                width: CGFloat(rect.width), height: CGFloat(rect.height))
+                .applying(CGAffineTransform(scaleX: 1 / canvas.scale, y: 1 / canvas.scale))
+            return reference.redraw(region) { draw(canvas.bounds, in: $0) }.1
+        }
+        return (update, whole, clips)
     }
 }
