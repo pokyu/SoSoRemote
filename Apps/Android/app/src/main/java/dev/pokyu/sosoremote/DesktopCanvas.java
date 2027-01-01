@@ -48,7 +48,8 @@ final class DesktopCanvas extends View {
         this.video = video;
         this.viewing = viewing;
         send = output;
-        keyboard = new DesktopKeyboard(this::input);
+        keyboard = new DesktopKeyboard(this::input,()->android.widget.Toast.makeText(context,
+                "请分段输入单行文字，换行请按回车键",android.widget.Toast.LENGTH_SHORT).show());
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         setFilterTouchesWhenObscured(true);
         setFocusable(true);
@@ -74,6 +75,7 @@ final class DesktopCanvas extends View {
     }
     void clear() {
         release();
+        keyboard.cancel();
         active=false;
         image=null;
         video.setAlpha(0);
@@ -105,7 +107,9 @@ final class DesktopCanvas extends View {
     private boolean canInput() { return active && !viewing && hasWindowFocus(); }
     private void input(List<DesktopInput> events) { if (canInput()) send.accept(events); }
     private void pointer(String kind,DesktopViewport.Point at,int button,int count,int flags) {
-        if (at != null) input(List.of(DesktopInput.mouse(kind,at.x(),at.y(),button,count,flags)));
+        if (at == null) return;
+        if (kind.equals("down")) keyboard.moveInsertionPoint(this);
+        input(List.of(DesktopInput.mouse(kind,at.x(),at.y(),button,count,flags)));
     }
     private void releasePointer() {
         removeCallbacks(hold);
@@ -116,7 +120,7 @@ final class DesktopCanvas extends View {
     }
     void release() {
         releasePointer();
-        keyboard.cancel();
+        keyboard.reset();
         if (active && !viewing) send.accept(List.of(DesktopInput.release()));
     }
     void toggleKeyboard() {
@@ -136,14 +140,18 @@ final class DesktopCanvas extends View {
 
     private void click(DesktopViewport.Point point,int code,long time,float tx,float ty) {
         if (!canInput() || point==null) return;
-        if (code==0 && time-lastTap<=ViewConfiguration.getDoubleTapTimeout() &&
+        keyboard.moveInsertionPoint(this);
+        countClick(code,time,tx,ty);
+        input(List.of(DesktopInput.mouse("down",point.x(),point.y(),code,clicks,0),
+                DesktopInput.mouse("up",point.x(),point.y(),code,clicks,0)));
+        performClick();
+    }
+    private void countClick(int code,long time,float tx,float ty) {
+        if (code==0 && lastTap!=0 && time-lastTap<=ViewConfiguration.getDoubleTapTimeout() &&
                 Math.hypot(tx-priorX,ty-priorY)<slop*2) clicks = Math.min(clicks+1,3);
         else clicks = 1;
         priorX=tx; priorY=ty;
         lastTap=code==0 ? time : 0;
-        input(List.of(DesktopInput.mouse("down",point.x(),point.y(),code,clicks,0),
-                DesktopInput.mouse("up",point.x(),point.y(),code,clicks,0)));
-        performClick();
     }
     @Override public boolean performClick() { super.performClick(); return true; }
 
@@ -251,13 +259,22 @@ final class DesktopCanvas extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN, MotionEvent.ACTION_BUTTON_PRESS -> {
                 if (pos==null || mouseButton>=0) return true;
+                int button = event.getActionMasked()==MotionEvent.ACTION_BUTTON_PRESS ?
+                        event.getActionButton() : event.getButtonState();
+                if (button!=MotionEvent.BUTTON_PRIMARY && button!=MotionEvent.BUTTON_SECONDARY) return true;
                 requestFocus();
-                mouseButton=event.isButtonPressed(MotionEvent.BUTTON_SECONDARY) ? 1 : 0;
+                mouseButton=button==MotionEvent.BUTTON_SECONDARY ? 1 : 0;
                 last=pos;
-                pointer("down",pos,mouseButton,1,flags);
+                countClick(mouseButton,event.getEventTime(),event.getX(),event.getY());
+                pointer("down",pos,mouseButton,clicks,flags);
             }
             case MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.ACTION_UP -> {
-                if (mouseButton>=0) pointer("up",pos!=null ? pos : last,mouseButton,1,flags);
+                if (mouseButton<0) return true;
+                int held = mouseButton==0 ? MotionEvent.BUTTON_PRIMARY : MotionEvent.BUTTON_SECONDARY;
+                if (event.getActionMasked()==MotionEvent.ACTION_BUTTON_RELEASE && event.getActionButton()!=held)
+                    return true;
+                if ((event.getButtonState()&held)!=0) return true;
+                pointer("up",pos!=null ? pos : last,mouseButton,clicks,flags);
                 mouseButton=-1;
             }
             case MotionEvent.ACTION_SCROLL -> {

@@ -169,10 +169,10 @@ final class DesktopSession implements AutoCloseable {
 
     private void send() throws Exception {
         for (;;) {
-            byte[] bytes = events.take();
-            if (bytes == null) return;
+            DesktopEvents.Packet packet = events.takePacket();
+            if (packet == null) return;
             check();
-            path.send(bytes);
+            path.send(packet.data(),()->events.current(packet));
         }
     }
 

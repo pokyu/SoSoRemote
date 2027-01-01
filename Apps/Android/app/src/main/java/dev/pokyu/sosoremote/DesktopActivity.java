@@ -39,7 +39,10 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     private TextView status,feedback;
     private Button quality,keyboard;
     private LinearLayout overlay,controls;
-    private Button retry;
+    private Button retry,restore;
+    private LinearLayout top;
+    private HorizontalScrollView bar;
+    private boolean immersive;
     private boolean started,done,ime,shown;
     private int serial,choice;
     private String route;
@@ -123,8 +126,19 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
                 if (keyboard!=null) keyboard.setText(ime ? "收起" : "键盘");
                 return insets;
             });
-        } else layout.setFitsSystemWindows(true);
-        LinearLayout top=group(true);
+        } else {
+            layout.setFitsSystemWindows(true);
+            android.graphics.Rect visible=new android.graphics.Rect();
+            layout.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+                layout.getWindowVisibleDisplayFrame(visible);
+                boolean visibleIME=layout.getRootView().getHeight()-visible.bottom>dp(100);
+                if (visibleIME!=ime) {
+                    ime=visibleIME;
+                    if (keyboard!=null) keyboard.setText(ime ? "收起" : "键盘");
+                }
+            });
+        }
+        top=group(true);
         top.setPadding(dp(14),dp(6),dp(8),dp(6));
         layout.addView(top,MATCH,WRAP);
         LinearLayout info=group(false);
@@ -164,9 +178,17 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         overlay.addView(retry,WRAP,WRAP);
         stage.addView(overlay,MATCH,MATCH);
 
-        HorizontalScrollView bar=new HorizontalScrollView(this);
+        restore=button("还原",WHITE,0xc323334b,()->fullscreen(false));
+        restore.setContentDescription("退出全屏");
+        restore.setVisibility(View.GONE);
+        FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.END|Gravity.BOTTOM);
+        corner.setMargins(dp(12),dp(8),dp(12),dp(8));
+        stage.addView(restore,corner);
+
+        bar=new HorizontalScrollView(this);
         bar.setHorizontalScrollBarEnabled(false);
         controls=group(true);
+        controls.setVisibility(View.INVISIBLE);
         controls.setPadding(dp(8),dp(6),dp(4),dp(6));
         bar.addView(controls);
         layout.addView(bar,MATCH,WRAP);
@@ -176,6 +198,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
             key("Esc",53,0);
             key("Tab",48,0);
         }
+        tool(button("全屏",BLUE,0xff253449,()->fullscreen(true)));
         tool(button("适应",BLUE,0xff253449,desktop::fit));
         tool(button("手势",BLUE,0xff253449,this::help));
         if (!target.viewOnly()) {
@@ -187,6 +210,24 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
             key("退格",51,0); key("回车",36,0);
         }
     }
+    private void fullscreen(boolean value) {
+        if (value && !shown || immersive==value) return;
+        immersive=value;
+        hideKeyboard();
+        desktop.release();
+        top.setVisibility(value ? View.GONE : View.VISIBLE);
+        bar.setVisibility(value ? View.GONE : View.VISIBLE);
+        restore.setVisibility(value ? View.VISIBLE : View.GONE);
+        if (Build.VERSION.SDK_INT>=30 && getWindow().getInsetsController()!=null) {
+            var system=getWindow().getInsetsController();
+            if (value) {
+                system.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                system.hide(WindowInsets.Type.systemBars());
+            } else system.show(WindowInsets.Type.systemBars());
+        }
+        desktop.requestFocus();
+    }
+
     private void keyboard() {
         if (!shown) return;
         if (ime) hideKeyboard();
@@ -286,6 +327,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
     }
     private void stop() {
         serial++;
+        if (immersive) fullscreen(false);
         if (desktop!=null) { hideKeyboard(); desktop.clear(); }
         shown=false;
         if (connection!=null) connection.close();
@@ -300,7 +342,7 @@ public final class DesktopActivity extends Activity implements TextureView.Surfa
         if (target!=null) app.leaveDesktop(target);
         finish();
     }
-    private void back() { if (ime) hideKeyboard(); else leave(); }
+    private void back() { if (ime) hideKeyboard(); else if (immersive) fullscreen(false); else leave(); }
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { back(); }
     @Override protected void onStart() {

@@ -35,19 +35,25 @@ record DesktopInput(String kind,double x,double y,int code,int count,int flags,
         text.setLength(0);
     }
     static List<DesktopInput> text(String value) {
-        ArrayList<DesktopInput> events = new ArrayList<>();
-        StringBuilder text = new StringBuilder();
+        if (value.length()>1024) return List.of();
+        // A multi-line paste must never turn into return/tab commands. Those
+        // travel exclusively as deliberate key events or editor actions.
         for (int i=0;i<value.length();) {
             int c = value.codePointAt(i);
-            i += Character.charCount(c);
-            if (c == '\r' || c == '\n' || c == '\t') {
-                if (c == '\r' && i < value.length() && value.charAt(i) == '\n') i++;
-                commit(events,text);
-                events.addAll(tap(c == '\t' ? 48 : 36,0));
-            } else if (!Character.isISOControl(c) && (c < 0xd800 || c > 0xdfff)) {
-                if (text.length()+Character.charCount(c)>20) commit(events,text);
-                text.appendCodePoint(c);
-            }
+            int type = Character.getType(c);
+            if (Character.isISOControl(c) || type==Character.LINE_SEPARATOR ||
+                    type==Character.PARAGRAPH_SEPARATOR || type==Character.SURROGATE) return List.of();
+            i+=Character.charCount(c);
+        }
+        ArrayList<DesktopInput> events = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        java.text.BreakIterator boundary=java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT);
+        boundary.setText(value);
+        int begin=boundary.first();
+        for (int end=boundary.next();end!=java.text.BreakIterator.DONE;begin=end,end=boundary.next()) {
+            if (end-begin>20) return List.of();
+            if (text.length()+end-begin>20) commit(events,text);
+            text.append(value,begin,end);
         }
         commit(events,text);
         return events;

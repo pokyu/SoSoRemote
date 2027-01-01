@@ -1,0 +1,190 @@
+package dev.pokyu.sosoremote;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.widget.EditText;
+import android.widget.TextView;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+
+/** Instrumentation for the isolated fixture APK only. Never enters the shipping project. */
+public final class DesktopCheck extends Instrumentation {
+    private Bundle options;
+    @Override public void onCreate(Bundle args) { options=args; start(); }
+    private <T> T main(Supplier<T> action) {
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        runOnMainSync(()->{
+            try { result.set(action.get()); } catch (Throwable error) { failed.set(error); }
+        });
+        if (failed.get()!=null) throw new AssertionError(failed.get());
+        return result.get();
+    }
+    private static View find(View view,String name) {
+        if (!view.isShown()) return null;
+        if (name.contentEquals(String.valueOf(view.getContentDescription())) ||
+                (view instanceof TextView t && name.contentEquals(t.getText())) ||
+                (view instanceof EditText e && name.contentEquals(e.getHint()))) return view;
+        if (view instanceof ViewGroup parent) for (int i=0;i<parent.getChildCount();i++) {
+            View child=find(parent.getChildAt(i),name);
+            if (child!=null) return child;
+        }
+        return null;
+    }
+    private View await(Activity page,String name) {
+        for (int i=0;i<220;i++) {
+            View view=main(()->find(page.getWindow().getDecorView(),name));
+            if (view!=null) return view;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Missing "+name);
+    }
+    private void button(Activity page,String name) {
+        View target=await(page,name);
+        main(target::performClick);
+    }
+    private Activity open(Activity home,boolean watch) {
+        String name=options.getString("host","Studio Mac");
+        ActivityMonitor monitor=addMonitor(DesktopActivity.class.getName(),null,false);
+        button(home,(watch?"仅观看 ":"进入桌面 ")+name);
+        Activity screen=waitForMonitorWithTimeout(monitor,5000);
+        removeMonitor(monitor);
+        if (screen==null) throw new AssertionError("Missing desktop activity");
+        await(screen,"手势");
+        waitForIdleSync();
+        return screen;
+    }
+    private void touch(View view,int action,float u,float v) {
+        main(()->{
+            long now=SystemClock.uptimeMillis();
+            MotionEvent e=MotionEvent.obtain(now,now,action,view.getWidth()*u,view.getHeight()*v,0);
+            try { return view.dispatchTouchEvent(e); } finally { e.recycle(); }
+        });
+    }
+    private void tap(View view,float u,float v) {
+        touch(view,MotionEvent.ACTION_DOWN,u,v);
+        touch(view,MotionEvent.ACTION_UP,u,v);
+    }
+    private void key(View view,int action,int code) {
+        main(()->view.dispatchKeyEvent(new KeyEvent(action,code)));
+    }
+    private void mouse(View view,int button) {
+        main(()->{
+            var properties=new MotionEvent.PointerProperties();
+            properties.id=0; properties.toolType=MotionEvent.TOOL_TYPE_MOUSE;
+            var point=new MotionEvent.PointerCoords();
+            point.x=view.getWidth()/2f; point.y=view.getHeight()/2f;
+            for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+                long now=SystemClock.uptimeMillis();
+                var event=MotionEvent.obtain(now,now,action,1,new MotionEvent.PointerProperties[]{properties},
+                        new MotionEvent.PointerCoords[]{point},0,action==MotionEvent.ACTION_DOWN?button:0,
+                        1,1,0,0,InputDevice.SOURCE_MOUSE,0);
+                try { view.dispatchTouchEvent(event); } finally { event.recycle(); }
+            }
+            return true;
+        });
+    }
+    private void two(View view,int action,float x1,float x2,float y) {
+        main(()->{
+            var props=new MotionEvent.PointerProperties[2];
+            var positions=new MotionEvent.PointerCoords[2];
+            for (int i=0;i<2;i++) {
+                props[i]=new MotionEvent.PointerProperties();
+                props[i].id=i; props[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
+                positions[i]=new MotionEvent.PointerCoords();
+                positions[i].x=(i==0?x1:x2)*view.getWidth();
+                positions[i].y=y*view.getHeight();
+            }
+            long now=SystemClock.uptimeMillis();
+            var event=MotionEvent.obtain(now,now,action,2,props,positions,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+            try { return view.dispatchTouchEvent(event); } finally { event.recycle(); }
+        });
+    }
+    private void check() {
+        if (!"dev.pokyu.sosoremote.lab".equals(getTargetContext().getPackageName()))
+            throw new AssertionError("Requires a disposable fixture app");
+        Activity home=startActivitySync(new Intent(getTargetContext(),MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        if (options.containsKey("fixture")) {
+            EditText name=(EditText)await(home,"用户名");
+            EditText password=(EditText)await(home,"密码");
+            main(()->{ name.setText("fixture"); password.setText(options.getString("fixture")); return true; });
+            button(home,"登录");
+        }
+        Activity screen=open(home,false);
+        View desktop=await(screen,"远程桌面，点按操作，双指滚动或缩放");
+        tap(desktop,.5f,.01f); // Portrait letterboxing.
+        tap(desktop,.5f,.5f);
+        key(desktop,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_LEFT);
+        InputConnection old=main(()->desktop.onCreateInputConnection(new EditorInfo()));
+        key(desktop,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_LEFT);
+        main(()->old.setComposingText("discard",1));
+        tap(desktop,.67f,.5f);
+        if (main(()->old.commitText("stale",1))) throw new AssertionError("Stale editor");
+        main(()->{
+            InputConnection editor=desktop.onCreateInputConnection(new EditorInfo());
+            editor.setComposingText("ni",1);
+            editor.setComposingText("nihao",1);
+            editor.commitText("你好",1);
+            editor.finishComposingText();
+            editor.commitText("not\na command",1);
+            return true;
+        });
+        mouse(desktop,MotionEvent.BUTTON_TERTIARY);
+        mouse(desktop,MotionEvent.BUTTON_BACK);
+        mouse(desktop,MotionEvent.BUTTON_SECONDARY);
+        touch(desktop,MotionEvent.ACTION_DOWN,.41f,.50f);
+        touch(desktop,MotionEvent.ACTION_MOVE,.48f,.50f);
+        touch(desktop,MotionEvent.ACTION_UP,.56f,.50f);
+        touch(desktop,MotionEvent.ACTION_DOWN,.45f,.50f);
+        two(desktop,MotionEvent.ACTION_POINTER_DOWN|256,.45f,.55f,.50f);
+        two(desktop,MotionEvent.ACTION_MOVE,.45f,.55f,.55f);
+        two(desktop,MotionEvent.ACTION_POINTER_UP|256,.45f,.55f,.55f);
+        touch(desktop,MotionEvent.ACTION_UP,.45f,.55f);
+        touch(desktop,MotionEvent.ACTION_DOWN,.45f,.5f);
+        two(desktop,MotionEvent.ACTION_POINTER_DOWN|256,.45f,.55f,.50f);
+        two(desktop,MotionEvent.ACTION_MOVE,.35f,.65f,.50f);
+        two(desktop,MotionEvent.ACTION_POINTER_UP|256,.35f,.65f,.50f);
+        touch(desktop,MotionEvent.ACTION_UP,.35f,.5f);
+        SystemClock.sleep(1200);
+        button(screen,"适应");
+        button(screen,"全屏");
+        SystemClock.sleep(350);
+        button(screen,"退出全屏");
+        SystemClock.sleep(350);
+        button(screen,"结束");
+        SystemClock.sleep(1000);
+        Activity read=open(home,true);
+        View surface=await(read,"远程桌面，仅观看");
+        if (main(()->surface.onCreateInputConnection(new EditorInfo()))!=null)
+            throw new AssertionError("View only exposed an editor");
+        tap(surface,.5f,.5f);
+        key(surface,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER);
+        key(surface,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER);
+        mouse(surface,MotionEvent.BUTTON_PRIMARY);
+        SystemClock.sleep(500);
+        button(read,"结束");
+        await(home,"我的设备");
+    }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        try {
+            check();
+            result.putString("check","PASS Android controller and view-only");
+            finish(Activity.RESULT_OK,result);
+        } catch (Throwable error) {
+            result.putString("check","FAIL "+error.getClass().getSimpleName()+" "+error.getMessage());
+            finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+}

@@ -15,11 +15,16 @@ final class DesktopKeyboard {
     private final Consumer<List<DesktopInput>> output;
     private final HashMap<Integer,Integer> pressed = new HashMap<>();
     private Editor editor;
+    private final Runnable rejected;
 
-    DesktopKeyboard(Consumer<List<DesktopInput>> output) { this.output = output; }
+    DesktopKeyboard(Consumer<List<DesktopInput>> output,Runnable rejected) {
+        this.output = output;
+        this.rejected = rejected;
+    }
 
     BaseInputConnection open(View view,EditorInfo info) {
-        cancel();
+        // Replacing an IME connection must not swallow a physical key-up.
+        if (editor != null) editor.discard();
         info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         // English keyboards otherwise buffer a whole word until the next
         // space. Leave candidate-based input methods free to compose.
@@ -38,15 +43,26 @@ final class DesktopKeyboard {
         return editor;
     }
 
-    void cancel() {
+    void moveInsertionPoint(View target) {
+        if (editor==null) return;
+        editor.discard();
+        editor=null;
+        target.getContext().getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(target);
+    }
+    void reset() {
         if (editor != null) editor.discard();
-        editor = null;
         pressed.clear();
+    }
+    void cancel() {
+        reset();
+        editor = null;
     }
 
     private void text(CharSequence value) {
-        if (value != null && value.length()>0 && value.length()<=4096)
-            output.accept(DesktopInput.text(value.toString()));
+        if (value == null || value.length()==0) return;
+        var input = value.length()>1024 ? List.<DesktopInput>of() : DesktopInput.text(value.toString());
+        if (input.isEmpty()) rejected.run();
+        else output.accept(input);
     }
 
     private final class Editor extends BaseInputConnection {
@@ -65,7 +81,7 @@ final class DesktopKeyboard {
             return true;
         }
         @Override public boolean setComposingText(CharSequence value,int position) {
-            return editor == this && value != null && value.length()<=4096 && super.setComposingText(value,position);
+            return editor == this && value != null && value.length()<=1024 && super.setComposingText(value,position);
         }
         @Override public boolean finishComposingText() {
             if (editor != this) return false;

@@ -7,6 +7,8 @@ import java.util.List;
 /** Never build a growing backlog of gestures, or drop one half of a key press. */
 final class DesktopEvents {
     private record Record(DesktopInput input,long receipt,double arrival) {}
+    record Packet(byte[] data,long epoch) {}
+    private long epoch;
     private final ArrayDeque<Record> queue = new ArrayDeque<>();
     private final boolean viewing;
     private boolean shown, closed;
@@ -15,6 +17,10 @@ final class DesktopEvents {
 
     synchronized void submit(List<DesktopInput> events) throws IOException {
         if (closed || viewing || !shown) return;
+        if (events.size()==1 && events.get(0).kind().equals("release")) {
+            epoch++;
+            queue.removeIf(record->record.input()!=null);
+        }
         if (events.size()+queue.size()>256) throw new IOException("Input queue full");
         for (DesktopInput input:events) {
             if (input.replaceable() && !queue.isEmpty()) {
@@ -34,14 +40,20 @@ final class DesktopEvents {
         notifyAll();
     }
 
-    byte[] take() throws Exception {
+    Packet takePacket() throws Exception {
         Record next;
+        long stamp;
         synchronized (this) {
             while (queue.isEmpty() && !closed) wait();
             if (closed) return null;
             next = queue.removeFirst();
+            stamp = next.input()==null ? -1 : epoch;
         }
-        return next.input() != null ? next.input().bytes() : DesktopInput.ack(next.receipt(),next.arrival());
+        return new Packet(next.input()!=null ? next.input().bytes() : DesktopInput.ack(next.receipt(),next.arrival()),stamp);
+    }
+
+    synchronized boolean current(Packet packet) {
+        return !closed && (packet.epoch()==-1 || packet.epoch()==epoch);
     }
 
     synchronized void close() { closed = true; queue.clear(); notifyAll(); }

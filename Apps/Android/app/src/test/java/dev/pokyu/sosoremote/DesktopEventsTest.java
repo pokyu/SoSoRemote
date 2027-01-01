@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 
 public final class DesktopEventsTest {
     private static JSONObject next(DesktopEvents events) throws Exception {
-        return new JSONObject(new String(events.take(),StandardCharsets.UTF_8));
+        return new JSONObject(new String(events.takePacket().data(),StandardCharsets.UTF_8));
     }
     @Test public void viewOnlyAndNoFirstFrameDropUserEventsButKeepMediaFeedback() throws Exception {
         DesktopEvents events = new DesktopEvents(true);
@@ -19,8 +19,23 @@ public final class DesktopEventsTest {
         events.feedback(2,1.4);
         assertEquals(2,next(events).getInt("frameID"));
         events.close();
-        assertNull(events.take());
+        assertNull(events.takePacket());
     }
+    @Test public void releaseInvalidatesQueuedInputButKeepsMediaReceipts() throws Exception {
+        var events = new DesktopEvents(false);
+        events.shown();
+        events.submit(DesktopInput.tap(48,0));
+        var pending = events.takePacket();
+        events.feedback(1,0.1);
+        events.submit(DesktopInput.text("queued"));
+        events.submit(java.util.List.of(DesktopInput.release()));
+        assertFalse(events.current(pending));
+        assertEquals("ack1",next(events).getString("frameControl"));
+        assertEquals("release",next(events).getString("kind"));
+        events.submit(DesktopInput.text("new"));
+        assertEquals("new",next(events).getString("characters"));
+    }
+
     @Test public void mergeOnlyAdjacentPointerMotionAndPreserveEveryTap() throws Exception {
         DesktopEvents events = new DesktopEvents(false);
         events.submit(DesktopInput.tap(0,0));
@@ -32,6 +47,6 @@ public final class DesktopEventsTest {
         assertEquals("keyUp",next(events).getString("kind"));
         events.close();
         events.submit(DesktopInput.tap(53,0));
-        assertNull(events.take());
+        assertNull(events.takePacket());
     }
 }

@@ -1,13 +1,14 @@
 package dev.pokyu.sosoremote;
 
 import org.json.JSONObject;
+import java.util.List;
 import org.junit.Test;
 import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 
 public final class DesktopInputTest {
     @Test public void compositionCommitIsUnicodeNotRomanKeys() throws Exception {
-        String text = "1234567890123456789😀中文👩‍💻你好\r\n";
+        String text = "1234567890123456789😀中文👩‍💻你好";
         StringBuilder typed = new StringBuilder();
         int returns = 0;
         for (var event:DesktopInput.text(text)) {
@@ -27,7 +28,14 @@ public final class DesktopInputTest {
             }
         }
         assertEquals(text.trim(),typed.toString());
-        assertEquals(1,returns);
+        assertEquals(0,returns);
+    }
+
+    @Test public void pastedTextCannotInjectActionsOrOverflowTheSender() {
+        for (String rejected:List.of("text\nnext","line\r\n","x\tvalue","\n".repeat(129),"bad\u2028text","x".repeat(1025))) {
+            assertTrue(DesktopInput.text(rejected).isEmpty());
+        }
+        assertEquals(52,DesktopInput.text("t".repeat(1024)).size());
     }
 
     @Test public void normalizedCoordinatesAndTapPair() throws Exception {

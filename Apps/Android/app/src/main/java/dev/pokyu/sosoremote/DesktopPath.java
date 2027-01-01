@@ -158,12 +158,12 @@ final class DesktopPath implements AutoCloseable {
     }
 
     // Called only from the serial event sender, never from an Android UI callback.
-    void send(byte[] bytes) throws Exception {
+    void send(byte[] bytes,java.util.function.BooleanSupplier current) throws Exception {
         if (closed) throw new IOException("Disconnected");
-        if (window == null) { relay.write(bytes); return; }
+        if (window == null) { if (current.getAsBoolean()) relay.write(bytes); return; }
         while (!closed && window.full()) Thread.sleep(2);
         if (closed) throw new IOException("Disconnected");
-        window.send(bytes,System.nanoTime()/1000000L);
+        if (current.getAsBoolean()) window.send(bytes,System.nanoTime()/1000000L);
     }
 
     void tick() throws IOException {
